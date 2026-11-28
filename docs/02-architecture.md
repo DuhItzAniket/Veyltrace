@@ -133,7 +133,7 @@ config.lock.json  run_manifest.json  receipt.json  [receipt.json.minisig]
 |---|---|---|---|
 | **Offline case** | one benchmark case folder or lab capture | CLI `veyltrace diagnose --dataset re2-ob --case <id>` | all experiments |
 | **Batch** | a whole dataset | `veyltrace bench run <experiment.yaml>` | paper tables |
-| **Live** | OTLP stream from the lab cluster | "Diagnose now" button (v1.0); the gateway's alert watcher (SLO breach on entry service) is cut to v1.1 | demo |
+| **Live** | OTLP stream from the lab cluster | "Diagnose now" click, or the gateway's alert watcher (SLO breach on an entry service, Anomara's `detect_alert` on the live buffer) | demo |
 | **Replay** | a `receipt.json` | `veyltrace replay <receipt.json>` | audit, CI |
 
 Live mode is offline mode on a snapshot: when triggered, the gateway freezes the last *W* minutes of the in-memory buffer to Parquet (with hashes) and runs the same pipeline. There is one code path for analysis (`veyltrace_core.pipeline.run_case`), so every live verdict is replayable.

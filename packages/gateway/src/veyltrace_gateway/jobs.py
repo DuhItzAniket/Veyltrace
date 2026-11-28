@@ -8,6 +8,10 @@ A replay is Causivra's command with `--report` and `--keep` into a temp director
 detail goes into the job (06 §3.2 `replay_report`), and the kept card is compared field by field
 with the run's card, so a narrative-only mismatch says which fields differ (10 §3.9). The temp
 directory is deleted when the replay ends; replay results stay in memory.
+
+Listeners (`listen`) see every job event after it is recorded, in the worker thread; the live
+session forwards its runs' events to `/live/events` this way (06 §3.4). A listener that raises is
+logged and never fails the run.
 """
 
 from __future__ import annotations
@@ -24,11 +28,21 @@ from typing import Any, Final, Literal, cast
 from pydantic import ValidationError
 
 from veyltrace_core.ids import AIMode
+from veyltrace_core.log import get_logger
 from veyltrace_core.pipeline import StepEvent, plan_run_id, run_case
 from veyltrace_core.steps import STEPS
 from veyltrace_gateway.api_models import ReplayCardDiff, ReplayCheck, ReplayHash
 
-__all__ = ["NARRATIVE_CARD_FIELDS", "Job", "JobRunner", "JobState", "ReplayJob", "card_diff", "report_detail"]
+__all__ = [
+    "NARRATIVE_CARD_FIELDS",
+    "Job",
+    "JobListener",
+    "JobRunner",
+    "JobState",
+    "ReplayJob",
+    "card_diff",
+    "report_detail",
+]
 
 JobState = Literal["queued", "running", "done", "failed"]
 #: Card fields (03 §11.1) a model may change: the prose and how it was produced (10 §3.9).
@@ -36,6 +50,9 @@ NARRATIVE_CARD_FIELDS: Final = frozenset({"summary", "narrator"})
 _SELF_HASH: Final = "card_hash"
 _CARD: Final = "card.json"
 _HASHES: Final = ("verdict_hash", "card_hash", "agent_trace_head")
+_LOG: Final = get_logger(__name__)
+#: Called with the job and one event it just recorded (`JobRunner.listen`).
+JobListener = Callable[["Job", dict[str, Any]], None]
 
 
 @dataclass
@@ -114,6 +131,21 @@ class JobRunner:
         self._replays: dict[str, ReplayJob] = {}
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
+        self._listeners: list[JobListener] = []
+
+    def listen(self, listener: JobListener) -> None:
+        """Call `listener(job, event)` after each run event is recorded (module docstring)."""
+        with self._lock:
+            self._listeners.append(listener)
+
+    def _emit(self, job: Job, event: dict[str, Any]) -> None:
+        with self._lock:
+            listeners = list(self._listeners)
+        for listener in listeners:
+            try:
+                listener(job, event)
+            except Exception as exc:  # a listener never fails the run
+                _LOG.warning("job_listener_failed", run_id=job.run_id, error=f"{type(exc).__name__}: {exc}")
 
     def plan_run_id(
         self, case_id: str, ai_mode: AIMode, dataset: str, overrides: Mapping[str, Any] | None = None
@@ -206,9 +238,11 @@ class JobRunner:
 
     def _run(self, job: Job) -> None:
         def progress(event: StepEvent) -> None:
+            record: dict[str, Any] = {"step": event.index, "step_name": event.name, "event": event.event}
             with self._lock:
                 job.step, job.step_name = event.index, event.name
-                job.events.append({"step": event.index, "step_name": event.name, "event": event.event})
+                job.events.append(record)
+            self._emit(job, record)
 
         with self._lock:
             job.state = "running"
@@ -223,5 +257,7 @@ class JobRunner:
             ok, error = False, f"{type(exc).__name__}: {exc}"
         with self._lock:
             job.state, job.error = ("done", None) if ok else ("failed", error or "the run failed")
-            job.events.append({"step": job.step, "step_name": job.step_name, "event": job.state})
+            final: dict[str, Any] = {"step": job.step, "step_name": job.step_name, "event": job.state}
+            job.events.append(final)
+        self._emit(job, final)
         job.finished.set()

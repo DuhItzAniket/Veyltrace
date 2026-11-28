@@ -27,6 +27,7 @@ CONFIG = repo_root() / "config"
 T0 = 1_700_000_000_000_000_000
 MIN = 60_000_000_000
 JSON = (b"content-type", b"application/json")
+PROTOBUF = (b"content-type", b"application/x-protobuf")
 GZ = [JSON, (b"content-encoding", b"gzip")]
 
 
@@ -81,7 +82,10 @@ def test_json_spans_land_in_the_buffer_and_a_retry_is_buffered_once() -> None:
 @pytest.mark.parametrize(
     ("body", "headers", "status", "code"),
     [
-        (b"{}", [(b"content-type", b"application/x-protobuf")], 415, "unsupported_media_type"),
+        (b"{}", [(b"content-type", b"text/plain")], 415, "unsupported_media_type"),
+        (b"{}", [], 415, "unsupported_media_type"),  # no content type
+        (b"{}", [PROTOBUF], 400, "malformed_body"),  # not a protobuf message
+        (b"\x0a\x05\x0a\x03", [PROTOBUF], 400, "malformed_body"),  # truncated protobuf
         (b"{not json", [JSON], 400, "malformed_body"),
         (b"[]", [JSON], 400, "malformed_body"),
         (b"\xff{}", [JSON], 400, "malformed_body"),  # not UTF-8

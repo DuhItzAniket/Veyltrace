@@ -270,12 +270,43 @@ export interface LiveRequest {
   before_min?: number | null;
 }
 
+/** One display series of `GET /live/series` (06 §3.4): bucket starts (ns, data time) and values, at most `api.series_max_points` of them. `signal` is the RED letter (`latency`, `errors`, `span_rate`); `sli` names the series behind it (`latency_p99`, `error_rate`, a metric name when the buffer has no spans, or `span_rate`). */
+export interface LiveSeriesLine {
+  service: string;
+  signal: "latency" | "errors" | "span_rate";
+  sli: string;
+  t_ns: number[];
+  unit: string;
+  value: number[];
+}
+
+/** `GET /live/series` (06 §3.4): recent RED series of the buffer, display only. `latency` and `errors` are Anomara's entry-service SLIs, the series the watcher's `detect_alert` judges; `span_rate` is a plain count of the service's spans per bucket, per second. `entry_services` are the services the shared entry rule picks. */
+export interface LiveSeries {
+  bucket_s: number;
+  entry_services: string[];
+  series: LiveSeriesLine[];
+}
+
 /** `POST /live/snapshot` (06 §3.4): the content-derived id of the snapshot written. */
 export interface LiveSnapshot {
   snapshot_id: string;
 }
 
-/** `live_status` (06 §3.4) without the watcher fields: the alert watcher is cut to v1.1 (#227), so its state and last alert time arrive with it. Rows and bytes are per source; data times are ns; `requests` counts the receiver's accepted, duplicate and rejected bodies, `dropped` the batches the buffer refused by reason, and `scrub` the converter's counters. */
+/** The alert watcher's state in `live_status` (06 §3.4). `off`: not running (`live.enabled` false, or an app built without it); `watching`: calling `detect_alert` every `interval_s`; `settling`: an alert fired at `pending_trigger_ns` (the breach start, data time) and the snapshot waits for `settle_s` of data after it. `last_alert_ns` is the breach start of the last alert fired, `alerts` how many fired and `checks` how many `detect_alert` calls ran since start; `last_check_ms` is the last call's wall time (06 OQ-5) and `last_error` the last failure (a detector exception, a snapshot conflict, a missing adapter), else null. */
+export interface LiveWatcher {
+  alerts: number;
+  checks: number;
+  cooldown_s: number;
+  interval_s: number;
+  last_alert_ns: number | null;
+  last_check_ms: number | null;
+  last_error: string | null;
+  pending_trigger_ns: number | null;
+  settle_s: number;
+  state: "off" | "watching" | "settling";
+}
+
+/** `live_status` (06 §3.4). Rows and bytes are per source; data times are ns; `requests` counts the receiver's accepted, duplicate and rejected bodies, `dropped` the batches the buffer refused by reason, `scrub` the converter's counters, and `watcher` the alert watcher's state. */
 export interface LiveStatus {
   bytes: Record<string, number>;
   dropped: Record<string, number>;
@@ -288,6 +319,7 @@ export interface LiveStatus {
   scrub: Record<string, number>;
   seconds_since_last_batch: number | null;
   snapshots: string[];
+  watcher: LiveWatcher;
 }
 
 /** Onsets of one service; *_source and its onset are null together (enforced by the allOf below). */
@@ -774,6 +806,44 @@ export interface paths {
       requestBody?: { content: { "application/json": LiveRequest | null } };
       responses: {
         202: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/live/events": {
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "text/event-stream": string } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/live/series": {
+    get: {
+      parameters: {
+        query?: { service?: string | null; signal?: "latency" | "errors" | "span_rate" | null };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": LiveSeries } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };

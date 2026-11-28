@@ -12,8 +12,9 @@ import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final, cast, get_args
 
+from veyltrace_contracts.models import System
 from veyltrace_core.config import load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.ids import AI_MODES, AIMode
@@ -22,6 +23,7 @@ __all__ = [
     "LOOPBACK_NAMES",
     "GatewaySettings",
     "LiveSettings",
+    "WatcherSettings",
     "auth_needed",
     "check_bind",
     "is_loopback",
@@ -50,6 +52,20 @@ class LiveSettings:
     receiving_s: int
     snapshot_before_min: int
     ai_modes: tuple[AIMode, ...]
+    #: Data seconds after the alert the watcher's snapshot holds (06 §3.4 step 1).
+    settle_s: int
+    #: `system` of the watcher's in-memory provisional manifest (03 §2.1 enum; 06 §3.4).
+    system: System
+    #: Live events `/live/events` keeps for reconnecting clients (06 §3.4).
+    events_max: int
+
+
+@dataclass(frozen=True)
+class WatcherSettings:
+    """The `watcher.*` keys of the live alert watcher (06 §3.4, §6)."""
+
+    interval_s: int
+    cooldown_s: int
 
 
 @dataclass(frozen=True)
@@ -66,6 +82,7 @@ class GatewaySettings:
     series_max_points: int
     events_poll_s: float
     live: LiveSettings
+    watcher: WatcherSettings
     #: The built console (`console/dist`), or None to serve no console (§3.6). A relative path is
     #: resolved against the parent of the config directory (the repo root in a checkout).
     console_dist: str | None
@@ -127,6 +144,10 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         series_max_points=_positive(body, "api.series_max_points"),
         events_poll_s=_poll(body),
         live=_live(body),
+        watcher=WatcherSettings(
+            interval_s=_positive(body, "watcher.interval_s"),
+            cooldown_s=_positive(body, "watcher.cooldown_s"),
+        ),
         console_dist=_optional_path(body, "api.console_dist"),
         allowed_hosts=_hosts(body),
         auth_required=_bool(body, "api.auth_required"),
@@ -220,7 +241,25 @@ def _live(body: Mapping[str, Any]) -> LiveSettings:
         receiving_s=_positive(body, "live.receiving_s"),
         snapshot_before_min=_positive(body, "live.snapshot_before_min"),
         ai_modes=_live_modes(body),
+        settle_s=_non_negative(body, "live.settle_s"),
+        system=_system(body),
+        events_max=_positive(body, "live.events_max"),
     )
+
+
+def _system(body: Mapping[str, Any]) -> System:
+    value = _get(body, "live.system")
+    systems = get_args(System)
+    if value not in systems:
+        raise ConfigError(f"gateway.live.system must be one of {systems}, got {value!r}")
+    return cast(System, value)
+
+
+def _non_negative(body: Mapping[str, Any], dotted: str) -> int:
+    value = _get(body, dotted)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConfigError(f"gateway.{dotted} must be an int >= 0, got {value!r}")
+    return value
 
 
 def _live_modes(body: Mapping[str, Any]) -> tuple[AIMode, ...]:

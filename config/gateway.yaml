@@ -57,7 +57,8 @@ jobs:
   workers: 1
 
 live:
-  # The OTLP receiver and alert watcher run only on the demo laptop (06 §6; built in X-10).
+  # The OTLP receiver and the alert watcher run only on the demo laptop (06 §6): with false,
+  # neither starts.
   enabled: false
   # The receiver's own listener, loopback like the API (06 §3.6); not the Collector's own 4318 (06 §6).
   otlp_host: "127.0.0.1"
@@ -77,10 +78,24 @@ live:
   # /health reports live.receiving while the last batch is at most this old (s; a priori:
   # longer than the Collector's export and scrape intervals in the lab).
   receiving_s: 60
-  # "Diagnose now" snapshots [t_trigger - this, t_trigger]: the 20-min baseline start of 02 §5.1
-  # (06 §3.4, §6). The manual settle is 0 (06 §6 live.manual_settle_s), so it has no key until
-  # the alert watcher, with its own settle, returns in v1.1 (#227).
+  # Snapshots start this long before the trigger: the 20-min baseline start of 02 §5.1 (06 §3.4,
+  # §6). "Diagnose now" ends them at the trigger (06 §6 live.manual_settle_s = 0, so no key).
   snapshot_before_min: 20
+  # The watcher's snapshot ends this many data seconds after the breach start, so the incident
+  # window has post-alert data (06 §3.4 step 1; a priori, traded against the 5-min demo, §8).
+  settle_s: 120
+  # `system` of the in-memory manifest the watcher hands detect_alert (03 §2.1 enum: ob, ss, tt,
+  # otel, other); the entry-service rule reads it (06 §3.4). The lab's default profile is ob.
+  system: "ob"
+  # Live events (alert fired, snapshot written, run progress) /live/events keeps, so a client
+  # that reconnects with Last-Event-ID misses none (06 §3.4; a priori: a demo session's worth).
+  events_max: 1000
   # Runs queued per snapshot, AI off first so its verdict appears first (06 §3.4). On a single
   # demo laptop with the 9B model, set [off] (02 §10).
   ai_modes: ["off", "record"]
+
+watcher:
+  # The live alert watcher (06 §3.4): every interval it calls Anomara's detect_alert on the buffer;
+  # a breach starting more than cooldown_s after the last alert fires a new one (s; a priori).
+  interval_s: 10
+  cooldown_s: 900

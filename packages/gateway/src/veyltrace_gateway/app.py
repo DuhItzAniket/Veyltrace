@@ -24,7 +24,7 @@ from typing import Any, Final
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from veyltrace_core.config import find_config_dir, load_section_file
+from veyltrace_core.config import find_config_dir, load_config, load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.pipeline import code_commit, runs_root
 from veyltrace_gateway import __version__
@@ -38,9 +38,12 @@ from veyltrace_gateway.live import live_router
 from veyltrace_gateway.otlp import ReceiverCounters
 from veyltrace_gateway.probe import ProviderProbe
 from veyltrace_gateway.runs import run_router
+from veyltrace_gateway.session import LiveSession
 from veyltrace_gateway.settings import GatewaySettings, auth_needed, is_loopback, load_settings
+from veyltrace_gateway.snapshot import LIVE_DATASET
 from veyltrace_gateway.static import ConsoleStatic
 from veyltrace_gateway.submit import submit_router
+from veyltrace_gateway.watcher import AlertWatcher
 
 __all__ = [
     "API_PREFIX",
@@ -146,6 +149,7 @@ def create_app(
     counters: ReceiverCounters | None = None,
     token_sha256: str | None = None,
     probe: ProviderProbe | None = None,
+    watcher: bool | None = None,
 ) -> FastAPI:
     """The ASGI app; `settings` default to `config/gateway.yaml`, `runs` to core's runs root (the
     directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root.
@@ -153,7 +157,10 @@ def create_app(
     counts; without a buffer the `/live/*` routes answer 503. `token_sha256` turns the bearer check
     on (`veyltrace_gateway.auth.resolve_token`); settings that need auth without one are a
     ConfigError (`add_guards`). `probe` defaults to one over `config/llm.yaml` when
-    `api.health_probe` is on; it first asks at start-up, in the background."""
+    `api.health_probe` is on; it first asks at start-up, in the background. The alert watcher
+    (06 §3.4) runs from start-up to shutdown when there is a buffer and `watcher` is true, which
+    it is by default exactly when `live.enabled`; `config/anomara.yaml` is loaded here, so a bad
+    one stops start-up."""
     resolved = settings if settings is not None else load_settings(config_dir)
     llm = load_section_file(LLM_SECTION, config_dir=config_dir)
     health = build_health(resolved, llm, code_commit()[0])
@@ -161,12 +168,35 @@ def create_app(
         probe = ProviderProbe(
             llm, timeout_s=resolved.health_probe_timeout_s, ttl_s=resolved.health_probe_ttl_s
         )
+    root = runs if runs is not None else runs_root()
+    runner = jobs if jobs is not None else JobRunner(root, config_dir=config_dir)
+    session = LiveSession(resolved, runner, root)
+    anomara = (
+        load_config("anomara", config_dir=config_dir, dataset=LIVE_DATASET) if live is not None else None
+    )
+    alerts = (
+        AlertWatcher(
+            live,
+            session,
+            resolved,
+            anomara,
+            converter_installed=lambda: counters is not None and counters.converter_installed,
+        )
+        if live is not None and (resolved.live_enabled if watcher is None else watcher)
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if probe is not None:
             probe.reachable()  # starts the first probe; never waits for it
-        yield
+        if alerts is not None:
+            alerts.start()
+        try:
+            yield
+        finally:
+            if alerts is not None:
+                alerts.stop()
 
     app = FastAPI(
         title="Veyltrace gateway", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
@@ -178,12 +208,12 @@ def create_app(
         receiving = live is not None and live.receiving(resolved.live.receiving_s)
         return health_now(health, probe.reachable() if probe is not None else None, receiving)
 
-    root = runs if runs is not None else runs_root()
     app.include_router(case_router(resolved, root), prefix=API_PREFIX, responses=ERRORS)
-    runner = jobs if jobs is not None else JobRunner(root, config_dir=config_dir)
     app.include_router(submit_router(resolved, root, runner), prefix=API_PREFIX, responses=ERRORS)
     app.include_router(run_router(resolved, root, runner), prefix=API_PREFIX, responses=ERRORS)
     app.include_router(
-        live_router(resolved, live, counters, root, runner), prefix=API_PREFIX, responses=ERRORS
+        live_router(resolved, live, counters, root, runner, session=session, watcher=alerts, anomara=anomara),
+        prefix=API_PREFIX,
+        responses=ERRORS,
     )
     return app

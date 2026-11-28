@@ -1827,6 +1827,88 @@
         "title": "LiveRequest",
         "type": "object"
       },
+      "LiveSeries": {
+        "additionalProperties": false,
+        "description": "`GET /live/series` (06 §3.4): recent RED series of the buffer, display only. `latency` and\n`errors` are Anomara's entry-service SLIs, the series the watcher's `detect_alert` judges;\n`span_rate` is a plain count of the service's spans per bucket, per second. `entry_services`\nare the services the shared entry rule picks.",
+        "properties": {
+          "bucket_s": {
+            "title": "Bucket S",
+            "type": "integer"
+          },
+          "entry_services": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entry Services",
+            "type": "array"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/LiveSeriesLine"
+            },
+            "title": "Series",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bucket_s",
+          "entry_services",
+          "series"
+        ],
+        "title": "LiveSeries",
+        "type": "object"
+      },
+      "LiveSeriesLine": {
+        "additionalProperties": false,
+        "description": "One display series of `GET /live/series` (06 §3.4): bucket starts (ns, data time) and\nvalues, at most `api.series_max_points` of them. `signal` is the RED letter (`latency`,\n`errors`, `span_rate`); `sli` names the series behind it (`latency_p99`, `error_rate`, a\nmetric name when the buffer has no spans, or `span_rate`).",
+        "properties": {
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "signal": {
+            "enum": [
+              "latency",
+              "errors",
+              "span_rate"
+            ],
+            "title": "Signal",
+            "type": "string"
+          },
+          "sli": {
+            "title": "Sli",
+            "type": "string"
+          },
+          "t_ns": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "T Ns",
+            "type": "array"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Value",
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "signal",
+          "sli",
+          "unit",
+          "t_ns",
+          "value"
+        ],
+        "title": "LiveSeriesLine",
+        "type": "object"
+      },
       "LiveSnapshot": {
         "additionalProperties": false,
         "description": "`POST /live/snapshot` (06 §3.4): the content-derived id of the snapshot written.",
@@ -1844,7 +1926,7 @@
       },
       "LiveStatus": {
         "additionalProperties": false,
-        "description": "`live_status` (06 §3.4) without the watcher fields: the alert watcher is cut to v1.1\n(#227), so its state and last alert time arrive with it. Rows and bytes are per source;\ndata times are ns; `requests` counts the receiver's accepted, duplicate and rejected bodies,\n`dropped` the batches the buffer refused by reason, and `scrub` the converter's counters.",
+        "description": "`live_status` (06 §3.4). Rows and bytes are per source; data times are ns; `requests`\ncounts the receiver's accepted, duplicate and rejected bodies, `dropped` the batches the buffer\nrefused by reason, `scrub` the converter's counters, and `watcher` the alert watcher's state.",
         "properties": {
           "bytes": {
             "additionalProperties": {
@@ -1931,6 +2013,9 @@
             },
             "title": "Snapshots",
             "type": "array"
+          },
+          "watcher": {
+            "$ref": "#/components/schemas/LiveWatcher"
           }
         },
         "required": [
@@ -1944,9 +2029,103 @@
           "dropped",
           "scrub",
           "snapshots",
-          "run_ids"
+          "run_ids",
+          "watcher"
         ],
         "title": "LiveStatus",
+        "type": "object"
+      },
+      "LiveWatcher": {
+        "additionalProperties": false,
+        "description": "The alert watcher's state in `live_status` (06 §3.4). `off`: not running (`live.enabled`\nfalse, or an app built without it); `watching`: calling `detect_alert` every `interval_s`;\n`settling`: an alert fired at `pending_trigger_ns` (the breach start, data time) and the\nsnapshot waits for `settle_s` of data after it. `last_alert_ns` is the breach start of the\nlast alert fired, `alerts` how many fired and `checks` how many `detect_alert` calls ran since\nstart; `last_check_ms` is the last call's wall time (06 OQ-5) and `last_error` the last\nfailure (a detector exception, a snapshot conflict, a missing adapter), else null.",
+        "properties": {
+          "alerts": {
+            "title": "Alerts",
+            "type": "integer"
+          },
+          "checks": {
+            "title": "Checks",
+            "type": "integer"
+          },
+          "cooldown_s": {
+            "title": "Cooldown S",
+            "type": "integer"
+          },
+          "interval_s": {
+            "title": "Interval S",
+            "type": "integer"
+          },
+          "last_alert_ns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Alert Ns"
+          },
+          "last_check_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check Ms"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "pending_trigger_ns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Trigger Ns"
+          },
+          "settle_s": {
+            "title": "Settle S",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "off",
+              "watching",
+              "settling"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "interval_s",
+          "cooldown_s",
+          "settle_s",
+          "last_alert_ns",
+          "pending_trigger_ns",
+          "alerts",
+          "checks",
+          "last_check_ms",
+          "last_error"
+        ],
+        "title": "LiveWatcher",
         "type": "object"
       },
       "Onsets": {
@@ -4349,6 +4528,181 @@
           }
         },
         "summary": "Post Diagnose"
+      }
+    },
+    "/api/v1/live/events": {
+      "get": {
+        "operationId": "get_events_api_v1_live_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "alert_fired, snapshot_written and run_progress events with increasing ids"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Events"
+      }
+    },
+    "/api/v1/live/series": {
+      "get": {
+        "operationId": "get_series_api_v1_live_series_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Service"
+            }
+          },
+          {
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "latency",
+                    "errors",
+                    "span_rate"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Signal"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveSeries"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Series"
       }
     },
     "/api/v1/live/snapshot": {
