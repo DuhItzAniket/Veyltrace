@@ -12,8 +12,8 @@ lock has to say exactly what the engines computed with. Three rules make that tr
    null, so the loader rejects NaN, ±inf and any float with round(x, 9) != x. Overrides are
    coerced to the base value's type (int widens to float, nothing else changes type), so
    `anomara.slo.k=3` and `=3.0` give the same lock.
-3. **The lock is machine-independent.** `core.paths` and every top-level `fetch` subtree are
-   environment keys and stay out of the lock, `config/gateway.yaml` never enters it, and
+3. **The lock is machine-independent.** `core.paths`, `causivra.signing` and every `fetch`
+   subtree are environment keys and stay out of the lock, `config/gateway.yaml` never enters it, and
    path-valued keys (`*_path`, `*_dir`, plural forms) must be relative POSIX paths, resolved at
    use time under `data_root()` (D-24).
 
@@ -123,13 +123,21 @@ LOCK_SCHEMA_VERSION: Final = CONTRACTS["config_lock"].version
 
 #: Key-name suffixes of path-valued keys in lock-bound sections (critic gap "path keys"): their
 #: values must be null or relative POSIX paths (infralume.events.overlay_path, anomara.tsfm.
-#: weights_path, causalith.topology.static_path, causivra.signing.public_key_path, ...).
+#: weights_path, causalith.topology.static_path, ...).
 PATH_KEY_SUFFIXES: tuple[str, ...] = ("_path", "_paths", "_dir", "_dirs")
 # Environment subtrees kept out of the lock (D-24): a `fetch` subtree at any depth (dataset
-# download settings, e.g. infralume.sources.fetch), and the top-level `paths` subtree of core only:
-# causalith.paths.* (k, max_len, ...) are analysis keys (05-causalith §4) and must be locked.
+# download settings, e.g. infralume.sources.fetch), the top-level `paths` subtree of core only
+# (causalith.paths.* (k, max_len, ...) are analysis keys, 05-causalith §4, and must be locked), and
+# Causivra's top-level `signing` subtree: whether this machine signs receipts and which public key
+# it trusts change no artefact hash (the signature sits outside every hash, 10 §3.8 step 6), so they
+# must not change config_sha256 or the run id either (#679).
 _ENV_KEY_FETCH = "fetch"
 _ENV_KEY_PATHS = "paths"
+_ENV_KEY_SIGNING = "signing"
+_SECTION_ENV_KEYS: Final = {
+    CORE: (_ENV_KEY_FETCH, _ENV_KEY_PATHS),
+    "causivra": (_ENV_KEY_FETCH, _ENV_KEY_SIGNING),
+}
 # Strings that are machine paths whatever their key: POSIX/UNC absolute, home-relative, a drive.
 _ABSOLUTE_PATH_RE = re.compile(r"(?:/|\\\\|~[/\\]|[A-Za-z]:[/\\])")
 
@@ -281,7 +289,7 @@ def _check_lock_string(value: str, where: str) -> None:
 def env_keys(section: str) -> tuple[str, ...]:
     """Top-level keys of `section` that are environment, not config, and never enter the lock.
     (A `fetch` key is environment at any depth too; see _split_environment.)"""
-    return (_ENV_KEY_FETCH, _ENV_KEY_PATHS) if section == CORE else (_ENV_KEY_FETCH,)
+    return _SECTION_ENV_KEYS.get(section, (_ENV_KEY_FETCH,))
 
 
 def _pop_nested_fetch(body: dict[str, Any], prefix: str, environment: dict[str, Any]) -> None:
@@ -582,7 +590,8 @@ class ResolvedConfig:
     """The fully resolved configuration of one run: lock sections, calibration, environment.
 
     `sections` holds core, the ten engines and llm, exactly as parsed back from `lock_bytes()`.
-    `environment` holds the keys kept out of the lock (`core.paths`, `<section>.fetch`), keyed
+    `environment` holds the keys kept out of the lock (`core.paths`, `causivra.signing`,
+    `<section>.fetch`), keyed
     "<section>.<key>"; it is empty on a config rebuilt with from_lock. Two ResolvedConfigs are
     equal when their lock bytes are equal.
     """

@@ -448,6 +448,7 @@ class _Run:
             force_record=self.plan.force_record,
             resolved=self.resolved,
             unredacted_hint=step.name in HINT_READERS,
+            convert_cache=self.plan.convert_cache,
         )
 
 

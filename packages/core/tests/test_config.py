@@ -127,6 +127,20 @@ def test_environment_keys_stay_out_of_the_lock(cfg_dir: Path) -> None:
     assert fetch["mirror"] == "https://example.invalid/x" if probe_fetch else fetch
 
 
+def test_receipt_signing_is_environment(cfg_dir: Path) -> None:
+    """#679: causivra.signing (10 §4) changes no artefact, so it must not change the lock or run id;
+    a `signing` key elsewhere is an ordinary lock key. Overrides reach it like any other key."""
+    plain = resolve(cfg_dir)
+    signed = resolve(cfg_dir, {"causivra.signing.enabled": True, "causivra.signing.public_key_path": "k.pub"})
+    assert signed.lock_bytes() == plain.lock_bytes()
+    assert "signing" not in json.loads(plain.lock_bytes())["sections"]["causivra"]
+    assert signed.environment["causivra.signing"] == {"enabled": True, "public_key_path": "k.pub"}
+    rebuilt = ResolvedConfig.from_lock_bytes(signed.lock_bytes())
+    assert "causivra.signing" not in rebuilt.environment  # replay never sees the recorder's settings
+    append_yaml(cfg_dir, "relentra", "signing:\n  enabled: true\n")
+    assert json.loads(resolve(cfg_dir).lock_bytes())["sections"]["relentra"]["signing"] == {"enabled": True}
+
+
 def test_config_dir_location_never_enters_the_lock(cfg_dir: Path, tmp_path: Path) -> None:
     other = tmp_path / "elsewhere" / "config"
     shutil.copytree(cfg_dir, other)
