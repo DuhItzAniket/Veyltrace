@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Veyltrace",
+  "version": "../package.json",
+  "identifier": "dev.veyltrace.console",
+  "build": {
+    "frontendDist": "../shell",
+    "beforeBuildCommand": "pnpm run console"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http: https:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "Veyltrace contributors",
+    "copyright": "Veyltrace contributors, Apache-2.0",
+    "license": "Apache-2.0",
+    "category": "DeveloperTool",
+    "shortDescription": "Root-cause analysis for microservice outages",
+    "longDescription": "Veyltrace ranks the likely root causes of a microservice outage from its metrics, logs and traces, checks each claim with a deterministic verifier, and records a replayable receipt. The desktop app runs the engine locally; the phone app connects to a paired engine.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
+  }
+}

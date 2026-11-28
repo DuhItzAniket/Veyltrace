@@ -1,0 +1,13 @@
+{
+  "build": {
+    "frontendDist": "../../../console/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Veyltrace"
+      }
+    ]
+  }
+}
