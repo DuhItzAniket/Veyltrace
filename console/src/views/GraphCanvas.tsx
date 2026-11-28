@@ -32,7 +32,7 @@ function style(t: Tokens): cytoscape.StylesheetJson {
         "text-valign": "bottom",
         "text-margin-y": 6,
         "text-wrap": "ellipsis",
-        "text-max-width": "120px",
+        "text-max-width": "180px", // room for a long id such as card-gateway.example
         "text-background-color": t.bg,
         "text-background-opacity": 0.85,
         "text-background-padding": "2px",
@@ -113,7 +113,7 @@ export default function GraphCanvas({ model, tokens }: { model: GraphModel; toke
         depthSort: (a, b) => (a.id() < b.id() ? -1 : a.id() > b.id() ? 1 : 0),
       },
       // Fit, not explore: the page scrolls, the graph does not steal the wheel or touch.
-      maxZoom: 1.25, // a small graph stays at reading size instead of filling the frame
+      maxZoom: 1.75, // a small graph is enlarged to fill the frame, but not past a readable size
       userZoomingEnabled: false,
       userPanningEnabled: false,
       boxSelectionEnabled: false,

@@ -181,7 +181,8 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
             </dd>
             <dt>Budget used</dt>
             <dd>
-              {p.budget_used.turns} turns, {p.budget_used.tokens_in} tokens in, {p.budget_used.tokens_out} out
+              {p.budget_used.turns} {p.budget_used.turns === 1 ? "turn" : "turns"}, {p.budget_used.tokens_in}{" "}
+              {p.budget_used.tokens_in === 1 ? "token" : "tokens"} in, {p.budget_used.tokens_out} out
             </dd>
           </dl>
           {p.proposals.length === 0 && (

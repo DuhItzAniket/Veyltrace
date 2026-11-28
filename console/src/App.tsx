@@ -132,6 +132,14 @@ function HealthChip() {
     };
   }, []);
   const h = health.data;
+  const statusWord =
+    health.error !== null
+      ? "unreachable"
+      : h === undefined
+        ? "checking"
+        : h.status === "ok"
+          ? "ok"
+          : "degraded";
   const chip =
     health.error !== null ? (
       <Chip tone="bad" shape="✖">
@@ -153,7 +161,7 @@ function HealthChip() {
   const origin = gatewayOrigin();
   return (
     <details className="health" ref={box}>
-      <summary aria-label="Gateway health">{chip}</summary>
+      <summary aria-label={`Gateway health: ${statusWord}`}>{chip}</summary>
       <div className="health-panel">
         <h2>Gateway</h2>
         {health.error !== null && (

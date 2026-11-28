@@ -121,40 +121,44 @@ export interface EvidenceQuery {
   offset: number;
 }
 
+/** One URL path segment: a route param that decodes to "?", "#" or "../" must not reach another path. */
+const seg = (part: string): string => encodeURIComponent(part);
+
 export const api = {
   /** `c` tests a connection other than the one in use (the Connection screen). */
   health: (c?: Connection) => call<Health>("/health", {}, {}, c),
   datasets: (c?: Connection) => call<DatasetSummary[]>("/datasets", {}, {}, c),
   cases: (dataset: string, limit: number, offset: number) =>
     call<CasePage>("/cases", { dataset, limit, offset }),
-  caseManifest: (dataset: string, caseId: string) => call<CaseManifest>(`/cases/${dataset}/${caseId}`),
+  caseManifest: (dataset: string, caseId: string) =>
+    call<CaseManifest>(`/cases/${seg(dataset)}/${seg(caseId)}`),
   runs: (dataset: string) => call<RunStatus[]>("/runs", { dataset }),
-  run: (runId: string) => call<RunStatus>(`/runs/${runId}`),
+  run: (runId: string) => call<RunStatus>(`/runs/${seg(runId)}`),
   startRun: (request: RunRequest) =>
     call<RunStatus>("/runs", {}, { method: "POST", body: JSON.stringify(request) }),
-  verdict: (runId: string) => call<Verdict>(`/runs/${runId}/verdict`),
-  card: (runId: string) => call<Card>(`/runs/${runId}/card`),
-  alert: (runId: string) => call<Alert>(`/runs/${runId}/alert`),
-  runManifest: (runId: string) => call<RunManifest>(`/runs/${runId}/run-manifest`),
-  configLock: (runId: string) => call<ConfigLock>(`/runs/${runId}/config-lock`),
-  evidence: (runId: string, q: EvidenceQuery) => call<EvidencePage>(`/runs/${runId}/evidence`, { ...q }),
-  atom: (runId: string, atomId: string) => call<EvidenceRow>(`/runs/${runId}/evidence/${atomId}`),
-  graph: (runId: string) => call<GraphView>(`/runs/${runId}/graph`),
-  onsets: (runId: string) => call<Onsets>(`/runs/${runId}/onsets`),
-  changes: (runId: string) => call<ChangesRow[]>(`/runs/${runId}/changes`),
+  verdict: (runId: string) => call<Verdict>(`/runs/${seg(runId)}/verdict`),
+  card: (runId: string) => call<Card>(`/runs/${seg(runId)}/card`),
+  alert: (runId: string) => call<Alert>(`/runs/${seg(runId)}/alert`),
+  runManifest: (runId: string) => call<RunManifest>(`/runs/${seg(runId)}/run-manifest`),
+  configLock: (runId: string) => call<ConfigLock>(`/runs/${seg(runId)}/config-lock`),
+  evidence: (runId: string, q: EvidenceQuery) => call<EvidencePage>(`/runs/${seg(runId)}/evidence`, { ...q }),
+  atom: (runId: string, atomId: string) => call<EvidenceRow>(`/runs/${seg(runId)}/evidence/${seg(atomId)}`),
+  graph: (runId: string) => call<GraphView>(`/runs/${seg(runId)}/graph`),
+  onsets: (runId: string) => call<Onsets>(`/runs/${seg(runId)}/onsets`),
+  changes: (runId: string) => call<ChangesRow[]>(`/runs/${seg(runId)}/changes`),
   /** At most `api.series_max_points` points per series, chosen by the gateway (display only). */
   series: (runId: string, service: string, signal: string) =>
-    call<SignalCubeSeriesRow[]>(`/runs/${runId}/series`, { service, signal }),
+    call<SignalCubeSeriesRow[]>(`/runs/${seg(runId)}/series`, { service, signal }),
   /** 404 `artifact_missing` when AI was off (no proposals.json). */
-  proposals: (runId: string) => call<Proposals>(`/runs/${runId}/proposals`),
+  proposals: (runId: string) => call<Proposals>(`/runs/${seg(runId)}/proposals`),
   /** The trace lines and the gateway's hash-chain check; 404 when AI was off. */
-  agentTrace: (runId: string) => call<AgentTrace>(`/runs/${runId}/agent-trace`),
-  receipt: (runId: string) => call<Receipt>(`/runs/${runId}/receipt`),
+  agentTrace: (runId: string) => call<AgentTrace>(`/runs/${seg(runId)}/agent-trace`),
+  receipt: (runId: string) => call<Receipt>(`/runs/${seg(runId)}/receipt`),
   /** card.md as text: fetched with the token, so the download works behind auth too. */
-  cardMarkdown: async (runId: string) => (await send(`/runs/${runId}/card.md`, {}, {}, current)).text(),
-  startReplay: (runId: string) => call<ReplayReport>(`/runs/${runId}/replay`, {}, { method: "POST" }),
+  cardMarkdown: async (runId: string) => (await send(`/runs/${seg(runId)}/card.md`, {}, {}, current)).text(),
+  startReplay: (runId: string) => call<ReplayReport>(`/runs/${seg(runId)}/replay`, {}, { method: "POST" }),
   /** 404 `replay_not_found` until a replay was requested (replays live in gateway memory). */
-  replay: (runId: string) => call<ReplayReport>(`/runs/${runId}/replay`),
+  replay: (runId: string) => call<ReplayReport>(`/runs/${seg(runId)}/replay`),
 };
 
 /** One server-sent event: its `event:` name and its `data:` text (06 §3.2 run events). */
@@ -198,7 +202,7 @@ export async function streamRunEvents(
   signal: AbortSignal,
 ): Promise<void> {
   const c = current;
-  const response = await fetch(url(c, `/runs/${runId}/events`), {
+  const response = await fetch(url(c, `/runs/${seg(runId)}/events`), {
     headers: headers(c, { accept: "text/event-stream" }),
     signal,
   });
