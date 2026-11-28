@@ -263,3 +263,55 @@ def test_a_replay_without_a_report_keeps_only_its_exit_code(
     report = json.loads(_call(app, "GET", f"/api/v1/runs/{rid}/replay")[1])
     assert (report["exit_code"], report["meaning"]) == (1, "error")
     assert (report["checks"], report["env_drift"], report["first_divergence"]) == ([], [], None)
+
+
+@pytest.mark.parametrize(
+    ("written", "checks", "error"),
+    [
+        ('{"checks": [{"id": "R1", "ok": tr', [], "unreadable replay report"),  # truncated
+        ("[1, 2]", [], None),  # not an object
+        (
+            json.dumps(
+                {
+                    "checks": [{"id": "R1"}, {"id": "R2", "ok": True, "detail": ""}],
+                    "env_drift": "x",
+                    "first_divergence": 3,
+                }
+            ),
+            [{"id": "R2", "ok": True, "detail": ""}],
+            None,
+        ),
+    ],
+)
+def test_a_malformed_replay_report_still_finishes_the_job(
+    setup: tuple[Any, JobRunner, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    written: str,
+    checks: list[dict[str, object]],
+    error: str | None,
+) -> None:
+    app, runner, root = setup
+    rid = "0123456789abcded"
+    run_dir = root / "synth" / CASE / rid
+    run_dir.mkdir(parents=True)
+    (run_dir / "receipt.json").write_text("{}\n", encoding="utf-8")
+
+    def broken_replay(argv: list[str]) -> int:
+        Path(argv[argv.index("--report") + 1]).write_text(written, encoding="utf-8")
+        return 2
+
+    monkeypatch.setattr(plugins, "names", lambda group: ("replay",))
+    monkeypatch.setattr(plugins, "load_one", lambda group, name: broken_replay)
+    assert _call(app, "POST", f"/api/v1/runs/{rid}/replay")[0] == 202
+    job = runner.replay(rid)
+    assert job is not None and job.finished.wait(WAIT_S)
+    status, body = _call(app, "GET", f"/api/v1/runs/{rid}/replay")
+    report = json.loads(body)
+    assert (status, report["state"], report["exit_code"], report["meaning"]) == (
+        200,
+        "done",
+        2,
+        "hash_mismatch",
+    )
+    assert (report["checks"], report["env_drift"], report["first_divergence"]) == (checks, [], None)
+    assert (report["error"] is None) if error is None else error in report["error"]

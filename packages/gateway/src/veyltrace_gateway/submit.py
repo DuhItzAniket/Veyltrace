@@ -11,6 +11,7 @@ from typing import Final, cast
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import ValidationError
 
 from veyltrace_core import plugins
 from veyltrace_core.config import data_root
@@ -41,10 +42,22 @@ def _report(job: ReplayJob) -> ReplayReport:
         exit_code=job.exit_code,
         meaning=meaning,
         error=job.error,
-        checks=[ReplayCheck.model_validate(c) for c in report.get("checks", [])],
-        env_drift=[str(d) for d in report.get("env_drift", [])],
-        first_divergence=report.get("first_divergence"),
+        checks=_checks(report.get("checks")),
+        env_drift=[str(d) for d in drift] if isinstance(drift := report.get("env_drift"), list) else [],
+        first_divergence=first if isinstance(first := report.get("first_divergence"), str) else None,
     )
+
+
+def _checks(raw: object) -> list[ReplayCheck]:
+    """The report's checks that have the `ReplayCheck` shape; a malformed entry is dropped rather
+    than turning `GET /replay` into a 500 (the exit code still says whether the replay passed)."""
+    checks: list[ReplayCheck] = []
+    for entry in cast(list[object], raw) if isinstance(raw, list) else []:
+        try:
+            checks.append(ReplayCheck.model_validate(entry))
+        except ValidationError:
+            continue
+    return checks
 
 
 def _sse(event: str, data: dict[str, object]) -> bytes:

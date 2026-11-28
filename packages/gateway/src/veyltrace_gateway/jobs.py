@@ -14,7 +14,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from veyltrace_core.ids import AIMode
 from veyltrace_core.pipeline import StepEvent, plan_run_id, run_case
@@ -144,7 +144,14 @@ class JobRunner:
             except Exception as exc:  # any failure is the replay's, never the worker thread's
                 code, error = None, f"{type(exc).__name__}: {exc}"
             if path.is_file():  # a command that stopped before its report leaves only the exit code
-                report = json.loads(path.read_bytes())
+                try:
+                    loaded: object = json.loads(path.read_bytes())
+                except (
+                    OSError,
+                    ValueError,
+                ) as exc:  # a truncated report must not strand the job in "running"
+                    loaded, error = {}, error or f"unreadable replay report: {type(exc).__name__}: {exc}"
+                report = cast(dict[str, Any], loaded) if isinstance(loaded, dict) else {}
         with self._lock:
             job.state, job.exit_code, job.error = ("done" if code is not None else "failed"), code, error
             job.report = report
