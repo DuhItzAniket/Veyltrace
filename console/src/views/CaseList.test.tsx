@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import runsSynth from "../fixtures/runs-synth.json";
-import { CONFIRMED, renderAt, stubGateway } from "../test/gateway";
+import { CONFIRMED, health, renderAt, stubGateway } from "../test/gateway";
 
 afterEach(() => {
   cleanup();
@@ -10,17 +10,54 @@ afterEach(() => {
 });
 
 describe("case list", () => {
-  it("lists the synth cases with system, sources and each run's state", async () => {
+  it("lists the synth cases with system, sources and each run's state, AI mode and verdict", async () => {
     stubGateway();
     renderAt("/");
     const row = (await screen.findByText("067c1ba0c360")).closest("tr");
     expect(row).not.toBeNull();
     const cells = within(row as HTMLElement);
     expect(cells.getByText("other")).toBeTruthy();
-    expect(cells.getByText("metrics, logs, traces, events")).toBeTruthy();
-    const link = cells.getByRole("link", { name: `${CONFIRMED} done` });
+    const sources = within(cells.getByRole("list", { name: "Sources" }));
+    expect(sources.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "✔metrics",
+      "✔logs",
+      "✔traces",
+      "✔events",
+    ]);
+    // The verdict status comes from the run's own verdict, fetched once the run is done.
+    const link = await cells.findByRole("link", { name: `${CONFIRMED} done AI off CONFIRMED` });
     expect(link.getAttribute("href")).toBe(`/runs/${CONFIRMED}`);
     expect(screen.getByText("5 cases")).toBeTruthy();
+  });
+
+  it("says which sources a case is missing, in words", async () => {
+    stubGateway({
+      "/cases": {
+        items: [
+          {
+            case_id: "0123456789ab",
+            dataset: "synth",
+            system: "ob",
+            sources: { metrics: true, logs: true, traces: true, events: false },
+            runs: [],
+          },
+        ],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      },
+    });
+    renderAt("/?dataset=synth");
+    const row = within((await screen.findByText("0123456789ab")).closest("tr") as HTMLElement);
+    expect(row.getByText("events missing")).toBeTruthy();
+  });
+
+  it("defaults the AI mode of a new run to the gateway's default from /health", async () => {
+    stubGateway({ "/health": { ...health, ai: { ...health.ai, default_mode: "record" } } });
+    renderAt("/");
+    await screen.findByText("Gateway ok");
+    const row = within((await screen.findByText("067c1ba0c360")).closest("tr") as HTMLElement);
+    expect(row.getByLabelText<HTMLSelectElement>("AI mode for 067c1ba0c360").value).toBe("record");
   });
 
   it("shows a dataset before its first run (an RE2 dataset folder)", async () => {
@@ -40,7 +77,8 @@ describe("case list", () => {
     renderAt("/?dataset=re2-ob");
     const row = (await screen.findByText("0123456789ab")).closest("tr") as HTMLElement;
     expect(within(row).getByText("no runs yet")).toBeTruthy();
-    expect(within(row).getAllByText("unknown until the first run")).toHaveLength(2);
+    expect(within(row).getByText("unknown")).toBeTruthy(); // system
+    expect(within(row).getByText("unknown until the first run")).toBeTruthy(); // sources
     expect(screen.getByLabelText<HTMLSelectElement>("Dataset").value).toBe("re2-ob");
   });
 
@@ -81,10 +119,9 @@ describe("case list", () => {
     stubGateway({ "/runs": [failed, ...runsSynth] });
     renderAt("/");
     const row = within((await screen.findByText("067c1ba0c360")).closest("tr") as HTMLElement);
-    const links = row.getAllByRole("link").map((a) => a.textContent);
-    expect(links).toEqual([`${failed.run_id} failed`, `${CONFIRMED} done`]);
-    expect(row.getByRole("link", { name: `${failed.run_id} failed` }).getAttribute("href")).toBe(
-      `/runs/${failed.run_id}`,
-    );
+    await row.findByRole("link", { name: `${CONFIRMED} done AI off CONFIRMED` });
+    const links = row.getAllByRole("link").map((a) => a.getAttribute("href"));
+    expect(links).toEqual([`/runs/${failed.run_id}`, `/runs/${CONFIRMED}`]);
+    expect(row.getByRole("link", { name: `${failed.run_id} failed AI record` })).toBeTruthy();
   });
 });

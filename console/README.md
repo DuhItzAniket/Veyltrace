@@ -4,7 +4,7 @@ React + TypeScript (strict) UI built with Vite 8 and pnpm. It shows Veyltrace ru
 
 - Spec: [docs/06-gateway-and-console.md §5](../docs/06-gateway-and-console.md)
 - Types: generated only, from `contracts/generated/ts`
-- Data: the local gateway API (`http://127.0.0.1:8000/api/v1`)
+- Data: the gateway API (`/api/v1`): same origin when the gateway serves the console, else the saved connection
 
 ```sh
 pnpm -C console install
@@ -12,4 +12,8 @@ pnpm -C console dev      # start the gateway first: uv run python -m veyltrace_g
 pnpm -C console check
 ```
 
-**Status (X-05 console v0).** Case list (`/`) and run view (`/runs/:runId`): run progress, status banner, conformal candidate set, ranked table with trial badges and trial drawer, evidence table with filters and atom drawer, and the card's propagation path and timeline as plain lists. Toolchain: Vite 8, React 19, TypeScript 5.9 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), type-checked ESLint (`no-explicit-any` is an error), Prettier (Markdown and `src/fixtures/` excluded) and Vitest with Testing Library on jsdom, over gateway responses captured in `src/fixtures/`. API calls go through a thin typed `fetch` wrapper (`src/api.ts`) because `contracts/generated/ts/api` has no `paths` map for openapi-fetch yet. The live view, propagation graph (Cytoscape.js), timeline chart (ECharts 6.1) and receipt view arrive with X-10. Set `VITE_GATEWAY_ORIGIN` (e.g. in `.env.development.local`) to point the dev server at a gateway other than `http://127.0.0.1:8000`. `packageManager` pins pnpm 12.11.2 for Corepack and CI; CI runs Node 24.
+**Status (v1.0).** App shell with the Veyltrace mark, navigation (Cases, Live, Connection), a gateway health chip from `/health` and a light/dark/system theme switch; design tokens in `src/styles.css` (white and green light theme, dark theme, WCAG AA pairs, Inter bundled from `@fontsource-variable/inter`); responsive down to 360 px. Case list (`/`) with each run's job state, AI mode and verdict status, and the new-run AI mode defaulting to the gateway's. Run view (`/runs/:runId`): 14-step progress from the run's event stream with 2 s polling as fallback, status banner with "k of n mandatory trials passed" from the run's `config.lock.json`, conformal candidate set, ranked table with trial badges and trial sheet, AI provenance and telemetry panel, the card's propagation path and timeline as plain lists, and the evidence table with filters and atom sheet. Live (`/live`): receiver state from `/health`. Connection (`/connection`): gateway URL and access token for this device ([docs/06 §5.6](../docs/06-gateway-and-console.md)); a 401 opens it.
+
+Toolchain: Vite 8, React 19, TypeScript 5.9 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), type-checked ESLint (`no-explicit-any` is an error), Prettier (Markdown and `src/fixtures/` excluded) and Vitest with Testing Library on jsdom, over gateway responses captured in `src/fixtures/`. API calls go through a thin typed `fetch` wrapper (`src/api.ts`) because `contracts/generated/ts/api` has no `paths` map for openapi-fetch yet. The propagation graph (Cytoscape.js), timeline chart (ECharts 6.1) and receipt view are not built.
+
+Dev server against another gateway: set `VITE_GATEWAY_ORIGIN` (e.g. in `.env.development.local`), or save the origin on the Connection screen, and add the dev origin to that gateway's `api.cors_origins`. For example, `VITE_GATEWAY_ORIGIN=http://127.0.0.1:8107 pnpm -C console dev --port 5187`. `packageManager` pins pnpm 12.11.2 for Corepack and CI; CI runs Node 24.

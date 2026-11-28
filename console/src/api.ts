@@ -1,23 +1,54 @@
-// Gateway API client (docs/06 §3.2). Responses are typed with the generated API types only
-// (contracts/generated/ts/api). That module has the OpenAPI components but no `paths` map yet, so
+// Gateway API client (docs/06 §3.2). Responses are typed with the generated types only
+// (contracts/generated/ts). That module has the OpenAPI components but no `paths` map yet, so
 // openapi-fetch cannot type the routes; this thin wrapper names each route instead until it does.
+//
+// The gateway is chosen at runtime (06 §5.6): the saved connection's origin, else the build-time
+// VITE_GATEWAY_ORIGIN, else the page's own origin (the gateway serves the console). A saved token
+// goes in the Authorization header, never in a URL; a 401 sends the console to its Connection screen.
+import type { ConfigLock } from "../../contracts/generated/ts";
 import type {
   Alert,
   Card,
+  CaseManifest,
   CasePage,
   DatasetSummary,
   ErrorBody,
   EvidencePage,
   EvidenceRow,
+  Health,
+  RunManifest,
   RunRequest,
   RunStatus,
   Verdict,
 } from "../../contracts/generated/ts/api";
+import { type Connection, loadConnection } from "./connection";
 
-// Dev: the Vite server talks to the gateway on loopback (CORS allows 127.0.0.1:5173, 06 §3.6);
-// the built console is served by the gateway itself, so it uses the same origin.
-const ORIGIN = import.meta.env.VITE_GATEWAY_ORIGIN ?? (import.meta.env.DEV ? "http://127.0.0.1:8000" : "");
-const BASE = `${ORIGIN}/api/v1`;
+/** Dispatched on `window` when the gateway answers 401, so the router can open the Connection screen. */
+export const UNAUTHORIZED_EVENT = "veyltrace:unauthorized";
+
+// Dev: the Vite server talks to a gateway on loopback (its CORS list must name the dev origin, 06 §3.6).
+const BUILD_ORIGIN =
+  import.meta.env.VITE_GATEWAY_ORIGIN ?? (import.meta.env.DEV ? "http://127.0.0.1:8000" : "");
+
+let current: Connection = loadConnection();
+
+/** The connection in use; `setConnection` replaces it for every later call. */
+export function connection(): Connection {
+  return current;
+}
+
+export function setConnection(next: Connection): void {
+  current = next;
+}
+
+/** The gateway origin calls go to ("" = this page's origin). */
+export function gatewayOrigin(c: Connection = current): string {
+  return c.origin !== "" ? c.origin : BUILD_ORIGIN;
+}
+
+function headers(c: Connection, extra: Record<string, string> = {}): Record<string, string> {
+  return c.token === "" ? extra : { ...extra, authorization: `Bearer ${c.token}` };
+}
 
 /** A non-2xx gateway response, carrying the `{error: {code, message}}` body (06 §3.1). */
 export class ApiError extends Error {
@@ -32,21 +63,41 @@ export class ApiError extends Error {
 
 type Query = Record<string, string | number | undefined>;
 
-async function call<T>(path: string, query: Query = {}, init?: RequestInit): Promise<T> {
+function url(c: Connection, path: string, query: Query = {}): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== "") params.set(key, String(value));
   }
   const qs = params.toString();
-  const response = await fetch(`${BASE}${path}${qs === "" ? "" : `?${qs}`}`, init);
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as ErrorBody | null;
-    throw new ApiError(
-      response.status,
-      body?.error.code ?? "http_error",
-      body?.error.message ?? `HTTP ${String(response.status)}`,
-    );
-  }
+  return `${gatewayOrigin(c)}/api/v1${path}${qs === "" ? "" : `?${qs}`}`;
+}
+
+async function failure(response: Response, c: Connection): Promise<ApiError> {
+  const body = (await response.json().catch(() => null)) as ErrorBody | null;
+  // Only the connection in use is "unauthorized"; testing another one on the Connection screen
+  // reports its 401 inline instead.
+  if (response.status === 401 && c === current) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  return new ApiError(
+    response.status,
+    body?.error.code ?? "http_error",
+    body?.error.message ?? `HTTP ${String(response.status)}`,
+  );
+}
+
+interface Init {
+  method?: string;
+  body?: string;
+}
+
+async function call<T>(
+  path: string,
+  query: Query = {},
+  init: Init = {},
+  c: Connection = current,
+): Promise<T> {
+  const extra: Record<string, string> = init.body === undefined ? {} : { "content-type": "application/json" };
+  const response = await fetch(url(c, path, query), { ...init, headers: headers(c, extra) });
+  if (!response.ok) throw await failure(response, c);
   return (await response.json()) as T;
 }
 
@@ -59,24 +110,80 @@ export interface EvidenceQuery {
 }
 
 export const api = {
-  datasets: () => call<DatasetSummary[]>("/datasets"),
+  /** `c` tests a connection other than the one in use (the Connection screen). */
+  health: (c?: Connection) => call<Health>("/health", {}, {}, c),
+  datasets: (c?: Connection) => call<DatasetSummary[]>("/datasets", {}, {}, c),
   cases: (dataset: string, limit: number, offset: number) =>
     call<CasePage>("/cases", { dataset, limit, offset }),
+  caseManifest: (dataset: string, caseId: string) => call<CaseManifest>(`/cases/${dataset}/${caseId}`),
   runs: (dataset: string) => call<RunStatus[]>("/runs", { dataset }),
   run: (runId: string) => call<RunStatus>(`/runs/${runId}`),
   startRun: (request: RunRequest) =>
-    call<RunStatus>(
-      "/runs",
-      {},
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(request),
-      },
-    ),
+    call<RunStatus>("/runs", {}, { method: "POST", body: JSON.stringify(request) }),
   verdict: (runId: string) => call<Verdict>(`/runs/${runId}/verdict`),
   card: (runId: string) => call<Card>(`/runs/${runId}/card`),
   alert: (runId: string) => call<Alert>(`/runs/${runId}/alert`),
+  runManifest: (runId: string) => call<RunManifest>(`/runs/${runId}/run-manifest`),
+  configLock: (runId: string) => call<ConfigLock>(`/runs/${runId}/config-lock`),
   evidence: (runId: string, q: EvidenceQuery) => call<EvidencePage>(`/runs/${runId}/evidence`, { ...q }),
   atom: (runId: string, atomId: string) => call<EvidenceRow>(`/runs/${runId}/evidence/${atomId}`),
 };
+
+/** One server-sent event: its `event:` name and its `data:` text (06 §3.2 run events). */
+export interface SseMessage {
+  event: string;
+  data: string;
+}
+
+/**
+ * Split an event-stream buffer into complete messages and the unfinished rest (the SSE framing of the
+ * HTML standard: one field per line, a blank line ends a message, `event` defaults to "message").
+ */
+export function parseSse(buffer: string): { messages: SseMessage[]; rest: string } {
+  const blocks = buffer.replace(/\r\n?/g, "\n").split("\n\n");
+  const rest = blocks.pop() ?? "";
+  const messages: SseMessage[] = [];
+  for (const block of blocks) {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line === "" || line.startsWith(":")) continue;
+      const colon = line.indexOf(":");
+      const field = colon === -1 ? line : line.slice(0, colon);
+      const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
+      if (field === "event") event = value;
+      else if (field === "data") data.push(value);
+    }
+    if (data.length > 0 || event !== "message") messages.push({ event, data: data.join("\n") });
+  }
+  return { messages, rest };
+}
+
+/**
+ * Read `GET /runs/{id}/events` until it ends, calling `onMessage` per event. Uses fetch rather than
+ * EventSource, which cannot send the Authorization header (the token never goes in a URL). Rejects
+ * when the stream cannot be opened or breaks, so the caller can fall back to polling.
+ */
+export async function streamRunEvents(
+  runId: string,
+  onMessage: (message: SseMessage) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const c = current;
+  const response = await fetch(url(c, `/runs/${runId}/events`), {
+    headers: headers(c, { accept: "text/event-stream" }),
+    signal,
+  });
+  if (!response.ok) throw await failure(response, c);
+  if (response.body === null) throw new Error("the event stream has no body");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const parsed = parseSse(buffer + value);
+    buffer = parsed.rest;
+    parsed.messages.forEach(onMessage);
+  }
+  parseSse(`${buffer}\n\n`).messages.forEach(onMessage);
+}

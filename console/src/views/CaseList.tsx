@@ -1,22 +1,19 @@
-// Case list (docs/06 §5.2 "/"): datasets, cases with system, sources and run states, and a Run
-// button with the AI mode. Dataset and page live in the URL so the view can be shared.
+// Case list (docs/06 §5.2 "/"): datasets, cases with system, sources and every run with its job
+// state, AI mode and verdict status, and a Run button with the AI mode (defaulting to the gateway's
+// jobs.default_ai_mode from /health). Dataset and page live in the URL so the view can be shared.
+// On a phone the table turns into one card per case (styles.css, `.case-table`).
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import type { CaseSummary, RunRequest, RunStatus } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
-import { Failure, Pager } from "./ui";
+import { SourceChips } from "./Provenance";
+import { AiModeChip, Chip, Failure, Pager, RunStateChip, StatusChip } from "./ui";
 
 const PAGE = 50; // cases per page (a priori: one screen of rows)
 const AI_MODES: RunRequest["ai_mode"][] = ["off", "record", "replay"];
 const UNKNOWN = "unknown until the first run";
-
-function sourcesText(c: CaseSummary): string {
-  if (c.sources === null) return UNKNOWN;
-  const present = Object.entries(c.sources).filter(([, on]) => on);
-  return present.length === 0 ? "none" : present.map(([name]) => name).join(", ");
-}
 
 /** The case's finished runs and every queued, running or failed run the gateway reports for it
  * (06 §5.2: the latest run status), sorted by run id. */
@@ -25,9 +22,52 @@ function runIds(c: CaseSummary, states: Map<string, RunStatus>): string[] {
   return [...new Set([...c.runs, ...reported])].sort();
 }
 
-function CaseRow({ c, states }: { c: CaseSummary; states: Map<string, RunStatus> }) {
+/** One run: id, job state, AI mode and, once done, the verdict status read from its verdict. */
+function RunEntry({ runId, status }: { runId: string; status: RunStatus | undefined }) {
+  const done = status?.state === "done";
+  const verdict = useQuery({
+    queryKey: ["verdict", runId],
+    queryFn: () => api.verdict(runId),
+    enabled: done,
+    staleTime: Infinity, // a finished run's verdict never changes (06 §5.1)
+    retry: false,
+  });
+  return (
+    <li>
+      <Link to={`/runs/${runId}`} className="run-link">
+        {/* Spaces keep the link's accessible name readable: "<id> done AI off CONFIRMED". */}
+        <code>{runId}</code>{" "}
+        {status === undefined ? (
+          <Chip tone="off">status unknown</Chip>
+        ) : (
+          <RunStateChip state={status.state} />
+        )}
+        {status !== undefined && (
+          <>
+            {" "}
+            <AiModeChip mode={status.ai_mode} />
+          </>
+        )}
+        {verdict.data !== undefined && (
+          <>
+            {" "}
+            <StatusChip status={verdict.data.status} />
+          </>
+        )}
+      </Link>
+    </li>
+  );
+}
+
+function CaseRow(props: {
+  c: CaseSummary;
+  states: Map<string, RunStatus>;
+  defaultMode: RunRequest["ai_mode"];
+}) {
+  const { c, states, defaultMode } = props;
   const navigate = useNavigate();
-  const [mode, setMode] = useState<RunRequest["ai_mode"]>("off");
+  const [chosen, setMode] = useState<RunRequest["ai_mode"] | null>(null);
+  const mode = chosen ?? defaultMode;
   const start = useMutation({
     mutationFn: () => api.startRun({ dataset: c.dataset, case_id: c.case_id, ai_mode: mode }),
     onSuccess: (status) => void navigate(`/runs/${status.run_id}`),
@@ -36,51 +76,54 @@ function CaseRow({ c, states }: { c: CaseSummary; states: Map<string, RunStatus>
   return (
     <tr>
       <th scope="row">
-        <code>{c.case_id}</code>
+        <span className="case-id">{c.case_id}</span>
       </th>
-      <td>{c.system ?? UNKNOWN}</td>
-      <td>{sourcesText(c)}</td>
-      <td>
+      <td data-label="System">
+        {c.system === null ? <span className="muted">unknown</span> : <Chip tone="neutral">{c.system}</Chip>}
+      </td>
+      <td data-label="Sources" className="wide">
+        {c.sources === null ? <span className="muted">{UNKNOWN}</span> : <SourceChips sources={c.sources} />}
+      </td>
+      <td data-label="Runs" className="wide">
         {ids.length === 0 ? (
-          "no runs yet"
+          <span className="muted">no runs yet</span>
         ) : (
-          <ul className="plain">
+          <ul className="plain run-list">
             {ids.map((runId) => (
-              <li key={runId}>
-                <Link to={`/runs/${runId}`}>
-                  <code>{runId}</code> {states.get(runId)?.state ?? "status unknown"}
-                </Link>
-              </li>
+              <RunEntry key={runId} runId={runId} status={states.get(runId)} />
             ))}
           </ul>
         )}
       </td>
-      <td>
-        <label>
-          <span className="visually-hidden">AI mode for {c.case_id}</span>
-          <select
-            value={mode}
-            onChange={(e) => {
-              setMode(e.target.value as RunRequest["ai_mode"]);
+      <td data-label="New run" className="wide">
+        <div className="run-start">
+          <label>
+            <span className="visually-hidden">AI mode for {c.case_id}</span>
+            <select
+              value={mode}
+              onChange={(e) => {
+                setMode(e.target.value as RunRequest["ai_mode"]);
+              }}
+            >
+              {AI_MODES.map((m) => (
+                <option key={m} value={m}>
+                  AI {m}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn btn-primary"
+            aria-label={`Run ${c.case_id}`}
+            disabled={start.isPending}
+            onClick={() => {
+              start.mutate();
             }}
           >
-            {AI_MODES.map((m) => (
-              <option key={m} value={m}>
-                AI {m}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <button
-          type="button"
-          aria-label={`Run ${c.case_id}`}
-          disabled={start.isPending}
-          onClick={() => {
-            start.mutate();
-          }}
-        >
-          Run
-        </button>
+            {start.isPending ? "Starting…" : "Run"}
+          </button>
+        </div>
         {start.error !== null && <Failure error={start.error} />}
       </td>
     </tr>
@@ -89,7 +132,8 @@ function CaseRow({ c, states }: { c: CaseSummary; states: Map<string, RunStatus>
 
 export function CaseList() {
   const [params, setParams] = useSearchParams();
-  const datasets = useQuery({ queryKey: ["datasets"], queryFn: api.datasets });
+  const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
+  const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api.datasets() });
   const dataset = params.get("dataset") ?? datasets.data?.[0]?.dataset;
   const offset = Number(params.get("offset") ?? "0");
   const cases = useQuery({
@@ -101,54 +145,72 @@ export function CaseList() {
     queryKey: ["runs", dataset],
     queryFn: () => api.runs(dataset ?? ""),
     enabled: dataset !== undefined,
+    // Keep job states fresh while any run of this dataset is still queued or running.
+    refetchInterval: (q) =>
+      q.state.data?.some((r) => r.state === "queued" || r.state === "running") ? 2000 : false,
   });
   const states = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
+  const defaultMode = health.data?.ai.default_mode ?? "off";
 
   if (datasets.error !== null) return <Failure error={datasets.error} />;
-  if (datasets.data === undefined) return <p>Loading datasets…</p>;
-  if (dataset === undefined) return <p>No datasets on this laptop yet.</p>;
+  if (datasets.data === undefined) return <p className="muted">Loading datasets…</p>;
+  if (dataset === undefined) return <p className="empty">No datasets on this machine yet.</p>;
   const page = cases.data;
   return (
     <section aria-labelledby="cases-heading">
-      <h2 id="cases-heading">Cases</h2>
-      <label>
-        Dataset{" "}
-        <select
-          value={dataset}
-          onChange={(e) => {
-            setParams({ dataset: e.target.value });
-          }}
-        >
-          {datasets.data.map((d) => (
-            <option key={d.dataset} value={d.dataset}>
-              {d.dataset} ({d.cases} cases)
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="page-head">
+        <div>
+          <h2 id="cases-heading">Cases</h2>
+          <p className="muted">
+            {page === undefined
+              ? "Each case with its runs and their verdicts."
+              : `${String(page.total)} cases`}
+          </p>
+        </div>
+        <div className="toolbar">
+          <label className="inline-field">
+            Dataset
+            <select
+              value={dataset}
+              onChange={(e) => {
+                setParams({ dataset: e.target.value });
+              }}
+            >
+              {datasets.data.map((d) => (
+                <option key={d.dataset} value={d.dataset}>
+                  {d.dataset} ({d.cases} cases)
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </div>
       {cases.error !== null && <Failure error={cases.error} />}
       {page === undefined ? (
-        cases.error === null && <p>Loading cases…</p>
+        cases.error === null && <p className="muted">Loading cases…</p>
+      ) : page.items.length === 0 ? (
+        <p className="empty">This dataset has no cases yet.</p>
       ) : (
         <>
-          <p>{page.total} cases</p>
-          <table>
-            <caption className="visually-hidden">Cases of {dataset}</caption>
-            <thead>
-              <tr>
-                <th scope="col">Case</th>
-                <th scope="col">System</th>
-                <th scope="col">Sources</th>
-                <th scope="col">Runs</th>
-                <th scope="col">New run</th>
-              </tr>
-            </thead>
-            <tbody>
-              {page.items.map((c) => (
-                <CaseRow key={c.case_id} c={c} states={states} />
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="case-table stack-table">
+              <caption className="visually-hidden">Cases of {dataset}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Case</th>
+                  <th scope="col">System</th>
+                  <th scope="col">Sources</th>
+                  <th scope="col">Runs</th>
+                  <th scope="col">New run</th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.items.map((c) => (
+                  <CaseRow key={c.case_id} c={c} states={states} defaultMode={defaultMode} />
+                ))}
+              </tbody>
+            </table>
+          </div>
           <Pager
             offset={page.offset}
             limit={page.limit}

@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router";
 
 import type { EvidenceRow } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
-import { AtomLink, Failure, Pager, num } from "./ui";
+import { AtomLink, Chip, Drawer, Failure, Pager, num } from "./ui";
 
 const PAGE = 50; // atoms per page (a priori: one screen; the gateway default is 200)
 
@@ -34,7 +34,7 @@ function valueText(row: EvidenceRow): string {
 }
 
 export function AtomPanel({ runId }: { runId: string }) {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const atomId = params.get("atom");
   const atom = useQuery({
     queryKey: ["atom", runId, atomId],
@@ -44,14 +44,25 @@ export function AtomPanel({ runId }: { runId: string }) {
   });
   if (atomId === null) return null;
   const row = atom.data;
+  const close = () => {
+    const next = new URLSearchParams(params);
+    next.delete("atom");
+    setParams(next);
+  };
   return (
-    <section aria-label={`Atom ${atomId}`} className="drawer">
-      <h3>
-        Atom <code>{atomId}</code>
-      </h3>
+    <Drawer
+      label={`Atom ${atomId}`}
+      title={
+        <>
+          Atom <code>{atomId}</code>
+        </>
+      }
+      onClose={close}
+    >
       {atom.error !== null && <Failure error={atom.error} />}
+      {row === undefined && atom.error === null && <p className="muted">Loading atom…</p>}
       {row !== undefined && (
-        <dl>
+        <dl className="rows">
           <dt>Candidate</dt>
           <dd>{row.component === null ? row.candidate : `${row.candidate}/${row.component}`}</dd>
           <dt>Kind</dt>
@@ -61,7 +72,9 @@ export function AtomPanel({ runId }: { runId: string }) {
           <dt>Window</dt>
           <dd>{row.window}</dd>
           <dt>Value</dt>
-          <dd title={String(row.value)}>{valueText(row)}</dd>
+          <dd title={String(row.value)} className="mono">
+            {valueText(row)}
+          </dd>
           <dt>Holds</dt>
           <dd>{row.holds === null ? "n/a" : String(row.holds)}</dd>
           <dt>Origin and producer</dt>
@@ -70,11 +83,11 @@ export function AtomPanel({ runId }: { runId: string }) {
           </dd>
           <dt>Arguments</dt>
           <dd>
-            <code>{row.args_json}</code>
+            <code className="atom-args">{row.args_json}</code>
           </dd>
           <dt>Refs</dt>
           <dd>
-            <ul>
+            <ul className="plain">
               {row.refs.map((ref) => (
                 <li key={ref}>
                   <code>{ref}</code>
@@ -84,7 +97,7 @@ export function AtomPanel({ runId }: { runId: string }) {
           </dd>
         </dl>
       )}
-    </section>
+    </Drawer>
   );
 }
 
@@ -110,8 +123,8 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
     setParams(next);
   };
   const select = (label: string, key: string, options: string[]) => (
-    <label>
-      {label}{" "}
+    <label className="field">
+      {label}
       <select
         value={params.get(key) ?? ""}
         onChange={(e) => {
@@ -129,8 +142,18 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
   );
   const data = page.data;
   return (
-    <section aria-label="Evidence">
-      <h3>Evidence</h3>
+    <section aria-label="Evidence" className="card">
+      <div className="card-head">
+        <h3>Evidence</h3>
+        {data !== undefined && (
+          <p aria-live="polite" className="muted">
+            {data.total} atoms
+            {data.items.length > 0
+              ? `, showing ${String(data.offset + 1)}–${String(data.offset + data.items.length)}`
+              : ""}
+          </p>
+        )}
+      </div>
       <div className="filters">
         {select("Candidate", "ev_candidate", services)} {select("Kind", "ev_kind", KINDS)}{" "}
         {select("Origin", "ev_origin", ORIGINS)}
@@ -138,39 +161,40 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
       {page.error !== null && <Failure error={page.error} />}
       {data !== undefined && (
         <>
-          <p aria-live="polite">
-            {data.total} atoms
-            {data.items.length > 0
-              ? `, showing ${String(data.offset + 1)}–${String(data.offset + data.items.length)}`
-              : ""}
-          </p>
-          <table>
-            <caption className="visually-hidden">Evidence atoms</caption>
-            <thead>
-              <tr>
-                <th scope="col">Atom</th>
-                <th scope="col">Candidate</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Window</th>
-                <th scope="col">Value</th>
-                <th scope="col">Origin</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((row) => (
-                <tr key={row.atom_id}>
-                  <th scope="row">
-                    <AtomLink id={row.atom_id} />
-                  </th>
-                  <td>{row.candidate}</td>
-                  <td>{row.kind}</td>
-                  <td>{row.window}</td>
-                  <td title={String(row.value)}>{valueText(row)}</td>
-                  <td>{row.origin}</td>
+          <div className="table-wrap">
+            <table className="scroll-table">
+              <caption className="visually-hidden">Evidence atoms</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Atom</th>
+                  <th scope="col">Candidate</th>
+                  <th scope="col">Kind</th>
+                  <th scope="col">Window</th>
+                  <th scope="col">Value</th>
+                  <th scope="col">Origin</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data.items.map((row) => (
+                  <tr key={row.atom_id}>
+                    <th scope="row">
+                      <AtomLink id={row.atom_id} />
+                    </th>
+                    <td>{row.candidate}</td>
+                    <td>
+                      <Chip tone="neutral">{row.kind}</Chip>
+                    </td>
+                    <td>{row.window}</td>
+                    <td title={String(row.value)} className="num mono">
+                      {valueText(row)}
+                    </td>
+                    <td>{row.origin}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {data.items.length === 0 && <p className="empty">No atoms match these filters.</p>}
           <Pager
             offset={data.offset}
             limit={data.limit}

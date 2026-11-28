@@ -1,15 +1,23 @@
-// Small shared pieces: error line, pager, number display and the links every number needs
-// (docs/06 §5.3 rule 2: atoms link to their row, verdict fields to their definition).
+// Small shared pieces: error line, pager, chips, the drawer, and the links every number needs
+// (docs/06 §5.3 rule 2: atoms link to their row, verdict fields to their definition). Status is
+// always a word plus a shape; the colour only repeats it (rule 6).
+import { type ReactNode, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 
+import type { RunStatus, Verdict } from "../../../contracts/generated/ts/api";
 import { ApiError } from "../api";
 
 export function Failure({ error }: { error: Error }) {
   const code = error instanceof ApiError ? ` (${error.code})` : "";
   return (
-    <p role="alert">
-      Could not load{code}: {error.message}
-    </p>
+    <div role="alert" className="notice notice-bad">
+      <span className="shape" aria-hidden="true">
+        ✖
+      </span>
+      <p>
+        Could not load{code}: {error.message}
+      </p>
+    </div>
   );
 }
 
@@ -53,6 +61,108 @@ export function Field({ name, value }: { name: string; value: number | null }) {
   );
 }
 
+export type Tone = "ok" | "warn" | "bad" | "info" | "neutral" | "off" | "present";
+
+/** A pill with a shape and a word; `shape` is decorative because the word says the same. */
+export function Chip({ tone, shape, children }: { tone: Tone; shape?: string; children: ReactNode }) {
+  return (
+    <span className={`chip chip-${tone}`}>
+      {shape !== undefined && (
+        <span className="shape" aria-hidden="true">
+          {shape}
+        </span>
+      )}
+      {children}
+    </span>
+  );
+}
+
+type Status = Verdict["status"];
+export const STATUS_SHAPE: Record<Status, string> = {
+  CONFIRMED: "✔",
+  LIKELY: "◐",
+  INCONCLUSIVE: "?",
+  NO_FAULT: "∅",
+};
+const STATUS_TONE: Record<Status, Tone> = {
+  CONFIRMED: "ok",
+  LIKELY: "info",
+  INCONCLUSIVE: "warn",
+  NO_FAULT: "neutral",
+};
+
+export function StatusChip({ status }: { status: Status }) {
+  return (
+    <Chip tone={STATUS_TONE[status]} shape={STATUS_SHAPE[status]}>
+      {status}
+    </Chip>
+  );
+}
+
+const STATE_SHAPE: Record<RunStatus["state"], [Tone, string]> = {
+  queued: ["neutral", "○"],
+  running: ["info", "◔"],
+  done: ["ok", "●"],
+  failed: ["bad", "✖"],
+};
+
+export function RunStateChip({ state }: { state: RunStatus["state"] }) {
+  const [tone, shape] = STATE_SHAPE[state];
+  return (
+    <Chip tone={tone} shape={shape}>
+      {state}
+    </Chip>
+  );
+}
+
+/** AI mode as text: "off" is dashed (no model ran); record and replay name what the model did. */
+export function AiModeChip({ mode }: { mode: RunStatus["ai_mode"] }) {
+  return <Chip tone={mode === "off" ? "off" : "info"}>AI {mode}</Chip>;
+}
+
+/**
+ * A side sheet (full screen on a phone) for the trial and atom details. Focus moves to its heading
+ * when it opens; Escape, the close button or the scrim close it. Sheets can stack (an atom opened
+ * from a trial); the newest is on top and Escape closes only that one.
+ */
+export function Drawer(props: { label: string; title: ReactNode; onClose: () => void; children: ReactNode }) {
+  const { label, title, onClose, children } = props;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    heading.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const drawers = document.querySelectorAll(".drawer");
+      if (drawers[drawers.length - 1] === heading.current?.closest(".drawer")) close.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [label]);
+  return (
+    <>
+      {/* Pointer shortcut only; keyboard users have Escape and the Close button. */}
+      <div className="scrim" aria-hidden="true" onClick={onClose} />
+      <section aria-label={label} className="drawer">
+        <div className="drawer-head">
+          <h3 ref={heading} tabIndex={-1}>
+            {title}
+          </h3>
+          <button type="button" className="btn btn-ghost btn-small" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <div className="drawer-body">{children}</div>
+      </section>
+    </>
+  );
+}
+
 export function Pager(props: {
   offset: number;
   limit: number;
@@ -60,26 +170,31 @@ export function Pager(props: {
   onPage: (offset: number) => void;
 }) {
   const { offset, limit, total, onPage } = props;
+  if (offset === 0 && limit >= total) return null; // one page: nothing to move to
   return (
-    <nav aria-label="Pages">
-      <button
-        type="button"
-        disabled={offset === 0}
-        onClick={() => {
-          onPage(Math.max(0, offset - limit));
-        }}
-      >
-        Previous page
-      </button>{" "}
-      <button
-        type="button"
-        disabled={offset + limit >= total}
-        onClick={() => {
-          onPage(offset + limit);
-        }}
-      >
-        Next page
-      </button>
+    <nav aria-label="Pages" className="pager">
+      <span className="pager-buttons">
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={offset === 0}
+          onClick={() => {
+            onPage(Math.max(0, offset - limit));
+          }}
+        >
+          Previous page
+        </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={offset + limit >= total}
+          onClick={() => {
+            onPage(offset + limit);
+          }}
+        >
+          Next page
+        </button>
+      </span>
     </nav>
   );
 }

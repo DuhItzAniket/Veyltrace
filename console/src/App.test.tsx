@@ -1,19 +1,140 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import { stubGateway } from "./test/gateway";
+import { setConnection } from "./api";
+import { loadConnection, normaliseOrigin } from "./connection";
+import { CONFIRMED, Raw, renderAt, stubGateway } from "./test/gateway";
+import { applyTheme, loadTheme } from "./theme";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
+  setConnection({ origin: "", token: "" });
+  applyTheme("system", false);
 });
 
-describe("App shell", () => {
-  it("renders the heading and the main landmark", () => {
+const unauthorized = new Raw(
+  () =>
+    new Response(JSON.stringify({ error: { code: "unauthorized", message: "missing or wrong token" } }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    }),
+);
+
+describe("app shell", () => {
+  it("renders the brand heading, the main navigation and the main landmark", () => {
     stubGateway();
     render(<App />);
     expect(screen.getByRole("heading", { level: 1, name: "Veyltrace console" })).toBeTruthy();
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
+    expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual(["Cases", "Live", "Connection"]);
     expect(screen.getByRole("main")).toBeTruthy();
+  });
+
+  it("marks the current page in the navigation", async () => {
+    stubGateway();
+    renderAt("/connection");
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
+    expect(nav.getByRole("link", { name: "Connection" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("link", { name: "Cases" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("shows gateway health with its version, commit, AI default and live state", async () => {
+    stubGateway();
+    renderAt("/");
+    expect(await screen.findByText("Gateway ok")).toBeTruthy();
+    expect(screen.getByText("off · ollama qwen3.5:9b")).toBeTruthy();
+    expect(screen.getByText("not probed")).toBeTruthy();
+    expect(screen.getByText("disabled")).toBeTruthy();
+  });
+
+  it("says when the gateway is unreachable", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    renderAt("/live");
+    expect(await screen.findByText("Gateway unreachable")).toBeTruthy();
+  });
+});
+
+describe("theme", () => {
+  it("defaults to the system theme and saves an explicit choice on <html>", () => {
+    stubGateway();
+    render(<App />);
+    expect(loadTheme()).toBe("system");
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "System" }).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem("veyltrace.theme")).toBe("dark");
+    fireEvent.click(screen.getByRole("radio", { name: "System" }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(window.localStorage.getItem("veyltrace.theme")).toBeNull();
+  });
+});
+
+describe("connection", () => {
+  it("normalises a typed gateway URL to its origin and refuses other schemes", () => {
+    expect(normaliseOrigin("")).toBe("");
+    expect(normaliseOrigin(" https://laptop.example.ts.net:8443/console/ ")).toBe(
+      "https://laptop.example.ts.net:8443",
+    );
+    expect(normaliseOrigin("ftp://x")).toBeNull();
+    expect(normaliseOrigin("laptop:8000")).toBeNull();
+  });
+
+  it("sends the saved token as a bearer header to the saved origin, never in the URL", async () => {
+    const calls = stubGateway();
+    renderAt("/connection");
+    fireEvent.change(await screen.findByLabelText("Gateway URL"), {
+      target: { value: "http://192.0.2.10:8000/" },
+    });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "s3cret-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and open cases" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(loadConnection()).toEqual({ origin: "http://192.0.2.10:8000", token: "s3cret-token" });
+    const later = calls.filter((c) => c.url.pathname === "/api/v1/datasets").at(-1);
+    expect(later?.url.origin).toBe("http://192.0.2.10:8000");
+    expect(later?.headers.get("authorization")).toBe("Bearer s3cret-token");
+    expect(calls.every((c) => !c.url.search.includes("s3cret"))).toBe(true);
+  });
+
+  it("tests a connection: reachable and the token accepted", async () => {
+    stubGateway();
+    renderAt("/connection");
+    fireEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect((await screen.findByText(/^Connected: gateway 0\.1\.0/)).textContent).toContain("status ok");
+  });
+
+  it("tests a connection whose token the gateway refuses, without leaving the screen", async () => {
+    stubGateway({ "/datasets": unauthorized });
+    renderAt("/connection");
+    fireEvent.change(await screen.findByLabelText("Access token"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("Reached the gateway, but it refused this token (401).")).toBeTruthy();
+  });
+
+  it("opens the Connection screen when the gateway answers 401", async () => {
+    stubGateway({ "/datasets": unauthorized });
+    renderAt("/");
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("401");
+  });
+
+  it("disables saving an origin that is not an http(s) URL", async () => {
+    stubGateway();
+    renderAt("/connection");
+    fireEvent.change(await screen.findByLabelText("Gateway URL"), { target: { value: "laptop:8000" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save and open cases" }).disabled).toBe(
+      true,
+    );
+    expect(screen.getByText(/Enter an http:\/\/ or https:\/\/ URL/)).toBeTruthy();
+  });
+
+  it("keeps the run view working through the default same-origin connection", async () => {
+    const calls = stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    expect(await screen.findByRole("region", { name: "Verdict" })).toBeTruthy();
+    expect(calls.every((c) => c.headers.get("authorization") === null)).toBe(true);
   });
 });
