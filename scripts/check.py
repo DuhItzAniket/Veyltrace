@@ -9,6 +9,7 @@ CI and humans call the same script, so a green local run predicts a green CI run
   uv run python scripts/check.py --changelog [--base origin/main]
   uv run python scripts/check.py --fixtures-stale
   uv run python scripts/check.py --package <name> --update-golden [--cascade]   (never in CI)
+  uv run python scripts/check.py --anomara-drift   (Anomara goldens regenerated and compared, #256)
 
 Package names: the 13 under packages/, `contracts`, `bench` (path bench/), `lab` (path lab/, lint and
 tests only: lab is not a workspace member) and `console` (`pnpm -C console check`).
@@ -854,6 +855,23 @@ def check_fixtures_stale() -> Result:
     )
 
 
+ANOMARA_DRIFT_SCRIPT = "scripts/observe/anomara_drift.py"
+
+
+def check_anomara_drift() -> Result:
+    """Regenerate Anomara's synth goldens and compare them with the committed ones (#256 item 3).
+
+    Not part of any default run: bytes that differ in the last digits are the documented
+    cross-machine limit and only reported; the check fails when a value moves beyond the agreed
+    claim (about 15 significant digits) or a step fails."""
+    proc = run(python(ANOMARA_DRIFT_SCRIPT))
+    line = next((t for t in reversed(proc.tail) if t.startswith("anomara drift:")), "")
+    detail = line.removeprefix("anomara drift: ")
+    if proc.returncode != 0:
+        return Result("anomara-drift", "FAIL", detail or f"{ANOMARA_DRIFT_SCRIPT} exited {proc.returncode}")
+    return Result("anomara-drift", "OK", detail)
+
+
 # --- packages ----------------------------------------------------------------------------------------
 def package_dir(package: str) -> Path:
     if package in WORKSPACE_PACKAGES:
@@ -965,6 +983,11 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     ap.add_argument(
         "--fixtures-stale", action="store_true", help="report fixtures built from stale upstreams"
     )
+    ap.add_argument(
+        "--anomara-drift",
+        action="store_true",
+        help="regenerate Anomara's goldens, report byte drift, fail beyond the #256 claim",
+    )
     args = ap.parse_args(argv)
     gate_flags = args.require_synth or args.require_real_case or args.ai_fake
     if gate_flags and not args.determinism:
@@ -987,6 +1010,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         args.changelog,
         args.update_golden,
         args.fixtures_stale,
+        args.anomara_drift,
     )
     if not args.package and not any(selected):
         ap.error("choose a check (e.g. --package core, --lint, --tests, --determinism)")
@@ -1002,7 +1026,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     basic = (args.lint, args.types, args.tests, args.isolation)
     if args.package and not args.update_golden:
         everything = not any(basic) and not any(
-            (args.determinism, args.contracts_in_sync, args.changelog, args.fixtures_stale)
+            (
+                args.determinism,
+                args.contracts_in_sync,
+                args.changelog,
+                args.fixtures_stale,
+                args.anomara_drift,
+            )
         )
         lint, types, tests, isolation = (True,) * 4 if everything else basic
         results += package_checks(args.package, lint=lint, types=types, tests=tests, isolation=isolation)
@@ -1029,6 +1059,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if args.fixtures_stale:
         results.append(check_fixtures_stale())
+    if args.anomara_drift:
+        results.append(check_anomara_drift())
     if args.update_golden:
         results.append(check_update_golden(args.package, args.cascade))
     print("\n== summary ==", flush=True)
