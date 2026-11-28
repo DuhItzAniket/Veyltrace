@@ -66,6 +66,7 @@ re3-oracle-rq1-v1 & RQ1, RQ4 & yes & run & 33 & 784 intervals, 0 comparisons, 0 
 re3-oracle-rq2-v1 & RQ2 & yes & not run\textsuperscript{2} & not run\textsuperscript{2} & not run\textsuperscript{2} & re3-oracle-rq2-v1 (not run) \\
 veyllab-oracle-rq1-v1 & RQ1, RQ3, RQ4 & yes & not run\textsuperscript{9} & not run\textsuperscript{9} & not run\textsuperscript{9} & veyllab-oracle-rq1-v1 (not run) \\
 veyllab-oracle-rq2-v1 & RQ2, RQ3 & yes & not run\textsuperscript{9} & not run\textsuperscript{9} & not run\textsuperscript{9} & veyllab-oracle-rq2-v1 (not run) \\
+nezha-collection-start & - & - & run & n/a\textsuperscript{10} & n/a\textsuperscript{10} & nezha-collection-start \\
 perf-o11 & RQ5 & - & run & n/a\textsuperscript{10} & n/a\textsuperscript{10} & perf-o11 \\
 rq3-intervals/re2-oracle-loso-off-v1 & RQ3 & - & run & n/a\textsuperscript{10} & 12 intervals (95\% cluster bootstrap, 2000 resamples) & rq3-intervals/re2-oracle-loso-off-v1 \\
 rq3-intervals/re2-oracle-rq3-off-v1 & RQ3 & - & run & n/a\textsuperscript{10} & 24 intervals (95\% cluster bootstrap, 2000 resamples) & rq3-intervals/re2-oracle-rq3-off-v1 \\
@@ -96,6 +97,7 @@ replay/second-laptop & RQ6 & - & run & n/a\textsuperscript{11} & 1 interval (Tie
 \textsuperscript{12} not run: optional in 04 \S{}3; no experiment YAML\\
 \textsuperscript{13} not run: no experiment YAML covers it and not\_run.yaml gives no reason (04 \S{}6: R-16 fills or marks every cell)\\
 Source: fse26-oracle-rq1-v1: not run: stretch dataset; size, format and licence not verified (07 \S{}1.1 cut item 2; ADR 20261121-ak-r16-cut-list); protocol: fse26-tt (all cases, excluding bench/dev\_cases.yaml); oracle alert; no shift; all sources; AI off\\
+Source: nezha-collection-start: sha256 README.md d37d2beba5e3, nezha-oracle-rq1-v1.csv 6509c7ea653f, nezha-oracle-rq1-v1.json b057867de812\\
 Source: nezha-oracle-brief-v1: not run: LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list); protocol: nezha-ob, nezha-tt (all cases, excluding bench/dev\_cases.yaml); oracle alert; no shift; all sources; AI: veyltrace:brief qwen3.5-9b-q4\_k\_m seeds 1,2,3\\
 Source: nezha-oracle-rq1-v1: commit 0654af62a1a093474e56ee1066f1886135375324; sha256 manifest.json ce3f3328cb43, per\_case.csv f4e5242b96b4, summary.json 89551e0a2a69; protocol: nezha-ob, nezha-tt (all cases, excluding bench/dev\_cases.yaml); oracle alert; no shift; all sources; AI off\\
 Source: perf-o11: sha256 README.md 30ca6dbf4abd, i5-1135g7.csv f7c7e4d89e2f, m4-arm64.csv 150cfda8236b\\
