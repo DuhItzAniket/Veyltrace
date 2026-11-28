@@ -93,6 +93,8 @@ Core's `env_keys("causivra")` now returns `("fetch", "signing")`. The subtree re
 - The pure-Python signer is not constant time. Its threat model is a person signing their own receipts on their own laptop. That is stated in the module docstring and in 10 §5.
 - Interoperability with the `minisign` binary was checked against the format description, not by running the binary (none on this laptop).
 - Password-protected keys are not supported.
+- Verification is cofactorless and does not reject small-order public keys (stated in `ed25519.py`). Together with the timing point above, this keeps signing out of any multi-user path: the gateway never signs or verifies receipts, and must not start to without a vetted library.
+- **03 §12.2 changes wording, not shape.** The `sections` row now says the `signing` subtree of `causivra` is left out of the lock, like `core.paths` and every `fetch`. No v1.0 lock can hold it: `config/causivra.yaml` at `results-v1` has no `signing` key and overrides may only name existing keys, so no recorded run is affected. The one artefact that held it was the hand-written `contracts/examples/config_lock.example.json` (a dormant `{enabled: false, public_key_path: null}`), which `ResolvedConfig.from_lock` would now reject. The example drops the subtree (#679 review), and `packages/core/tests/test_config.py::test_contract_example_lock_rebuilds` keeps it loadable. No field, type or enum changed, so this is recorded here rather than as a Contract Change Request.
 
 **Follow-ups**
 
@@ -104,7 +106,7 @@ These tests must pass:
 
 - `packages/causivra/tests/test_signing.py`: RFC vectors, format layouts, tampering;
 - `packages/causivra/tests/test_receipt.py`: signed and unsigned receipts byte-identical, signing outside the lock, missing key leaves the receipt unsigned;
-- `packages/causivra/tests/test_replay.py`: R2 verified, exit 3, exit 4, and the key taken from the verifier's config;
+- `packages/causivra/tests/test_replay.py`: R2 verified, exit 3, exit 4, the key taken from the verifier's config, and an unsigned receipt never reading that config;
 - the determinism gate, unchanged.
 
 ## Evidence

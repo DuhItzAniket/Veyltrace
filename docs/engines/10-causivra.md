@@ -229,7 +229,7 @@ Rendered from `card.json` only: title; status banner with `confidence.level`, se
    - **Signature.** Step 10b signs the exact `receipt.json` bytes in minisign's prehashed form: algorithm `ED`, Ed25519 over BLAKE2b-512. It writes `receipt.json.minisig` with the trusted comment `file:receipt.json<TAB>hashed<TAB>run_id:<run_id>`. There is no timestamp, so the signature file is deterministic too.
    - **Hashes.** The signature file is outside every hash, and the `signing` subtree is environment that core keeps out of `config.lock.json`. A signed run's artefacts, `config_sha256` and `run_id` are therefore byte-identical to an unsigned run's.
    - **Failure.** A missing or unusable key leaves the receipt unsigned, with a warning and an `EngineResult` note (§6).
-   - **Implementation.** Ed25519 is pure Python (`veyltrace_causivra.ed25519`, RFC 8032 §5.1, checked against the §7.1 vectors). It is not constant time, which suits one person signing their own receipts on their own laptop. The minisign file formats are in `veyltrace_causivra.signing`, so `minisign -Vm receipt.json -p <key>.pub` verifies a receipt without Veyltrace.
+   - **Implementation.** Ed25519 is pure Python (`veyltrace_causivra.ed25519`, RFC 8032 §5.1, checked against the §7.1 vectors). It is not constant time, and its cofactorless verification does not reject small-order public keys, which suits one person signing their own receipts on their own laptop; the gateway never signs or verifies, and signing stays out of any multi-user path. The minisign file formats are in `veyltrace_causivra.signing`, so `minisign -Vm receipt.json -p <key>.pub` verifies a receipt without Veyltrace.
 
 ### 3.9 Replay
 
@@ -263,7 +263,7 @@ Steps:
 1. **R1** Parse `receipt.json` (schema-validated); require `_type`, exactly one subject with `subject[0].name = "verdict.json"`, `predicateType = https://veyltrace.dev/rca-verdict/v1`. Unreadable or malformed → 1.
 2. **R2** If `receipt.json.minisig` exists and a public key is configured, replay verifies three things: the key id, the Ed25519 signature of the receipt bytes (`ED` prehashed or legacy `Ed`), and the signature of the trusted comment.
    - **Failures.** A failed check → 3. An unreadable or malformed public key, or a malformed `causivra.signing` subtree → 4.
-   - **Where the key comes from.** `--public-key`, else the verifying machine's `causivra.signing.public_key_path`, read from `$VEYLTRACE_CONFIG_DIR` or `config/` above the current directory. A relative path is resolved against the directory that holds `config/`. This trust anchor is the one key replay reads from `config/`; the run's lock never carries it.
+   - **Where the key comes from.** `--public-key`, else the verifying machine's `causivra.signing.public_key_path`, read from `$VEYLTRACE_CONFIG_DIR` or `config/` above the current directory. A relative path is resolved against the directory that holds `config/`. This trust anchor is the one key replay reads from `config/`, and only when `receipt.json.minisig` exists; the run's lock never carries it.
    - **No key or no signature.** A signature with no key configured is reported ("signature present, no public key configured") and passes. No signature is reported as "unsigned" and passes, so receipts recorded before signing existed replay as before.
 3. **R3** Run dir = receipt's directory unless `--run-dir`. The receipt's embedded `run_manifest` must equal `run_manifest.json` on disk (canonical bytes), and SHA-256 of `verdict.json` must equal `subject[0].digest.sha256`; else → 3.
 4. **R4** Load the run dir's `config.lock.json` (the fully resolved config, [02 §4.1](../02-architecture.md#41-run-directory)) through core's loader; invalid or hash ≠ `config_sha256` → 4. Replay never reads the repo's current `config/<engine>.yaml` files.
@@ -276,7 +276,7 @@ Steps:
    - **R7.** Steps 5–10a then run on the regenerated files, not on copies of the stored ones.
 7. **R7** Re-run steps 5–10a (no manifest, no receipt) via `veyltrace_core.pipeline.run_case(…, from_step="faultloom", to_step="causivra.card", out_dir=<temp dir>, reuse_dir=<run dir>, write_manifest=False, write_receipt=False)`, with `ai_mode = off` if the original was `off`, else `replay`. A `CassetteMiss` raised by Relentra or the claim pass marks the verdict "not reproducible" (→ 2). A `CassetteMiss` in narration falls through to template prose and shows up as a card difference (→ 6 if the verdict matched). Any other `VeyltraceError` exits with its own replay code (`ConfigError` → 4, `ArtifactMissing` → 3); any other error → 1.
 8. **R8** Compare the recomputed `verdict_hash` and `agent_trace_head` with the receipt, then `card_hash`. To help diagnosis, also compare `evidence.parquet`, `slate.json` and `proposals.json` hashes and report the first divergent artifact.
-9. **R9** Checks run in order and the first failure stops replay with its code: R1 (1), R3 (3), R4 (4; it needs R3's manifest), R6 (3), R7, R8 (2, 6). Drift found without `--allow-env-drift` is decided last: 5 replaces 2, 6 or 0, never 1, 3 or 4.
+9. **R9** Checks run in order and the first failure stops replay with its code: R1 (1), R2 (3 for a bad signature, 4 for an unreadable key or a malformed `causivra.signing`; only when a signature exists), R3 (3), R4 (4; it needs R3's manifest), R6 (3), R7, R8 (2, 6). R2 runs before R3 on purpose: a receipt whose signature fails is not trusted for anything else, so a bad signature with an invalid lock is 3. Drift found without `--allow-env-drift` is decided last: 5 replaces 2, 6 or 0, never 1, 3 or 4.
 
 | Exit | Meaning ([02 §6.10](../02-architecture.md#610-causivra--explanation-and-receipt)) | Raised by |
 |---|---|---|
@@ -383,7 +383,7 @@ There is no `replay.*` key: R8 always compares the intermediate hashes.
 |---|---|
 | Deterministic card + receipt | < 1 s per case (*estimate*; small JSON and one Parquet read) |
 | Narration call | prompt ≈ 1,500 tokens, output ≤ 300 tokens (*estimates*); wall ≈ 1,500 / pp + 300 / tg; at the sourced 6.1–6.5 tok/s decode, output alone ≈ 50 s ([verified_agents §Q4][va-q4]); cap `narration.budget_ms` = 60 s (02 §9 *target*) |
-| Replay | time of steps 5–10 with no LLM latency (cassette), i.e. within the deterministic-path budget of ≤ 30 s per RE2 case ([02 §9](../02-architecture.md#9-cross-cutting-rules)) plus hashing; `--full` adds steps 0–4 and a raw conversion (one RE2-OB case on this laptop: 11.9 s for the whole `--full` replay, measured 2026-11-29) |
+| Replay | time of steps 5–10 with no LLM latency (cassette), i.e. within the deterministic-path budget of ≤ 30 s per RE2 case ([02 §9](../02-architecture.md#9-cross-cutting-rules)) plus hashing; `--full` adds steps 0–4 and a raw conversion (*estimate*: a single ad-hoc timing of one RE2-OB case on a Windows 11 laptop, 11.9 s for the whole `--full` replay on 2026-11-29; not from `bench/results/` or a committed config) |
 
 ## 9. Evaluation hooks and ablations
 

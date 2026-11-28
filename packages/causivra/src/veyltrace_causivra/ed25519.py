@@ -8,7 +8,8 @@ the RFC 8032 §7.1 test vectors (tests/test_signing.py).
 
 It is not constant time, so a process that can time many signatures on the same machine could
 learn about the secret key. That is acceptable for its one use, a person signing their own receipts
-on their own laptop; never use it as a general-purpose signer.
+on their own laptop; never use it as a general-purpose signer. Verification also does not reject
+small-order public keys, so keep it out of any multi-user path (the gateway never signs or verifies).
 """
 
 from __future__ import annotations

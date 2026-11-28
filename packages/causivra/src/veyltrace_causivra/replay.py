@@ -133,11 +133,19 @@ def configured_public_key(config_dir: Path | None = None) -> Path | None:
 
 def _signature(receipt_path: Path, public_key: Path | None, report: Report) -> None:
     """R2: a present signature is verified when a public key is configured; a bad one is exit 3,
-    an unreadable public key exit 4. Without a signature, or without a key, R2 only reports."""
+    an unreadable public key or a malformed `causivra.signing` exit 4. Without a signature, or
+    without a key, R2 only reports. The verifier's config is read only when a signature exists, so
+    an unsigned receipt replays exactly as before signing existed (never reads config/)."""
     signature = receipt_path.with_name(receipt_path.name + MINISIG)
     if not signature.is_file():
         report.check("R2", True, "unsigned")
         return
+    if public_key is None:
+        try:
+            public_key = configured_public_key()
+        except ConfigError as exc:
+            report.check("R2", False, f"causivra.signing: {exc}")
+            raise _Stop(ReplayExit.CONFIG) from exc
     if public_key is None:
         report.check("R2", True, "signature present, no public key configured")
         return
@@ -370,19 +378,15 @@ def replay(
     """Replay one receipt; `keep` keeps the re-run directory there instead of deleting it.
 
     `full` also regenerates steps 0–4 from the raw data (R6). `public_key` is the minisign public
-    key R2 checks a signature against; None takes `configured_public_key()`.
+    key R2 checks a signature against; None takes `configured_public_key()`, read only when
+    `receipt.json.minisig` exists.
     """
     report = Report()
     work = Path(tempfile.mkdtemp(prefix="veyltrace-replay-"))
     out_dir = keep if keep is not None else work / "run"
     try:
         receipt = _receipt(receipt_path, report)
-        try:
-            key = public_key if public_key is not None else configured_public_key()
-        except ConfigError as exc:
-            report.check("R2", False, f"causivra.signing: {exc}")
-            raise _Stop(ReplayExit.CONFIG) from exc
-        _signature(receipt_path, key, report)
+        _signature(receipt_path, public_key, report)
         directory = run_dir if run_dir is not None else receipt_path.parent
         manifest = _manifest(receipt, directory, report)
         resolved = _config(manifest, directory, report)

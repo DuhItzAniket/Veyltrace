@@ -16,7 +16,7 @@ from veyltrace_causivra.signing import SecretKey, sign
 from veyltrace_contracts import models
 from veyltrace_core import io
 from veyltrace_core.canonical import canonical_json
-from veyltrace_core.config import data_root
+from veyltrace_core.config import CONFIG_DIR_ENV, data_root
 from veyltrace_core.errors import CassetteMiss, ReplayExit, StepFailed
 from veyltrace_core.hashing import sha256_file
 from veyltrace_core.ids import AIMode, case_id
@@ -303,6 +303,21 @@ def test_the_public_key_comes_from_the_verifiers_config(tmp_path: Path) -> None:
     path.write_text(text.replace("public_key_path: null", "public_key_path: keys/v.pub"), encoding="utf-8")
     assert configured_public_key(config) == tmp_path / "keys" / "v.pub"
     assert configured_public_key(CONFIG) is None
+
+
+def test_an_unsigned_receipt_never_reads_the_verifiers_config(
+    copy: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#679 review: a stale or malformed causivra.yaml only matters when a signature is present."""
+    config = tmp_path / "config"
+    config.mkdir()
+    shutil.copy(CONFIG / "core.yaml", config / "core.yaml")
+    (config / "causivra.yaml").write_bytes(b"signing: [not, a, mapping]\n")
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+    assert replay(copy / "receipt.json").exit_code == ReplayExit.OK
+    _sign_copy(copy, tmp_path)
+    report = replay(copy / "receipt.json")
+    assert report.exit_code == ReplayExit.CONFIG and report.checks[-1]["id"] == "R2"
 
 
 # --- exit 6 detail: which card fields changed (10 §3.9 "Narrative-only mismatch") ---------------
