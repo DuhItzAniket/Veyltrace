@@ -207,7 +207,7 @@ def parse(data: Any) -> Plan:
     if unknown := set(data) - PLAN_KEYS:
         raise ValueError(f"unknown plan keys {sorted(unknown)}")
     if data.get("profile") != "ob":
-        raise ValueError("only profile 'ob' is supported (the otel profile is cut for v1.0, 05 §4)")
+        raise ValueError("only profile 'ob' is supported (the otel profile has no fault catalog yet, 05 §4)")
     seed = data.get("seed")
     if not isinstance(seed, int) or isinstance(seed, bool):
         raise ValueError("seed must be an integer")

@@ -51,6 +51,10 @@ class Runner:
         if self.dry_run:
             print(f"+ {line}", file=self.out)
 
+    def step(self, line: str) -> None:
+        """Record a step the caller performs itself (a host file operation), so a dry run lists it."""
+        self._note(line)
+
     def run(self, argv: Sequence[str], *, stdin: str | None = None, check: bool = True) -> str:
         """Run ``argv`` and return its stdout ("" in a dry run)."""
         line = shlex.join(argv) + (" <<stdin" if stdin is not None else "")

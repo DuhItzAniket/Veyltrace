@@ -1,11 +1,11 @@
 """F10, exception via feature flag, for the `otel` profile (05 §4, §6, §7).
 
-The `otel` profile is cut for v1.0 (05 §4): plan files accept only `ob`, so nothing here runs
-yet. What is fixed now is how an F10 case is labelled once it can run. 05 §6 leaves the mapping
-from flag to exception open ("per-flag mapping at X-06"), so no flag is assumed to throw. Each
-F10 case is labelled from its own telemetry instead: `exception` if the target service recorded
-an exception, else `error` (05 §6 F10 "To verify"). This module also hashes flag keys for change
-records (05 §7).
+The `otel` profile runs (05 §4) but its faults are not built: plan files accept only `ob`, so
+nothing here runs yet. What is fixed now is how an F10 case is labelled once it can run. 05 §6
+leaves the mapping from flag to exception open ("per-flag mapping at X-06"), so no flag is
+assumed to throw. Each F10 case is labelled from its own telemetry instead: `exception` if the
+target service recorded an exception, else `error` (05 §6 F10 "To verify"). This module also
+hashes flag keys for change records (05 §7).
 """
 
 from __future__ import annotations

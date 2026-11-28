@@ -4,8 +4,8 @@ Parameters are the catalog's a-priori L1/L2 levels; every value used is written 
 key's ``injection_json``. Three faults have variants (05 §6 "Tool" column): F11 cuts a CPU limit
 or breaks a Service ``targetPort``, F12 deploys one of two locally built images, F13 delays the
 datastore's network or stresses its CPU. F15 (multi-fault) and F16 (benign noise) are plan-level:
-`vlab.plan` combines catalog roots and adds the load spike. F10 needs the `otel` profile (cut for
-v1.0, 05 §4) and lives in `vlab.flags`.
+`vlab.plan` combines catalog roots and adds the load spike. F10 needs the `otel` profile, whose faults are
+not built yet (05 §4), and lives in `vlab.flags`.
 """
 
 from __future__ import annotations
