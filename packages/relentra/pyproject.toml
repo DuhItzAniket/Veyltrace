@@ -11,7 +11,8 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 # veyltrace-faultloom: evidence_cards, the predicate library and validate() (08 §2.1, §5.4).
 # veyltrace-llm: the model client, the only way Relentra talks to a model (package rule 1).
-dependencies = ["veyltrace-core", "veyltrace-contracts", "veyltrace-faultloom", "veyltrace-llm"]
+# duckdb: the investigate `sql` tool over the run's own artifacts (08 §3.7), opened via veyltrace_core.duck.
+dependencies = ["veyltrace-core", "veyltrace-contracts", "veyltrace-faultloom", "veyltrace-llm", "duckdb>=1.1"]
 
 # Engine entry point (AGENTS §5): the pipeline resolves engines by this name, never by import path.
 [project.entry-points."veyltrace.engines"]
@@ -30,4 +31,10 @@ packages = ["src/veyltrace_relentra"]
 # (M0 lead decision 2026-11-06). The lead's global deny-list always wins; the owning lane fills it.
 [tool.veyltrace.isolation]
 # FaultLoom's cards, predicate library and claim validation only (08 §5.4); never its engine code.
-allow = ["veyltrace_faultloom.cards", "veyltrace_faultloom.predicates", "veyltrace_faultloom.validation"]
+# duckdb: statement types and errors of the investigate sql tool (08 §3.7); connect stays in core.duck.
+allow = [
+    "duckdb",
+    "veyltrace_faultloom.cards",
+    "veyltrace_faultloom.predicates",
+    "veyltrace_faultloom.validation",
+]
