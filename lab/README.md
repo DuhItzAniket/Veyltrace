@@ -23,6 +23,7 @@ uv run python lab/up.py --profile ob
 uv run python lab/campaign.py --plan lab/plans/<plan>.yaml --dry-run
 uv run python lab/make_plan.py --seed <s> --laptop <n> --night <k> [--grid full]
 uv run python lab/package.py --dataset veyllab-ob --captures lab/captures/<capture_id>
+uv run python lab/release.py --dataset veyllab-ob   # local release draft in lab/captures/release/
 ```
 
-Captures and answer keys stay in `lab/captures/` (git-ignored).
+Captures, answer keys and release builds stay in `lab/captures/` (git-ignored). `lab/release.py` builds the VeylLab layout (Parquet per case, separate answer keys, Croissant, datasheet, NOTICE) and never uploads; below 120 validated cases the build is marked a draft (05 §10, §12).

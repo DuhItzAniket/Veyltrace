@@ -18,9 +18,9 @@ The lab (`lab/`) is a fault-injection testbed that runs on one 16 GB Windows lap
 
 The two profiles are **never run at the same time** ([02 §10](02-architecture.md#10-deployment-shapes)). Train Ticket does not fit: its guide asks for at least 24 GB of memory ([benchmarks_and_testbed §Q3][bt-q3]).
 
-**v1.0 scope.** Lab collection (X-11) covers only the captures the live demo (X-10) needs; the ≥ 120 target moves to v1.1 with the dataset release X-14 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md), [ADR 20261121-ak-r16-cut-list](adr/20261121-ak-r16-cut-list.md) and its 22 Nov addendum). The experiments `veyllab-oracle-rq1-v1` and `veyllab-oracle-rq2-v1` are "not run". Sections on cut work keep the design and say so.
+**v1.0 scope.** Lab collection (X-11) covers only the captures the live demo (X-10) needs; the ≥ 120 target is not reached, so the dataset release X-14 stays unpublished: `lab/release.py` (§10) builds the release layout locally and marks it a draft until the target is met ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md), [ADR 20261121-ak-r16-cut-list](adr/20261121-ak-r16-cut-list.md) and its 22 Nov addendum). The experiments `veyllab-oracle-rq1-v1` and `veyllab-oracle-rq2-v1` are "not run". Sections on cut work keep the design and say so.
 
-Out of scope here: the OTLP → canonical converter (Infralume, Observe lane, task O-07: `veyltrace_infralume.otlp` is on `main`, the `veyllab` adapter is not yet; the lab's release build would call the converter), scoring (bench, Reason lane).
+Out of scope here: the OTLP → canonical converter (Infralume, Observe lane, task O-07: `veyltrace_infralume.otlp` is on `main`, the `veyllab` adapter is not yet; the lab's release build calls the converter, §10), scoring (bench, Reason lane).
 
 ## 2. Laptop setup
 
@@ -323,7 +323,27 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 4. Post-scan every packaged file and path for deny-listed tokens; a hit removes that capture's package, withholds its key and makes the run exit 1.
 5. Merge the answer key into `${VEYLTRACE_DATA}/answer_keys/<dataset>.parquet`, the registry path of [03 §13.1](03-contracts.md#131-answer_key--key-case_id), keyed by `case_id`, through bench's `write_answer_keys` (core io: schema, unique `case_id`, refuses a git work tree; `--data-root` overrides `$VEYLTRACE_DATA`); bench loads it from there. Every key carries all 03 §13.1 columns, null where unknown.
 
-**Release build** (`lab/release.py`, X-14; *not built*, moves to v1.1 with X-14, [ADR 20261121-ak-r16-cut-list](adr/20261121-ak-r16-cut-list.md)): for each validated case, convert the packaged capture to canonical `telemetry.{metrics,logs,spans,events}` Parquet with Infralume's converter library `veyltrace_infralume.otlp` (Observe lane, O-07; the lab does not parse OTLP itself); assemble `cases/<case_id>/telemetry/*.parquet`, `answer_keys/answer_key.parquet` (including `validated` and `sli_impact_json`), `metadata/lab_metadata.parquet` (host spec, versions, skew) and `MANIFEST.json` (every file with SHA-256) in a staging folder under `lab/captures/release/`.
+**Release build** (X-14): `uv run python lab/release.py --dataset veyllab-ob [--version 1.0.0] [--date YYYY-MM-DD] [--url <record>] [ID …]` (code in `lab/vlab/release.py`). It builds a local staging folder, `lab/captures/release/<dataset>-<version>/` by default (git-ignored; an `--out` inside the work tree but outside `lab/captures/` is refused), and never uploads anything.
+
+1. **Select.** Every answer key in `lab/captures/answer_keys/` of the dataset with `validated = true` (or the given capture or case ids). Each needs its packaged capture under `${VEYLTRACE_DATA}/veyllab/<dataset>/` (run `lab/package.py` first) and its `orchestrator.json`, else the run exits 2.
+2. **Convert.** Each packaged OTLP file goes request by request through Infralume's converter library `veyltrace_infralume.otlp` (O-07; the lab does not parse OTLP itself) with the `infralume` section of `config/`; exact repeat rows across requests are dropped for unique-key tables (as the gateway's snapshot does). `events.jsonl` becomes `telemetry.events`. Every table is written through core io, so the files are the contract bytes of 03 §2.2–2.5 (zstd Parquet, canonical order).
+3. **Leak scan.** Every string of the converted tables is matched against the §11 deny-list. A case that hits, or that does not convert, is left out with its answer key and reported, and the run exits 1.
+4. **Assemble:**
+
+```
+<dataset>-<version>/
+  cases/<case_id>/telemetry/{spans,metrics,logs,events}.parquet   canonical telemetry, no answer
+  cases/<case_id>/case.json                                         {case_id, dataset, system}
+  answer_keys/answer_key.parquet     03 §13.1 rows of the released cases (incl. validated, sli_impact_json)
+  metadata/lab_metadata.parquet      per case: system, profile, users, clock_skew_ns, durations_json,
+                                     host_json, versions_json, baseline_check_json
+  code/lab/…                         lab scripts, vlab/, ob/ (pins, kind, Helm values, Collector, overlay,
+                                     vendored OB manifest, variants), plans/ (Apache-2.0)
+  croissant.json  DATASHEET.md  NOTICE  LICENSE  LICENSE-DATA.md  THIRD_PARTY_LICENSES.md
+  MANIFEST.json                      every other file with SHA-256 and size, status, blockers, provenance
+```
+
+`lab_metadata.parquet` is a release file, not a 03 contract; engines never read it. Its clock column is the skew only, because the raw host and node clock readings are taken at injection. `MANIFEST.json` records the Infralume version, the SHA-256 of its config section and the code commit, so the same inputs rebuild the same bytes (tested). Its `status` is `draft` and `publishable` false while any blocker holds: fewer than 120 released cases (FR-33), no hosting `--url`, or a case left out.
 
 ## 11. Answer keys and leakage
 
@@ -343,29 +363,29 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 
 ## 12. Dataset release plan
 
-**Moves to v1.1** with X-14 (07 §1.1 cut item 6; [ADR 20261121-ak-r16-cut-list](adr/20261121-ak-r16-cut-list.md), [ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)). Nothing below is built: no release files, Croissant metadata or datasheet yet.
+**Built for v1.0.0, not published.** `lab/release.py` (§10) writes every file below. The dataset itself is not released: the validated-case target is not met (8 kept on 22 Nov), so every build is a draft, and publishing (Zenodo, Hugging Face mirror) stays a manual lead step. VeylLab results cannot enter the paper either way, because the numbers are frozen at `results-v1`.
 
 | Item | Plan |
 |---|---|
 | Name and ids | VeylLab; datasets `veyllab-ob`, `veyllab-otel` (`otel` cut, §4) ([03 §2.1](03-contracts.md#21-case_manifestjson)) |
-| Content | canonical Parquet (zstd) per case; answer keys and lab metadata in separate files; injector scripts, plan files, kind/Helm/Compose files and image digests; per-case outputs of every baseline (none of 23 audited RCA papers released per-case outputs, [bt §Q2][bt-q2]) |
+| Content | canonical Parquet (zstd) per case; answer keys and lab metadata in separate files; injector scripts, plan files, kind/Helm/Compose files and image digests; per-case outputs of every baseline (none of 23 audited RCA papers released per-case outputs, [bt §Q2][bt-q2]; not in the build: no bench run on VeylLab exists) |
 | Licence | data CC BY 4.0; code Apache-2.0 (the repo licence) |
-| Metadata | Croissant JSON-LD with the mandatory Responsible-AI fields (NeurIPS 2026 E&D flags submissions without them) and a datasheet that states laptop threats: host contention, Docker Desktop VM, single-node kind, clock skew ([bt §Q2][bt-q2]) |
+| Metadata | `croissant.json`: Croissant 1.0 JSON-LD (`conformsTo` Croissant 1.0 and RAI 1.0) with the required dataset properties, one `cr:FileSet` per telemetry table, `cr:FileObject`s with SHA-256 for the answer key and lab metadata, a `cr:RecordSet` per table built from the contract schemas and the metadata schema, and all 20 properties of the RAI 1.0 table filled from the protocol and the build's counts; `url` and `contentUrl` stay empty or relative until the hosting record exists. Run the venue's Croissant checker before a submission (NeurIPS 2026 E&D flags submissions without the RAI fields). `DATASHEET.md` follows the question groups of Datasheets for Datasets and states the laptop threats (host contention, Docker Desktop VM, single-node kind, clock skew, with the measured skew) ([bt §Q2][bt-q2]) |
 | Hosting | Zenodo DOI (artifact) plus a Hugging Face mirror |
 | Size | ≈ 10–20 MB per case, so ≈ 1.2–2.4 GB for 120 cases (*estimate* from RCAEval RE2 per-case sizes, [bt §Q5][bt-q5]) |
-| Targets | ≥ 120 validated cases (02 §12 default), mainly `ob`; not reached (8 kept on 22 Nov), so the release is v1.1 (X-14, [07 §1.1](07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day)). Later: ≈ 300 cases, the threshold for a separate dataset submission ([07 §8](07-roadmap.md#8-after-the-month)) |
+| Targets | ≥ 120 validated cases (02 §12 default), mainly `ob`; not reached (8 kept on 22 Nov), so the build stays a draft (X-14, [07 §1.1](07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day)). Later: ≈ 300 cases, the threshold for a separate dataset submission ([07 §8](07-roadmap.md#8-after-the-month)) |
 | Statistics note | with ≈ 30% discordant pairs, ≈ 90 cases detect ≈ 14-point differences and ≈ 270 detect ≈ 7 points ([bt §Q5][bt-q5]) |
 
-**Licences of third-party software** (verify each LICENSE file at the pinned tag before release):
+**Licences of third-party software.** Each was read from the project's LICENSE file at the pinned tag through the GitHub licence API on 2026-11-29; the table is `vlab.release.THIRD_PARTY`, which writes `THIRD_PARTY_LICENSES.md` and `NOTICE`:
 
-| Software | Licence | Status |
-|---|---|---|
-| Online Boutique v0.10.7 | Apache-2.0 | stated in the notes (GitHub API) |
-| OpenTelemetry Demo 3.1.0 | not stated in the notes | **unverified**; check before release |
-| Chaos Mesh 2.8.7 | Apache-2.0 | stated in the notes |
-| Locust | MIT | stated in the notes |
-| OTel Collector contrib | not stated in the notes | **unverified** |
-| k6 | AGPL-3.0 | not used by the lab |
+| Software | Licence | Checked | In the release |
+|---|---|---|---|
+| Online Boutique v0.10.7 | Apache-2.0 | LICENSE at tag v0.10.7 | recordings; vendored manifest in `code/` |
+| OpenTelemetry Demo 3.1.0 | Apache-2.0 | LICENSE at tag 3.1.0 | named in NOTICE; recordings only if otel cases exist |
+| Chaos Mesh 2.8.7 | Apache-2.0 | LICENSE at tag v2.8.7 | Helm values only |
+| OTel Collector contrib 0.164.0 | Apache-2.0 | LICENSE at tag v0.164.0 (and collector-releases v0.164.0) | Collector config only |
+| Locust (inside OB's loadgenerator image) | MIT | LICENSE at the default branch; bundled version not checked | not redistributed |
+| k6 | AGPL-3.0 | — | not used by the lab |
 
 **Ethics.** Traffic is synthetic; no real users are involved. Telemetry contains demo product names and generated orders only. The release redistributes recordings and our own scripts; vendored manifests keep their licence headers and a NOTICE names Online Boutique and the OpenTelemetry Demo as the systems under test.
 
@@ -380,6 +400,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 - Catalog completion (`test_catalog_completion.py`): the manifest or kubectl arguments of F03, F09, F11 `target-port`, F12 and F13 `stress`; neutral F12 tags against the deny-list; F15, F16 and decoy plans; the frozen `x11` grid hash and the `full` grid's shares.
 - Protocol (`test_campaign_protocol.py`): the SLI baseline check and its retry, the 10th-case namespace recreate, and an F15 + decoy + noise case end to end on a fake cluster (command order, `extra_roots_json`, `decoy_changes_json`); `v1-catalog.yaml` dry-runs.
 - F10 labelling and the timed probe (`test_flags_and_probe.py`).
+- Release build (`test_release.py`), on synthetic captures packaged by the real packager in a temporary folder: the layout with answer keys only under `answer_keys/`; telemetry files read back as their contracts, with a span sent twice kept once; `MANIFEST.json` hashes every file; Croissant core and RAI fields, FileObject hashes and RecordSet columns; datasheet threats and counts, NOTICE and licences; two builds give the same manifest; a planted flag name leaves its case out (exit 1); an output inside the work tree, a foreign folder, no selected case and an unpackaged case are refused.
 
 ## 14. Tasks and milestones
 
@@ -389,7 +410,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 | X-02 | `ob` profile: kind, OB, Collector, Chaos Mesh; one CPU (F01) and one delay (F04) fault captured with answer keys | M1, 8 Nov |
 | X-06 | catalog automation (≥ 8 fault types), load profiles, packager, answer keys; `otel` profile cut (07 §1.1 item 5) | M2, 15 Nov |
 | X-11 | overnight collection on all laptops, validation rule, daily counts; v1.0: only the live-demo captures, the ≥ 120 target moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)) | M3–M4 |
-| X-14 | packaging, Croissant draft, release files | v1.1 ([ADR 20261121-ak-r16-cut-list](adr/20261121-ak-r16-cut-list.md)) |
+| X-14 | packaging, Croissant draft, release files: `lab/release.py` built for v1.0.0; publication waits for ≥ 120 validated cases | v1.0.0 (build); publication open |
 
 ## 15. Open questions
 
@@ -402,7 +423,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 | OQ-5 | Does the demo laptop fit the lab, the gateway and the 9B model? | *Resolved in 02 §10 (2026-10-30):* lab + gateway ≈ 5–8.5 GB in WSL2 (*estimate*); the single-laptop demo runs with `--ai off` or the 4B model; the 9B model only on the split or cassette demo. Still measure at X-02 |
 | OQ-6 | OB tracing variables, `k8sobjects` on kind, `kubeletstats` RBAC, HTTPChaos on gRPC, IOChaos targets, `extraMounts` path form on Docker Desktop | *Partly resolved at X-02* ([ADR 20261109-cl-lab-ob-profile](adr/20261109-cl-lab-ob-profile.md)): no `extraMounts` (spool copied with `docker cp`); spans from 6 OB services; `k8s_objects` change records work on kind. F09 uses HTTPChaos on the frontend only and F03 IOChaos on `redis-cart`'s `/data` ([ADR 20261129-ak-lab-catalog-completion](adr/20261129-ak-lab-catalog-completion.md)); both still to verify live |
 | OQ-7 | Does `scripts/check.py --package lab` support a non-workspace folder? | *Resolved in 08 §3 (2026-10-30):* yes, it lints and tests `lab/` by path |
-| OQ-8 | OTel Demo and Collector licences | verify before release; block X-14 publication until done |
+| OQ-8 | OTel Demo and Collector licences | *Resolved 2026-11-29:* both Apache-2.0 at the pinned tags (§12 table) |
 
 [bt-q2]: ../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/benchmarks_and_testbed.md#q2-evaluation-methodology-best-practice-metrics-statistics-cross-system-generalization-ablations-costlatency-llm-pitfalls-and-what-reviewers-expect
 [bt-q3]: ../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/benchmarks_and_testbed.md#q3-live-testbed-on-a-16-gb-windows-laptop-which-demo-systems-fit-which-fault-injection-tools-work-locally-and-how-do-rcaevalaiopslab-style-faults-reproduce
