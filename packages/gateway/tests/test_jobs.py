@@ -216,6 +216,13 @@ def test_replay_runs_the_causivra_command_on_the_receipt(
 
     def fake_replay(argv: list[str]) -> int:
         seen.append(argv)
+        report = {  # the shape Causivra's --report writes (10 §3.9 "Report")
+            "exit_code": 6,
+            "checks": [{"id": "R1", "ok": True, "detail": ""}, {"id": "R7", "ok": False, "detail": "card"}],
+            "env_drift": ["numpy 2.3.1 -> 2.3.2"],
+            "first_divergence": "card.json",
+        }
+        Path(argv[argv.index("--report") + 1]).write_text(json.dumps(report), encoding="utf-8")
         return 6  # only the card narrative differs (10 §3.9)
 
     monkeypatch.setattr(plugins, "names", lambda group: ("replay",))
@@ -231,6 +238,28 @@ def test_replay_runs_the_causivra_command_on_the_receipt(
         "exit_code": 6,
         "meaning": "narrative_mismatch",
         "error": None,
+        "checks": [{"id": "R1", "ok": True, "detail": ""}, {"id": "R7", "ok": False, "detail": "card"}],
+        "env_drift": ["numpy 2.3.1 -> 2.3.2"],
+        "first_divergence": "card.json",
     }
-    assert seen == [[str(root / "synth" / CASE / rid / "receipt.json")]]
+    ((receipt, flag, _report),) = seen
+    assert (receipt, flag) == (str(root / "synth" / CASE / rid / "receipt.json"), "--report")
     assert _call(app, "POST", "/api/v1/runs/fedcba9876543210/replay")[0] == 404
+
+
+def test_a_replay_without_a_report_keeps_only_its_exit_code(
+    setup: tuple[Any, JobRunner, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runner, root = setup
+    rid = "0123456789abcdee"
+    run_dir = root / "synth" / CASE / rid
+    run_dir.mkdir(parents=True)
+    (run_dir / "receipt.json").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(plugins, "names", lambda group: ("replay",))
+    monkeypatch.setattr(plugins, "load_one", lambda group, name: lambda argv: 1)  # stopped early
+    assert _call(app, "POST", f"/api/v1/runs/{rid}/replay")[0] == 202
+    job = runner.replay(rid)
+    assert job is not None and job.finished.wait(WAIT_S)
+    report = json.loads(_call(app, "GET", f"/api/v1/runs/{rid}/replay")[1])
+    assert (report["exit_code"], report["meaning"]) == (1, "error")
+    assert (report["checks"], report["env_drift"], report["first_divergence"]) == ([], [], None)

@@ -36,6 +36,7 @@ __all__ = [
     "LiveRequest",
     "LiveSnapshot",
     "LiveStatus",
+    "ReplayCheck",
     "ReplayReport",
     "RunRequest",
     "RunStatus",
@@ -153,15 +154,28 @@ class RunRequest(_Envelope):
     ai_mode: AIMode
 
 
+class ReplayCheck(_Envelope):
+    """One check of the replay report (10 §3.9 "Report"): its id, whether it passed, and detail."""
+
+    id: str
+    ok: bool
+    detail: str
+
+
 class ReplayReport(_Envelope):
     """`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning
-    (`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch)."""
+    (`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch), plus
+    the checks, environment drift and first divergent artifact from Causivra's report. Those three
+    are empty (`[]`, `[]`, null) until the replay finishes, or when it wrote no report."""
 
     run_id: str
     state: Literal["queued", "running", "done", "failed"]
     exit_code: int | None
     meaning: str | None
     error: str | None
+    checks: list[ReplayCheck] = Field(default_factory=lambda: [])
+    env_drift: list[str] = Field(default_factory=lambda: [])
+    first_divergence: str | None = None
 
 
 class LiveRequest(_Envelope):

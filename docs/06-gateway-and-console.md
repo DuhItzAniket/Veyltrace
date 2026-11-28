@@ -70,7 +70,7 @@ flowchart LR
 | GET | `/api/v1/runs/{run_id}/series?service=&signal=` | — | `[signal_cube.series rows]` | at most `api.series_max_points` per series (every n-th point, n fixed by length; display only) |
 | GET | `/api/v1/runs/{run_id}/onsets` · `/changes` | — | `onsets` (03 §4.2) · `[changes rows]` (03 §5.2) | timeline annotations |
 | POST | `/api/v1/runs/{run_id}/replay` | — | 202 `replay_report` | runs Causivra's replay command (`veyltrace.commands:replay`) on the run's receipt in the job queue; 503 `replay_unavailable` while that command is not installed |
-| GET | `/api/v1/runs/{run_id}/replay` | — | `replay_report` (envelope; [10 §3.9](engines/10-causivra.md#39-replay)) | `{run_id, state, exit_code, meaning, error}`: exit code 0–6 and its `ReplayExit` name (`ok`, `hash_mismatch`, …); 404 `replay_not_found` when no replay was requested since start-up (replays are kept in memory) |
+| GET | `/api/v1/runs/{run_id}/replay` | — | `replay_report` (envelope; [10 §3.9](engines/10-causivra.md#39-replay)) | `{run_id, state, exit_code, meaning, error, checks, env_drift, first_divergence}`: exit code 0–6 and its `ReplayExit` name (`ok`, `hash_mismatch`, …), and from the report the command writes (`--report`, 10 §3.9) each check `{id, ok, detail}`, the environment drift lines and the first divergent artifact (null when none diverged or the command stopped before its report); 404 `replay_not_found` when no replay was requested since start-up (replays are kept in memory) |
 
 The gateway and console read these artifacts for display only and never write them ([03 §1](03-contracts.md#1-how-contracts-work), catalog note).
 

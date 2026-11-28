@@ -2417,10 +2417,49 @@
         "title": "ReceiptSubject",
         "type": "object"
       },
+      "ReplayCheck": {
+        "additionalProperties": false,
+        "description": "One check of the replay report (10 §3.9 \"Report\"): its id, whether it passed, and detail.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ok",
+          "detail"
+        ],
+        "title": "ReplayCheck",
+        "type": "object"
+      },
       "ReplayReport": {
         "additionalProperties": false,
-        "description": "`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning\n(`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch).",
+        "description": "`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning\n(`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch), plus\nthe checks, environment drift and first divergent artifact from Causivra's report. Those three\nare empty (`[]`, `[]`, null) until the replay finishes, or when it wrote no report.",
         "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "env_drift": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Env Drift",
+            "type": "array"
+          },
           "error": {
             "anyOf": [
               {
@@ -2442,6 +2481,17 @@
               }
             ],
             "title": "Exit Code"
+          },
+          "first_divergence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Divergence"
           },
           "meaning": {
             "anyOf": [

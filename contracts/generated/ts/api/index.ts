@@ -338,10 +338,20 @@ export interface ReceiptSubject {
   name: "verdict.json";
 }
 
-/** `replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning (`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch). */
+/** One check of the replay report (10 §3.9 "Report"): its id, whether it passed, and detail. */
+export interface ReplayCheck {
+  detail: string;
+  id: string;
+  ok: boolean;
+}
+
+/** `replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning (`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch), plus the checks, environment drift and first divergent artifact from Causivra's report. Those three are empty (`[]`, `[]`, null) until the replay finishes, or when it wrote no report. */
 export interface ReplayReport {
+  checks?: ReplayCheck[];
+  env_drift?: string[];
   error: string | null;
   exit_code: number | null;
+  first_divergence?: string | null;
   meaning: string | null;
   run_id: string;
   state: "queued" | "running" | "done" | "failed";

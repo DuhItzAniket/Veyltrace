@@ -17,7 +17,7 @@ from veyltrace_core.config import data_root
 from veyltrace_core.errors import ReplayExit
 from veyltrace_core.ids import is_case_id, is_run_id
 from veyltrace_core.pipeline import CASSETTE_DIR, is_finished, run_dir_for
-from veyltrace_gateway.api_models import ReplayReport, RunRequest
+from veyltrace_gateway.api_models import ReplayCheck, ReplayReport, RunRequest
 from veyltrace_gateway.cases import check_dataset
 from veyltrace_gateway.errors import ApiError
 from veyltrace_gateway.jobs import Job, JobRunner, ReplayJob
@@ -34,8 +34,16 @@ REPLAY_COMMAND: Final = "replay"
 def _report(job: ReplayJob) -> ReplayReport:
     known = {int(e): e.name.lower() for e in ReplayExit}
     meaning = known.get(job.exit_code) if job.exit_code is not None else None
+    report = job.report
     return ReplayReport(
-        run_id=job.run_id, state=job.state, exit_code=job.exit_code, meaning=meaning, error=job.error
+        run_id=job.run_id,
+        state=job.state,
+        exit_code=job.exit_code,
+        meaning=meaning,
+        error=job.error,
+        checks=[ReplayCheck.model_validate(c) for c in report.get("checks", [])],
+        env_drift=[str(d) for d in report.get("env_drift", [])],
+        first_divergence=report.get("first_divergence"),
     )
 
 

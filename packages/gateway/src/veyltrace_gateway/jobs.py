@@ -7,7 +7,9 @@ computed first with core's `plan_run_id` (02 §4.1), so `POST /runs` is idempote
 
 from __future__ import annotations
 
+import json
 import queue
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -42,12 +44,14 @@ class Job:
 
 @dataclass
 class ReplayJob:
-    """One replay of a finished run's receipt (06 §3.2): the replay command's exit code (0-6)."""
+    """One replay of a finished run's receipt (06 §3.2): the replay command's exit code (0-6) and
+    the report it wrote (`--report`, 10 §3.9), or an empty dict when it wrote none."""
 
     run_id: str
     state: JobState = "queued"
     exit_code: int | None = None
     error: str | None = None
+    report: dict[str, Any] = field(default_factory=lambda: {})
     finished: threading.Event = field(default_factory=threading.Event)
 
 
@@ -108,7 +112,8 @@ class JobRunner:
             return self._replays.get(run_id)
 
     def submit_replay(self, run_id: str, receipt: Path, command: Callable[[list[str]], int]) -> ReplayJob:
-        """Queue `command([receipt])` (the replay entry point) unless one is queued or running."""
+        """Queue `command([receipt, "--report", <file>])` (the replay entry point) unless one is
+        queued or running."""
         with self._lock:
             job = self._replays.get(run_id)
             if job is not None and job.state in ("queued", "running"):
@@ -131,12 +136,18 @@ class JobRunner:
     def _replay(self, job: ReplayJob, receipt: Path, command: Callable[[list[str]], int]) -> None:
         with self._lock:
             job.state = "running"
-        try:
-            code, error = int(command([str(receipt)])), None
-        except Exception as exc:  # any failure is the replay's, never the worker thread's
-            code, error = None, f"{type(exc).__name__}: {exc}"
+        report: dict[str, Any] = {}
+        with tempfile.TemporaryDirectory(prefix="veyltrace-replay-") as tmp:
+            path = Path(tmp) / "replay_report.json"
+            try:
+                code, error = int(command([str(receipt), "--report", str(path)])), None
+            except Exception as exc:  # any failure is the replay's, never the worker thread's
+                code, error = None, f"{type(exc).__name__}: {exc}"
+            if path.is_file():  # a command that stopped before its report leaves only the exit code
+                report = json.loads(path.read_bytes())
         with self._lock:
             job.state, job.exit_code, job.error = ("done" if code is not None else "failed"), code, error
+            job.report = report
         job.finished.set()
 
     def _run(self, job: Job) -> None:
