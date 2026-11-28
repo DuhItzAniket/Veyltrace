@@ -24,6 +24,7 @@ Downstream, a ranker whose channel is missing abstains from the fused score (\S\
 Two cells are controls by construction.
 RCAEval has no change events, so dropping events removes nothing, and that cell should reproduce the reference cell exactly; a difference there would be a defect in the hook, not an effect of telemetry.
 RE2-SS has no traces, so the same holds for dropping traces on SS.
+The drop-events control reproduces the reference run exactly: on every system, \code{veyltrace:off} has the same AC@1 with events dropped as with no source dropped (Table~\ref{tab:ablation}), and the same coverage and mean set size (Table~\ref{tab:ablation-full}).
 
 \resultfigure*{fig:ablation}{Telemetry ablation on RE2: AC@1 of \code{veyltrace:off} per cell (no source dropped; drop metrics, logs, traces or events; metrics only), one panel per system.}{re2-oracle-rq1-v1 (no source dropped), re2-drop-metrics-v1, re2-drop-logs-v1, re2-drop-traces-v1, re2-drop-events-v1, re2-metrics-only-v1}{fig8-ablation}
 \resulttable{tab:ablation}{Telemetry ablation (H4b) of \code{veyltrace:off}: AC@1 with 95\% cluster-bootstrap intervals, the share of correct \st{CONFIRMED} verdicts and their number per cell and system; Table~\ref{tab:ablation-full} has every method.}{re2-oracle-rq1-v1, re2-drop-metrics-v1, re2-drop-logs-v1, re2-drop-traces-v1, re2-drop-events-v1, re2-metrics-only-v1}{t11-rq4-ablation}

@@ -26,7 +26,7 @@ Spec: [docs/engines/03-anomara.md](../../docs/engines/03-anomara.md). Rules for 
 | `settings` | typed, validated view of `config/anomara.yaml` | §4 |
 | `api` | `run(ctx)`: one `anomalies` row per series and detector, `onsets.json` | §2, §6 |
 
-On synth, `signal_cube` stays empty until Signalyth (O-02) lands, so `anomalies` has no rows and `onsets` falls back to `t_alert`. The hand-made golden case `fixtures/handmade/anomara-run/` pins the detectors and onsets on a small synth-shaped system; refresh it after review with `VEYLTRACE_UPDATE_HANDMADE=1 uv run pytest packages/anomara/tests/test_handmade.py`.
+Signalyth (O-02) fills `signal_cube` on synth as on every dataset, so `run` writes one `anomalies` row per series and detector, and `t_onset` is the second-earliest external onset, else the only one; it falls back to `t_alert` (`method = t_alert_fallback`) only when no service has an external onset. The hand-made golden case `fixtures/handmade/anomara-run/` pins the detectors and onsets on a small synth-shaped system; refresh it after review with `VEYLTRACE_UPDATE_HANDMADE=1 uv run pytest packages/anomara/tests/test_handmade.py`.
 
 ```bash
 uv run python scripts/check.py --package anomara
