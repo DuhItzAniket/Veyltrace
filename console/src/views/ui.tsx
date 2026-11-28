@@ -39,13 +39,34 @@ export function useSearchWith(): (changes: Record<string, string | null>) => str
   };
 }
 
-export function AtomLink({ id }: { id: string }) {
+export function AtomLink({ id, label }: { id: string; label?: string }) {
   const searchWith = useSearchWith();
   return (
-    <Link to={{ search: searchWith({ atom: id }) }}>
+    <Link to={{ search: searchWith({ atom: id }) }} aria-label={label}>
       <code>{id}</code>
     </Link>
   );
+}
+
+/** Any content that opens an atom's drawer, e.g. a number or a matrix cell (06 §5.3 rule 2). */
+export function AtomTextLink(props: { id: string; label?: string; className?: string; children: ReactNode }) {
+  const searchWith = useSearchWith();
+  return (
+    <Link
+      to={{ search: searchWith({ atom: props.id }) }}
+      aria-label={props.label}
+      className={props.className}
+      title={props.id}
+    >
+      {props.children}
+    </Link>
+  );
+}
+
+/** A full SHA-256 (or other hash) in monospace, wrapping on narrow screens; "none" for null. */
+export function HashText({ value }: { value: string | null | undefined }) {
+  if (value === null || value === undefined) return <span className="muted">none</span>;
+  return <code className="hash-full">{value}</code>;
 }
 
 /**

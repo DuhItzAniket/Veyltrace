@@ -1,17 +1,23 @@
-// Run view (docs/06 §5.2 "/runs/:runId"): progress until the run is done, then the verdict
-// sections a–d, AI provenance and telemetry, the card's propagation path and timeline as plain lists
-// (the graph and the chart are not built), and the evidence table. Every value shown is an artifact
-// value. Progress comes from the run's event stream, with 2 s polling whenever the stream is down.
+// Run view (docs/06 §5.2 "/runs/:runId"): progress until the run is done, then sections a–i: the
+// verdict banner, candidate set, ranked table, AI provenance and telemetry, the propagation graph,
+// the timeline, the incident card, the evidence table and claim matrix, the proposals, and the
+// receipt with replay. Every value shown is an artifact value. Progress comes from the run's event
+// stream, with 2 s polling whenever the stream is down. The graph and chart load as separate chunks.
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import type { Card, RunStatus } from "../../../contracts/generated/ts/api";
+import type { RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, type SseMessage, api, streamRunEvents } from "../api";
 import { STEPS, STEP_LABEL } from "../steps";
 import { AtomPanel, EvidenceTable } from "./Evidence";
+import { IncidentCard } from "./IncidentCard";
+import { PropagationGraph } from "./PropagationGraph";
+import { ClaimMatrix, ProposalsPanel } from "./Proposals";
 import { Provenance } from "./Provenance";
-import { AiModeChip, AtomLink, Failure, RunStateChip } from "./ui";
+import { ReceiptPanel } from "./Receipt";
+import { Timeline } from "./Timeline";
+import { AiModeChip, Failure, RunStateChip } from "./ui";
 import { CandidateSet, Glossary, RankedTable, StatusBanner, TrialPanel } from "./Verdict";
 
 const POLL_MS = 2000; // run status refresh while queued or running (06 §5.1 polling fallback)
@@ -139,52 +145,6 @@ export function Progress({ status }: { status: RunStatus }) {
   );
 }
 
-function iso(tNs: number): string {
-  return new Date(tNs / 1e6).toISOString(); // display only: ns as a JS number loses precision
-}
-
-function PathAndTimeline({ card }: { card: Card }) {
-  return (
-    <div className="grid-2">
-      <section aria-label="Propagation path" className="card">
-        <h3>Propagation path</h3>
-        {card.path.length === 0 ? (
-          <p className="empty">No propagation path</p>
-        ) : (
-          <>
-            {/* Only a CONFIRMED path starts at a confirmed root (06 §5.3 rule 1). */}
-            {card.status !== "CONFIRMED" && (
-              <p className="muted">From the leading candidate, not confirmed</p>
-            )}
-            <ol className="path">
-              {card.path.map((node) => (
-                <li key={node}>{node}</li>
-              ))}
-            </ol>
-          </>
-        )}
-      </section>
-      <section aria-label="Timeline" className="card">
-        <h3>Timeline</h3>
-        {card.timeline.length === 0 ? (
-          <p className="empty">No timeline events</p>
-        ) : (
-          <ul className="timeline">
-            {card.timeline.map((event) => (
-              <li key={`${String(event.t_ns)}-${event.label}`}>
-                <time>{iso(event.t_ns)}</time> {event.label}{" "}
-                {event.cites.map((id) => (
-                  <AtomLink key={id} id={id} />
-                ))}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
-  );
-}
-
 function FinishedRun({ status }: { status: RunStatus }) {
   const runId = status.run_id;
   const finished = { staleTime: Infinity } as const; // finished-run artifacts are immutable (06 §5.1)
@@ -226,10 +186,15 @@ function FinishedRun({ status }: { status: RunStatus }) {
       />
       <TrialPanel verdict={v} />
       <AtomPanel runId={runId} />
+      <PropagationGraph runId={runId} verdict={v} card={card.data} />
+      <Timeline runId={runId} verdict={v} alert={alert.data} />
       {card.error !== null && <Failure error={card.error} />}
-      {card.data !== undefined && <PathAndTimeline card={card.data} />}
+      {card.data !== undefined && <IncidentCard runId={runId} card={card.data} />}
       {/* A service is ranked once per component, but the filter names it once. */}
       <EvidenceTable runId={runId} services={[...new Set(v.ranked.map((r) => r.service))]} />
+      <ClaimMatrix runId={runId} verdict={v} />
+      <ProposalsPanel runId={runId} verdict={v} aiMode={status.ai_mode} />
+      <ReceiptPanel runId={runId} manifest={manifest.data} aiMode={status.ai_mode} />
       <Glossary />
     </>
   );

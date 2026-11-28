@@ -7,18 +7,26 @@
 // goes in the Authorization header, never in a URL; a 401 sends the console to its Connection screen.
 import type { ConfigLock } from "../../contracts/generated/ts";
 import type {
+  AgentTrace,
   Alert,
   Card,
   CaseManifest,
   CasePage,
+  ChangesRow,
   DatasetSummary,
   ErrorBody,
   EvidencePage,
   EvidenceRow,
+  GraphView,
   Health,
+  Onsets,
+  Proposals,
+  Receipt,
+  ReplayReport,
   RunManifest,
   RunRequest,
   RunStatus,
+  SignalCubeSeriesRow,
   Verdict,
 } from "../../contracts/generated/ts/api";
 import { type Connection, loadConnection } from "./connection";
@@ -89,16 +97,20 @@ interface Init {
   body?: string;
 }
 
+async function send(path: string, query: Query, init: Init, c: Connection): Promise<Response> {
+  const extra: Record<string, string> = init.body === undefined ? {} : { "content-type": "application/json" };
+  const response = await fetch(url(c, path, query), { ...init, headers: headers(c, extra) });
+  if (!response.ok) throw await failure(response, c);
+  return response;
+}
+
 async function call<T>(
   path: string,
   query: Query = {},
   init: Init = {},
   c: Connection = current,
 ): Promise<T> {
-  const extra: Record<string, string> = init.body === undefined ? {} : { "content-type": "application/json" };
-  const response = await fetch(url(c, path, query), { ...init, headers: headers(c, extra) });
-  if (!response.ok) throw await failure(response, c);
-  return (await response.json()) as T;
+  return (await (await send(path, query, init, c)).json()) as T;
 }
 
 export interface EvidenceQuery {
@@ -127,6 +139,22 @@ export const api = {
   configLock: (runId: string) => call<ConfigLock>(`/runs/${runId}/config-lock`),
   evidence: (runId: string, q: EvidenceQuery) => call<EvidencePage>(`/runs/${runId}/evidence`, { ...q }),
   atom: (runId: string, atomId: string) => call<EvidenceRow>(`/runs/${runId}/evidence/${atomId}`),
+  graph: (runId: string) => call<GraphView>(`/runs/${runId}/graph`),
+  onsets: (runId: string) => call<Onsets>(`/runs/${runId}/onsets`),
+  changes: (runId: string) => call<ChangesRow[]>(`/runs/${runId}/changes`),
+  /** At most `api.series_max_points` points per series, chosen by the gateway (display only). */
+  series: (runId: string, service: string, signal: string) =>
+    call<SignalCubeSeriesRow[]>(`/runs/${runId}/series`, { service, signal }),
+  /** 404 `artifact_missing` when AI was off (no proposals.json). */
+  proposals: (runId: string) => call<Proposals>(`/runs/${runId}/proposals`),
+  /** The trace lines and the gateway's hash-chain check; 404 when AI was off. */
+  agentTrace: (runId: string) => call<AgentTrace>(`/runs/${runId}/agent-trace`),
+  receipt: (runId: string) => call<Receipt>(`/runs/${runId}/receipt`),
+  /** card.md as text: fetched with the token, so the download works behind auth too. */
+  cardMarkdown: async (runId: string) => (await send(`/runs/${runId}/card.md`, {}, {}, current)).text(),
+  startReplay: (runId: string) => call<ReplayReport>(`/runs/${runId}/replay`, {}, { method: "POST" }),
+  /** 404 `replay_not_found` until a replay was requested (replays live in gateway memory). */
+  replay: (runId: string) => call<ReplayReport>(`/runs/${runId}/replay`),
 };
 
 /** One server-sent event: its `event:` name and its `data:` text (06 §3.2 run events). */

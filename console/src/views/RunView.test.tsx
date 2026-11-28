@@ -11,6 +11,7 @@ import {
   NO_FAULT,
   Raw,
   confirmedConfigLock,
+  confirmedRunManifest,
   confirmedStatus,
   confirmedVerdict,
   renderAt,
@@ -59,8 +60,8 @@ describe("run view: status banner", () => {
     expect(b.getByText("No single root cause established")).toBeTruthy();
     expect(b.getByText("frontend: leading candidate, not confirmed")).toBeTruthy();
     expect(b.getByText(/mandatory trial T1 failed: no_internal_anomaly/)).toBeTruthy();
-    const path = within(screen.getByRole("region", { name: "Propagation path" }));
-    expect(path.getByText("From the leading candidate, not confirmed")).toBeTruthy();
+    const graph = within(screen.getByRole("region", { name: "Propagation graph" }));
+    expect(await graph.findByText("From the leading candidate, not confirmed")).toBeTruthy();
   });
 
   it("reads NO_FAULT with an empty candidate set shown as empty", async () => {
@@ -71,7 +72,7 @@ describe("run view: status banner", () => {
     expect(b.getByText("No fault detected; the candidate set is empty")).toBeTruthy();
     const set = within(screen.getByRole("region", { name: "Candidate set" }));
     expect(set.getByText("empty")).toBeTruthy();
-    expect(screen.getByText("No propagation path")).toBeTruthy();
+    expect(await screen.findByText("No propagation path in the card.")).toBeTruthy();
     expect(b.queryByText(/trials passed/)).toBeNull();
   });
 
@@ -162,7 +163,7 @@ describe("run view: candidate set", () => {
   });
 });
 
-describe("run view: ranked table, trial drawer, path and timeline", () => {
+describe("run view: ranked table and trial drawer", () => {
   it("ranks every pool candidate with one text badge per trial", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}`);
@@ -236,21 +237,6 @@ describe("run view: ranked table, trial drawer, path and timeline", () => {
     expect(await atom.findByText("internal_anomaly")).toBeTruthy();
     expect(atom.getByText("8 z")).toBeTruthy();
     expect(atom.getByText("payment|payment|log_error_rate|logs")).toBeTruthy();
-  });
-
-  it("lists the card's propagation path and timeline", async () => {
-    stubGateway();
-    renderAt(`/runs/${CONFIRMED}`);
-    const path = within(await screen.findByRole("region", { name: "Propagation path" }));
-    expect(path.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "payment",
-      "checkout",
-      "frontend",
-    ]);
-    expect(path.queryByText(/not confirmed/)).toBeNull();
-    const timeline = within(screen.getByRole("region", { name: "Timeline" }));
-    expect(timeline.getByText(/cart-1 deploy change/)).toBeTruthy();
-    expect(timeline.getByRole("link", { name: "Ea59a066a7a" })).toBeTruthy();
   });
 });
 
@@ -362,6 +348,7 @@ describe("run view: mandatory trials, AI provenance and telemetry", () => {
     stubGateway({
       [`/runs/${CONFIRMED}`]: { ...confirmedStatus, ai_mode: "replay" },
       [`/runs/${CONFIRMED}/run-manifest`]: {
+        ...confirmedRunManifest,
         ai: {
           mode: "replay",
           provider: "ollama",
