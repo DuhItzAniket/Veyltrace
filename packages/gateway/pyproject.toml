@@ -16,12 +16,22 @@ license = "Apache-2.0"
 # gateway's live buffer"; O-07, #24). segno: the terminal QR code of `python -m veyltrace_gateway pair`
 # (06 §3.6), pure Python with no dependencies. veyltrace-llm: its settings, localhost guard and
 # stdlib transport for the /health LLM runtime probe only (probe.py; 06 §3.2, §7; AGENTS §4.3).
-# Minimums only; uv.lock pins.
+# veyltrace-anomara and veyltrace-causalith: Anomara's public detect_alert, which the live alert
+# watcher calls on the buffer, its entry-service SLI builders and Causalith's shared entry rule
+# behind GET /live/series (watcher.py, live_series.py; 06 §3.4); imported, never edited.
+# opentelemetry-proto: decodes OTLP protobuf bodies (06 §3.3). Pinned exactly, to the release of
+# the OpenTelemetry Python SDK the workspace already resolves (opentelemetry-api 1.45.2, through
+# fastapi), against the "invalid protobuf" version-skew failure (stack_and_market §A1); OTLP's
+# protobuf wire format is stable, so the lab Collector (contrib 0.164.0) sends what it decodes.
+# Minimums otherwise; uv.lock pins.
 dependencies = [
     "veyltrace-core",
     "veyltrace-contracts",
     "veyltrace-infralume",
     "veyltrace-llm",
+    "veyltrace-anomara",
+    "veyltrace-causalith",
+    "opentelemetry-proto==1.45.2",
     "fastapi>=0.162.2",
     "uvicorn>=0.54.0",
     "pydantic>=2.9",
@@ -34,6 +44,8 @@ veyltrace-core = { workspace = true }
 veyltrace-contracts = { workspace = true }
 veyltrace-infralume = { workspace = true }
 veyltrace-llm = { workspace = true }
+veyltrace-anomara = { workspace = true }
+veyltrace-causalith = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/veyltrace_gateway"]
@@ -52,4 +64,25 @@ packages = ["src/veyltrace_gateway"]
 # runs (receiver 503) while O-07 is not installed (__main__.py; 06 §3.3; 01 §3.9; #24). Only that
 # module: the gateway never imports Infralume's adapters or fetcher.
 # segno: the pairing QR code (pair.py; 06 §3.6).
-allow = ["fastapi", "pyarrow", "pydantic", "segno", "starlette", "uvicorn", "veyltrace_infralume.otlp"]
+# google.protobuf and opentelemetry.proto: parsing OTLP protobuf bodies into the OTLP/JSON mapping
+# the converter takes, and the protobuf responses (otlp.py; 06 §3.3).
+# veyltrace_anomara.alert, .settings and .slis, veyltrace_causalith.entry: the alert watcher calls
+# Anomara's public detect_alert on the buffer, and /live/series shows Anomara's entry-service SLIs
+# with Causalith's shared entry rule (watcher.py, live_series.py; 06 §3.4). Display and trigger
+# only: no run reads them from the gateway. numpy: the span-rate count of /live/series.
+allow = [
+    "fastapi",
+    "google.protobuf",
+    "numpy",
+    "opentelemetry.proto",
+    "pyarrow",
+    "pydantic",
+    "segno",
+    "starlette",
+    "uvicorn",
+    "veyltrace_anomara.alert",
+    "veyltrace_anomara.settings",
+    "veyltrace_anomara.slis",
+    "veyltrace_causalith.entry",
+    "veyltrace_infralume.otlp",
+]
