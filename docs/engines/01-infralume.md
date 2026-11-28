@@ -55,7 +55,7 @@ A source that is absent or dropped is written as a schema-valid table with zero 
 
 **Cache key.** `<key>` is the first 16 hex of the hash of: the adapter name and version, the convert config sections (`normalise`, `rcaeval`, `scrub`, `status`; `scrub.rules_version` is covered through `scrub`) and the `<major>.<minor>` of the four telemetry contracts, so a contract minor bump is a cache miss (#349). A changed key forces re-conversion. `sources` and `events` act at materialise and are not in the key; neither is `duckdb`, which ingest does not use at all (§5). The key does not cover the raw files' bytes: after a re-fetch that changes a case, delete its cache directory or bump the adapter version.
 
-**Cache entry.** The four tables after normalisation and scrubbing, plus `case.json` (system, sources, inputs, adapter, scrub counts), written last: an entry without it, or one that cannot be read, is converted again. The hint is never cached. An adapter with `cacheable = false` (`synth`) is converted on every run.
+**Cache entry.** The four tables after normalisation and scrubbing, plus `case.json` (system, sources, inputs, adapter, scrub counts), written last: an entry without it, or one that cannot be read, is converted again. The hint is never cached. An adapter with `cacheable = false` (`synth`) is converted on every run, and so is every case of a run with `RunContext.convert_cache = False` (`veyltrace replay --full`, which re-hashes the raw inputs; the cache is then neither read nor written, [10 §3.9](10-causivra.md)).
 
 ### 3.2 Opaque `case_id`
 
