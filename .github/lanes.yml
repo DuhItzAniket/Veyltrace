@@ -63,5 +63,8 @@ lanes:
 
   # Reason (lead) owns everything not matched above, including contracts/, packages/core,
   # packages/{faultloom,causatrix,causentra}, bench/, shared docs, .github/, .agents/, root files.
+  # apps/ (the Tauri desktop and mobile shells, #679) is listed explicitly so the owner of the new
+  # top-level path is visible here and in CODEOWNERS, not only implied by the catch-all.
   reason:
+    - "apps/**"
     - "**"
