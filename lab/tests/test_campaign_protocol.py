@@ -210,3 +210,16 @@ def test_committed_v1_catalog_plan_dry_runs(tmp_path: Path, capsys: pytest.Captu
     assert cmds.index(builds[0]) < next(i for i, c in enumerate(cmds) if "rollout restart" in c)
     assert sum(c.startswith("probe GET") for c in cmds) >= len(plan.entries) + 1
     assert any("set image deploy/productcatalogservice server=veyllab/" in c for c in cmds)
+
+
+def test_committed_live_smoke_plan_dry_runs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The short live check (05 §14.1) covers F03, F09 and one F16 spike and touches nothing dry."""
+    path = LAB_DIR / "plans" / "v1-live-smoke.yaml"
+    plan = load(path)
+    assert {e.fault for e in plan.entries} >= {"F03", "F09"}
+    assert sum(bool(e.noise) for e in plan.entries) == 1
+    assert campaign.main(["--plan", str(path), "--dry-run", "--captures", str(tmp_path)]) == 0
+    cmds = [line[2:] for line in capsys.readouterr().out.splitlines() if line.startswith("+ ")]
+    assert list(tmp_path.iterdir()) == []
+    assert any("delete iochaos" in c for c in cmds) and any("delete httpchaos" in c for c in cmds)
+    assert any("scale deploy/loadgenerator --replicas=3" in c for c in cmds)
