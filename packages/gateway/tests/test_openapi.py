@@ -14,8 +14,9 @@ ROUTES = (
     "/health", "/datasets", "/cases", "/cases/{dataset}/{case_id}", "/runs", "/runs/{run_id}",
     "/runs/{run_id}/events", "/runs/{run_id}/alert", "/runs/{run_id}/slate", "/runs/{run_id}/proposals",
     "/runs/{run_id}/agent-trace", "/runs/{run_id}/verdict", "/runs/{run_id}/card", "/runs/{run_id}/card.md",
-    "/runs/{run_id}/receipt", "/runs/{run_id}/run-manifest", "/runs/{run_id}/evidence",
-    "/runs/{run_id}/evidence/{atom_id}", "/runs/{run_id}/graph", "/runs/{run_id}/series",
+    "/runs/{run_id}/receipt", "/runs/{run_id}/run-manifest", "/runs/{run_id}/config-lock",
+    "/runs/{run_id}/evidence", "/runs/{run_id}/evidence/{atom_id}", "/runs/{run_id}/graph",
+    "/runs/{run_id}/series",
     "/runs/{run_id}/onsets", "/runs/{run_id}/changes", "/runs/{run_id}/replay",
     "/live/status", "/live/snapshot", "/live/diagnose",
 )  # fmt: skip
