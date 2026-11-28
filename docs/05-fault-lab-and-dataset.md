@@ -14,7 +14,7 @@ The lab (`lab/`) is a fault-injection testbed that runs on one 16 GB Windows lap
 | System | Profile | Status | Why |
 |---|---|---|---|
 | Online Boutique v0.10.7 on kind + Chaos Mesh 2.8.7 | `ob` | primary; the live demo on it is never cut ([07 §1.1](07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day)) | same system as RCAEval-OB and Nezha-OB (transfer experiments); requests only 1.57 CPU / 1,368 MiB |
-| OpenTelemetry Demo 3.1.0 on Docker Compose | `otel` | alternate; **cut for v1.0** (07 §1.1 cut item 5): not built, `lab/up.py --profile otel` exits with "not implemented" | built-in flag faults; polyglot; Kafka |
+| OpenTelemetry Demo 3.1.0 on Docker Compose | `otel` | alternate; built for v1.0.0: `lab/up.py --profile otel` starts and stops it, and its Collector writes the same capture files (§4), checked live once on 2026-11-29. Its fault catalog is not built, so plan files accept only `ob` | built-in flag faults; polyglot; Kafka (not in the core run) |
 
 The two profiles are **never run at the same time** ([02 §10](02-architecture.md#10-deployment-shapes)). Train Ticket does not fit: its guide asks for at least 24 GB of memory ([benchmarks_and_testbed §Q3][bt-q3]).
 
@@ -53,9 +53,9 @@ Recorded in [ADR 20261109-cl-lab-ob-profile](adr/20261109-cl-lab-ob-profile.md);
 | Component | Version | Source / note |
 |---|---|---|
 | Online Boutique | v0.10.7 (2026-09-18), Apache-2.0 | [bt §Q3][bt-q3] |
-| OpenTelemetry Demo | 3.1.0 (2026-09-18) | [bt §Q3][bt-q3] |
+| OpenTelemetry Demo | 3.1.0 (2026-09-18), Apache-2.0; tag commit `dedc0178…`, 7 files vendored in `lab/otel/upstream/` with `SHA256SUMS`; 20 images pinned by digest in `lab/otel/compose.veyllab.yaml` | [bt §Q3][bt-q3]; pulled 2026-11-29 ([ADR 20261129-ak-lab-otel-profile](adr/20261129-ak-lab-otel-profile.md)) |
 | Chaos Mesh | 2.8.7 (2026-10-28), Apache-2.0, Helm install | [bt §Q3][bt-q3] |
-| OTel Collector | contrib v0.164.0 (2026-10-26) | [stack_and_market §A1][sm-a1] |
+| OTel Collector | `ob`: contrib v0.164.0 (2026-10-26); `otel`: the demo's own contrib 0.159.0 (its `.env`), pinned by digest | [stack_and_market §A1][sm-a1]; `otel`: demo 3.1.0 |
 | Locust | as bundled by each demo (Locust 2.47.0 is current, MIT) | [bt §Q4][bt-q4] |
 | kind, `kindest/node` | kind v0.33.0; `kindest/node:v1.37.0` pinned by digest in `pins.yaml` and `kind.yaml` | first live run, 2026-11-09 |
 | Images | Collector and all 12 OB images pinned by digest (`pins.yaml`, overlay `images:`) | first live run, 2026-11-09 |
@@ -139,13 +139,64 @@ Helm is the recommended install (the `install.sh` script is deprecated); the cha
 
 ## 4. Profile `otel`: OpenTelemetry Demo 3.1.0 on Compose
 
-**Cut for v1.0** (07 §1.1 cut item 5, "keep Online Boutique"): this profile is not built; no ADR line records the cut yet. The design below stays for v1.1. Today only the mutual exclusion exists: `lab/up.py --profile otel` refuses while the kind cluster exists, then exits 2 ("not implemented yet"), and plan files accept only `profile: ob`.
+**Built for v1.0.0, without faults** ([ADR 20261129-ak-lab-otel-profile](adr/20261129-ak-lab-otel-profile.md)). The pieces are start and stop, the Collector capture and the mutual exclusion. They were checked live once (see "Live check" below). 07 §1.1 cut item 5 cut this profile for v1.0, and the lead reversed the cut for the v1.0.0 code (#679). Its faults are not built: flag flips, `netem` through a helper container, `docker update`, kill and pause, F10, and the orchestrator's change records (§7). So plan files still accept only `profile: ob`, and `lab/campaign.py` runs only on `ob`.
 
-- `lab/up.py --profile otel` refuses to start while the kind cluster `veyllab` exists, and `--profile ob` refuses while the demo's Compose project (`opentelemetry-demo`, name to confirm) is up.
-- Start with `make start-minimal` (drops Kafka, accounting and fraud detection; ≈ 3 GB) ([bt §Q3][bt-q3]). Disable Locust browser traffic (`LOCUST_BROWSER_TRAFFIC_ENABLED=false`); browser users are why the load generator has a 1.5 GB limit ([bt §Q4][bt-q4]).
-- Capture: add the same `file/spool` exporter to the demo's Collector configuration (mechanism for extra Collector config verified at X-06).
-- Faults: flagd flags (UI at `http://localhost:8080/feature`) for application faults; network faults through a helper container that joins the target's network namespace and runs `tc netem` (the Pumba `--tc-image` pattern; Pumba itself states it does not support Windows, [bt §Q3][bt-q3]); config regressions through `docker update` of CPU or memory limits. CPU hogs are not offered on this profile in v0.1.
-- Note: 3.1.0's load generator is Locust while the live flag docs mention k6, a version discrepancy recorded in the notes ([bt §Q3][bt-q3]); pin to the 3.1.0 tag.
+```sh
+uv run python lab/up.py --profile otel [--dry-run]     # start (only docker is needed)
+uv run python lab/up.py --profile otel --down          # stop; removes containers, network, volumes
+uv run python lab/up.py --vendor --profile otel        # re-vendor the pinned files (committed already)
+```
+
+- **Vendored files.** `lab/otel/pins.yaml` pins tag 3.1.0 to commit `dedc0178918e260823323b8d95005a8cb924b007` (GitHub refs API, 2026-11-29).
+  - `--vendor --profile otel` downloads the tag archive and refuses it unless its git-archive comment names that commit.
+  - It writes only the 7 files Compose reads at run time into `lab/otel/upstream/`, with `SHA256SUMS`: `LICENSE`, `compose.yaml`, `otel-config.yml`, `src/flagd/demo.flagd.json`, `src/otel-collector/otelcol-config.yml`, `src/postgresql/init.sql`, and `.env` saved as `demo.env`, because AGENTS.md §4.6 keeps every `.env` out of git.
+  - `up` refuses on a hash mismatch. Nothing is built from source (`--no-build`): every image is pulled.
+- **What runs.** Only the demo's core file `compose.yaml`: 20 containers, which are the app services, the Locust load generator, flagd and its UI, valkey, postgres, the telemetry docs and the Collector.
+  - In 3.1.0, Kafka, accounting and fraud detection live in `compose.full.yaml`. Jaeger, Prometheus, OpenSearch and Grafana moved to `compose.observability.yaml`, which 3.1.0's `make start-minimal` also loads.
+  - The lab loads neither. Captures use the file exporter (§3.3), which saves the stack's 2,664 MB of limits (§5).
+  - `make` is not needed (it is not installed on the lab laptop). `lab/up.py` runs the `docker compose` command itself, the equivalent of the Makefile's `start-minimal-no-o11y` with the overlay in place of `compose.extras.yaml`.
+- **Project.** The Compose project name is confirmed as `opentelemetry-demo`: `docker compose ls` lists it under that name. Every call passes `--project-name opentelemetry-demo`, `--project-directory lab/otel/upstream`, `--env-file upstream/demo.env --env-file lab/otel/veyllab.env` and both `-f` files, so the lab never acts on another project.
+- **Overlay** (`lab/otel/compose.veyllab.yaml`, plus `veyllab.env`):
+  - **Images:** every image is pinned by digest. `DEMO_VERSION` and `IMAGE_VERSION` are set to `3.1.0`, because upstream 3.1.0 still says `latest` and `3.0.0`.
+  - **Ports:** only `frontend-proxy` is published, at `127.0.0.1:8080`, as `ob`'s frontend is. Upstream publishes every service port on all interfaces; the overlay resets them with `!reset`.
+  - **Load:** browser users are off (`LOCUST_BROWSER_TRAFFIC_ENABLED=false`; they are why the load generator has a 1.5 GB limit, [bt §Q4][bt-q4]). `LOCUST_USERS=10`, `ob`'s default load (§3.2), is chosen a priori.
+  - **Flags:** flagd and flagd-ui mount a copy of the flag file under `lab/captures/otel/flagd/`. Every `up` copies it fresh, so all flags start at their defaults and the vendored file never changes. flagd-ui 3.1.0 has a scheduler that flips random flags. It runs only when started from the UI, and the lab never starts it.
+  - **Spool:** the Collector mounts `lab/captures/otel/spool/` (git-ignored) at `/veyllab/spool`.
+- **Collector.** The profile runs the demo's own contrib 0.159.0, with its 400 MB limit and `GOMEMLIMIT=160MiB`. `lab/otel/collector-extras.yaml` is loaded through the demo's extras seam (the second `--config`). The Collector merges maps but replaces lists, so each pipeline repeats the upstream processors before the lab's own. The layer:
+  - adds `ob`'s three file exporters (same paths, format and rotation), so a capture is `otlp/{traces,metrics,logs}.jsonl`, the §9 layout;
+  - drops the `debug` exporter;
+  - drops the `host_metrics` receiver: its series name no service, and its `system.paging.faults` hits the deny-list;
+  - names a `docker_stats` resource after its container (`transform/service_name`, as `ob` does #43);
+  - adds `filter/scrub` and `transform/scrub` (§11).
+- **Capture boundaries** (`vlab.compose.start_capture` and `stop_and_collect`). `docker stop otel-collector` flushes the file exporters. Then the host spool is emptied, or copied to `<capture>/otlp/`, and `docker start otel-collector` restarts the Collector. `vlab.compose.versions` records Docker, Compose and every project image with its repo digest, for `orchestrator.json`.
+- **Mutual exclusion.**
+  - `--profile otel` refuses while the kind node container `veyllab-control-plane` exists. It checks with `docker ps --all`, so kind need not be installed.
+  - `--profile ob` refuses while `docker compose ls` lists `opentelemetry-demo`.
+  - `--live-export` is `ob` only.
+- **Faults (design, not built):**
+  - flagd flags (UI at `http://127.0.0.1:8080/feature`) for application faults; 3.1.0 has 18 flag keys;
+  - network faults through a helper container that joins the target's network namespace and runs `tc netem` (the Pumba `--tc-image` pattern; Pumba itself states it does not support Windows, [bt §Q3][bt-q3]);
+  - config regressions through `docker update` of CPU or memory limits.
+
+  CPU hogs are not offered on this profile in v0.1. 3.1.0's load generator is Locust, as its image and `LOCUST_*` settings show, although the live flag docs mention k6 ([bt §Q3][bt-q3]).
+
+**Live check, 2026-11-29.** One Windows 11 laptop, Docker Desktop 29.8.2 (VM memory 7.6 GiB), Compose 5.6.0, no kind cluster:
+
+- **Pull and start:** `docker compose pull` of the 20 images took 3 min 48 s (first pull). With the images present, `lab/up.py --profile otel` had all 20 containers up in 37 s: 17 healthy and 3 running with no health status (cart, flagd, otel-collector). The frontend answered HTTP 200 at `http://127.0.0.1:8080/`, and no other port was published.
+- **Capture:** a 90 s capture through `start_capture` and `stop_and_collect` gave `traces.jsonl`, `metrics.jsonl` and `logs.jsonl` of 2.6, 2.1 and 1.4 MB. `veyltrace_infralume.otlp` converted them to 2,606 span rows from 15 services, 3,057 metric rows from 17 and 1,163 log rows from 13, with no rows or attributes dropped.
+- **Leakage:** the first capture showed flag keys and tells that the earlier §11 rules missed. Examples:
+  - OFREP client spans from the load generator whose `http.url` names the flag;
+  - log records with `feature_flag_key`;
+  - the demo's span attribute `demo.feature_flag.recommendation_cache`;
+  - OpenFeature `feature_flag.evaluation_*` metrics and `*.feature_flag.evaluated` log events;
+  - the Collector's self-logs quoting its scrub statements;
+  - `system.paging.faults`.
+
+  The §11 rules now cover them all. The final capture had no deny-list hit and none of the 18 flag keys.
+- **Memory:** one `docker stats` sample about 5 min after start showed 1,163 MiB for the 20 containers. The largest were ad (276 MiB), flagd-ui (177 MiB) and frontend (133 MiB); the load generator used 84 MiB.
+- **Mutual exclusion:** `--profile otel` refused while a stand-in container named `veyllab-control-plane` existed. While the demo ran, `ob`'s check saw the project.
+- **Down:** `--down` removed every container and the network in 16 s.
+- **Not checked:** any fault, a campaign case, and packaging a capture with `lab/package.py`, which needs a campaign's `orchestrator.json`.
 
 ## 5. Memory budget
 
@@ -155,10 +206,10 @@ Values are sourced where a source is given; everything else is an *estimate* to 
 |---|---|---|---|
 | Windows + Docker Desktop VM overhead | 4–6 GB | 4–6 GB | *estimate* (unsourced in the notes) |
 | kind node (control plane) | 1–2 GB | — | *estimate*, inferred from the K3s 2 GB server minimum |
-| Application | 1,368 MiB requests / 2,286 MiB limits | ≈ 3 GB minimal mode; core limits 4,155 MB | [bt §Q3][bt-q3] |
-| Load generator | inside the OB figures | 1,500 MB limit with browser traffic; less without (unmeasured) | [bt §Q4][bt-q4] |
+| Application | 1,368 MiB requests / 2,286 MiB limits | ≈ 3 GB minimal mode; core limits 4,155 MB; measured: 1,163 MiB for all 20 core containers, Collector and load generator included (one `docker stats` sample, 2026-11-29, §4) | [bt §Q3][bt-q3]; §4 |
+| Load generator | inside the OB figures | 1,500 MB limit with browser traffic; 84 MiB measured without it (10 users, one sample) | [bt §Q4][bt-q4]; §4 |
 | Collector | 512 MiB limit | 400 MB demo limit | [sm §A1][sm-a1], [bt §Q4][bt-q4] |
-| Demo observability (Jaeger 1.2 GB, OpenSearch 1 GB, Prometheus 200 MB, Grafana 175 MB) | not run | 2,664 MB limits | [bt §Q3][bt-q3] |
+| Demo observability (Jaeger 1.2 GB, OpenSearch 1 GB, Prometheus 200 MB, Grafana 175 MB) | not run | not run (2,664 MB limits saved; captures use the file exporter, §4) | [bt §Q3][bt-q3] |
 | Chaos Mesh | unmeasured; *estimate* 0.3–0.6 GB | — | chart sets no resources |
 | Gateway + DuckDB | 2–3 GB | 2–3 GB | *estimate* ([sm §A2][sm-a2]) |
 | Qwen3.5-9B Q4 + KV cache | 6–7 GB | 6–7 GB | *estimate* ([report][rep-16gb]) |
@@ -210,7 +261,7 @@ Parameters are a priori defaults with two severity levels; every value used is w
   - F12 images are built once per campaign at setup, tagged `veyllab/productcatalogservice:r-<hash8>` (a hash of the build context and arguments), and reverted to the vendored name@digest.
   - F14 is a plan entry with no target or severity.
 - **Unverified.** Nothing added for v1.0 has run on a live cluster yet. The "To verify" column lists what the first run of `lab/plans/v1-catalog.yaml` must check.
-- **F10** needs the `otel` profile (cut, §4). `vlab.flags` fixes how its cases will be labelled: `exception` if the target recorded an exception span event or log record, else `error`. It also hashes flag keys for change records (§7). No flag is assumed to throw.
+- **F10** needs the `otel` profile's faults, which are not built (§4). `vlab.flags` fixes how its cases will be labelled: `exception` if the target recorded an exception span event or log record, else `error`. It also hashes flag keys for change records (§7). No flag is assumed to throw.
 
 **Live demo fault.** `lab/demo/f04-currencyservice-l1.yaml` is the NetworkChaos `vl-demo-f04`: F04 L1 (200 ms, 20 ms jitter) on `currencyservice` for 600 s, exactly what `injection()` builds for that entry; `lab/tests/test_demo_manifest.py` keeps the two equal ([06-live-demo](06-live-demo.md)).
 
@@ -354,10 +405,10 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 | Source of leakage | Rule |
 |---|---|
 | OpenFeature evaluation attributes | drop `feature_flag.*` ([bt §Q3][bt-q3]; inference to verify on real telemetry) |
-| flagd | drop all telemetry with `service.name` = flagd |
+| flagd | drop all telemetry with `service.name` = flagd; on `otel` also flagd-ui, the Collector's own telemetry, every span or data point that calls flagd (`rpc.service flagd.*`, peer `flagd`, a URL to `//flagd`: OFREP URLs name the flag), `*feature_flag*` log events and metrics, and every attribute key containing `feature_flag` (`lab/otel/collector-extras.yaml`, found on the first live capture, §4) |
 | Chaos Mesh | drop telemetry from the `chaos-mesh` namespace, events whose source is a chaos controller, labels and annotations `chaos-mesh.org/*`; at packaging also every log record whose body hits the deny-list (kube-apiserver naming a chaos CRD) and the pod-failure placeholder image `google-containers/pause` |
 | Change records | flag keys hashed; neutral image tags (`veyllab/<svc>:r-<hash8>`) and env names |
-| Tokens | deny-list post-scan (`lab/vlab/package.py`): `chaos` and `feature_flag` anywhere (so every `*Chaos` CRD kind), `google-containers/pause`, and at word starts `stress-ng`, `netem`, `inject`, `fault`, `decoy` and the 8 flag keys named in §6; the full OTel Demo flag list comes with the `otel` profile |
+| Tokens | deny-list post-scan (`lab/vlab/package.py`): `chaos` and `feature_flag` anywhere (so every `*Chaos` CRD kind), `google-containers/pause`, and at word starts `stress-ng`, `netem`, `inject`, `fault`, `decoy` and the 8 flag keys named in §6; the full OTel Demo flag list (18 keys in 3.1.0's `demo.flagd.json`) comes with the `otel` fault catalog |
 | Host identity | replace the Windows user name, host name and LAN IPs with `veyllab-user`, `veyllab-host`, `192.0.2.1` |
 | Folder names | opaque `capture_id`; `case_id` derived from it |
 
@@ -367,7 +418,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 
 | Item | Plan |
 |---|---|
-| Name and ids | VeylLab; datasets `veyllab-ob`, `veyllab-otel` (`otel` cut, §4) ([03 §2.1](03-contracts.md#21-case_manifestjson)) |
+| Name and ids | VeylLab; datasets `veyllab-ob`, `veyllab-otel` (no `otel` captures yet: its faults are not built, §4) ([03 §2.1](03-contracts.md#21-case_manifestjson)) |
 | Content | canonical Parquet (zstd) per case; answer keys and lab metadata in separate files; injector scripts, plan files, kind/Helm/Compose files and image digests; per-case outputs of every baseline (none of 23 audited RCA papers released per-case outputs, [bt §Q2][bt-q2]; not in the build: no bench run on VeylLab exists) |
 | Licence | data CC BY 4.0; code Apache-2.0 (the repo licence) |
 | Metadata | `croissant.json`: Croissant 1.0 JSON-LD (`conformsTo` Croissant 1.0 and RAI 1.0) with the required dataset properties, one `cr:FileSet` per telemetry table, `cr:FileObject`s with SHA-256 for the answer key and lab metadata, a `cr:RecordSet` per table built from the contract schemas and the metadata schema, and all 20 properties of the RAI 1.0 table filled from the protocol and the build's counts; `url` and `contentUrl` stay empty or relative until the hosting record exists. Run the venue's Croissant checker before a submission (NeurIPS 2026 E&D flags submissions without the RAI fields). `DATASHEET.md` follows the question groups of Datasheets for Datasets and states the laptop threats (host contention, Docker Desktop VM, single-node kind, clock skew, with the measured skew) ([bt §Q2][bt-q2]) |
@@ -400,6 +451,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 - Catalog completion (`test_catalog_completion.py`): the manifest or kubectl arguments of F03, F09, F11 `target-port`, F12 and F13 `stress`; neutral F12 tags against the deny-list; F15, F16 and decoy plans; the frozen `x11` grid hash and the `full` grid's shares.
 - Protocol (`test_campaign_protocol.py`): the SLI baseline check and its retry, the 10th-case namespace recreate, and an F15 + decoy + noise case end to end on a fake cluster (command order, `extra_roots_json`, `decoy_changes_json`); `v1-catalog.yaml` dry-runs.
 - F10 labelling and the timed probe (`test_flags_and_probe.py`).
+- `otel` profile (`test_otel_profile.py`): the committed files match `SHA256SUMS` and no `.env` is committed; vendoring from a synthetic tag archive (listed files only, rename, refused for another commit or a path outside it); every upstream service pinned by digest at the tag; only the frontend published, on loopback; the spool and flag-file mounts; the Collector layer keeps upstream processors and uses `ob`'s file exporters; the scrub rules; `up`/`down` dry runs; refusal while the kind node exists, when files are unvendored and with `--live-export`; `ob` refusing while the project runs; capture start/collect on a fake runner; recorded versions.
 - Release build (`test_release.py`), on synthetic captures packaged by the real packager in a temporary folder: the layout with answer keys only under `answer_keys/`; telemetry files read back as their contracts, with a span sent twice kept once; `MANIFEST.json` hashes every file; Croissant core and RAI fields, FileObject hashes and RecordSet columns; datasheet threats and counts, NOTICE and licences; two builds give the same manifest; a planted flag name leaves its case out (exit 1); an output inside the work tree, a foreign folder, no selected case and an unpackaged case are refused.
 
 ## 14. Tasks and milestones
@@ -408,7 +460,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 |---|---|---|
 | L-01 | `.wslconfig`, netem check, `docs/team/<initials>.md` | M0, 3 Nov |
 | X-02 | `ob` profile: kind, OB, Collector, Chaos Mesh; one CPU (F01) and one delay (F04) fault captured with answer keys | M1, 8 Nov |
-| X-06 | catalog automation (≥ 8 fault types), load profiles, packager, answer keys; `otel` profile cut (07 §1.1 item 5) | M2, 15 Nov |
+| X-06 | catalog automation (≥ 8 fault types), load profiles, packager, answer keys; `otel` profile cut (07 §1.1 item 5); its up/down and capture are built for v1.0.0 (§4), its faults are open | M2, 15 Nov; `otel` v1.0.0 |
 | X-11 | overnight collection on all laptops, validation rule, daily counts; v1.0: only the live-demo captures, the ≥ 120 target moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)) | M3–M4 |
 | X-14 | packaging, Croissant draft, release files: `lab/release.py` built for v1.0.0; publication waits for ≥ 120 validated cases | v1.0.0 (build); publication open |
 
