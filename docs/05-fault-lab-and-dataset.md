@@ -1,6 +1,6 @@
 # 05 · Fault lab and the VeylLab dataset
 
-> Status: v0.1-draft · Lane: Explain · Master: [02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (Lab row), [§10](02-architecture.md#10-deployment-shapes), [§6.1](02-architecture.md#61-infralume--ingest), [P7](02-architecture.md#2-design-principles-binding) · Contracts: [03 §2](03-contracts.md#2-infralume-outputs), [§13.1](03-contracts.md#131-answer_key--key-case_id) · Roadmap: X-02, X-06, X-11, X-14 · Last updated: 2026-11-24
+> Status: v1.0: built (X-02 `ob` profile; X-06 catalog F01, F02, F04–F08, F11, F13 and F14 controls, orchestrator, validation, packager); not in this release: the `otel` profile (§4), F03, F09, F10, F12, F15, F16, decoy changes, VeylLab collection beyond the demo captures and the dataset release (§1 "v1.0 scope") · Lane: Explain · Master: [02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (Lab row), [§10](02-architecture.md#10-deployment-shapes), [§6.1](02-architecture.md#61-infralume--ingest), [P7](02-architecture.md#2-design-principles-binding) · Contracts: [03 §2](03-contracts.md#2-infralume-outputs), [§13.1](03-contracts.md#131-answer_key--key-case_id) · Roadmap: X-02, X-06, X-11, X-14 · Last updated: 2026-11-29
 
 ---
 
