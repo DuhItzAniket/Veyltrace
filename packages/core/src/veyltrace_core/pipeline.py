@@ -78,6 +78,8 @@ from veyltrace_core.log import get_logger
 from veyltrace_core.steps import CORE_ENGINE, FIRST_STEP, STEPS, Step, index_of, select
 
 __all__ = [
+    "BUILD_COMMIT_ENV",
+    "BUILD_COMMIT_FILE",
     "CASSETTE_DIR",
     "DIRTY_EXCLUDES",
     "DIRTY_PATHS",
@@ -89,6 +91,7 @@ __all__ = [
     "RunSummary",
     "StepEvent",
     "StepRecord",
+    "build_stamp",
     "code_commit",
     "env_info",
     "execute",
@@ -138,6 +141,10 @@ UNCALIBRATED_SHA256 = sha256_json({"family": "uncalibrated"})
 #: uv_lock_sha256 when no uv.lock is found next to the code (an installed wheel); a priori.
 NO_UV_LOCK_SHA256 = sha256_json({"uv_lock": None})
 _UNKNOWN_COMMIT = "unknown"
+#: Build stamp for installs outside a git checkout (a bundled app): an environment variable, else a
+#: `_build_commit` file next to this module that the bundle script writes (`scripts/stamp_build_commit.py`).
+BUILD_COMMIT_ENV = "VEYLTRACE_CODE_COMMIT"
+BUILD_COMMIT_FILE = Path(__file__).resolve().parent / "_build_commit"
 _FIXTURE_COMMIT = "fixture"
 _MS_PER_S = 1000.0
 _SUMMARY_SCHEMA = "veyltrace.run_summary/1"  # same key as cli.SUMMARY_FORMAT
@@ -219,14 +226,17 @@ def _pathspecs() -> list[str]:
     return [*DIRTY_PATHS, *(f":(exclude){path}" for path in DIRTY_EXCLUDES)]
 
 
-def code_commit(repo: Path | None = None) -> tuple[str, bool]:
+def code_commit(repo: Path | None = None, *, stamp: bool = True) -> tuple[str, bool]:
     """(code commit, dirty) of the work tree holding `repo` (default: this package's source).
 
     Clean: (HEAD sha, False). Dirty under packages/, contracts/ or config/ (excluding
     config/calibration/), or in the root uv.lock or pyproject.toml: ("<sha>+dirty.<12 hex>",
     True), where the hex hashes `git diff HEAD` plus the names and bytes of untracked files
     there, so different edits give different run ids.
-    Outside a git checkout (an installed wheel) or without git: ("unknown", True).
+    Outside a git checkout (an installed wheel) or without git: the build stamp, `$VEYLTRACE_CODE_COMMIT`
+    else the `_build_commit` file shipped in the wheel (`build_stamp`), else ("unknown", True). The
+    stamp is read only when git fails, so a checkout's commit never changes; `stamp=False` skips
+    it (the stamp script must read git, not an older stamp).
     """
     cwd = repo if repo is not None else Path(__file__).resolve().parent
     try:
@@ -238,13 +248,35 @@ def code_commit(repo: Path | None = None) -> tuple[str, bool]:
         digest = hashlib.sha256(_git(top, "diff", "HEAD", "--binary", "--", *_pathspecs()))
         untracked = _git(top, "ls-files", "--others", "--exclude-standard", "-z", "--", *_pathspecs())
     except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
-        return _UNKNOWN_COMMIT, True
+        return build_stamp() if stamp else (_UNKNOWN_COMMIT, True)
     for name in sorted(n for n in untracked.split(b"\0") if n):
         digest.update(b"\0untracked\0" + name + b"\0")
         digest.update(sha256_file(top / name.decode("utf-8")).encode("ascii"))
     if not is_code_commit(head):
         return _UNKNOWN_COMMIT, True
     return dirty_commit(head, digest.hexdigest()), True
+
+
+def build_stamp(path: Path | None = None) -> tuple[str, bool]:
+    """(code commit, dirty) of a bundled install: `$VEYLTRACE_CODE_COMMIT`, else the stamp file.
+
+    Why: an installed app has no `.git` and maybe no git binary, and "unknown" counts as dirty, so
+    no run would ever be reused and every run id would carry "unknown". The bundle script writes
+    the sha only after checking the tree was clean at that commit, else "<sha>+dirty.<hex>", so a
+    stamp is clean exactly when its build was. A value that is not a code commit, or the
+    placeholders "unknown" and "fixture", gives ("unknown", True).
+    """
+    raw = os.environ.get(BUILD_COMMIT_ENV)
+    if raw is None:
+        try:
+            raw = (path if path is not None else BUILD_COMMIT_FILE).read_bytes().decode("ascii")
+        except (OSError, UnicodeDecodeError):
+            return _UNKNOWN_COMMIT, True
+    value = raw.strip()
+    base = value.split("+", 1)[0]
+    if not is_code_commit(value) or base in (_UNKNOWN_COMMIT, _FIXTURE_COMMIT):
+        return _UNKNOWN_COMMIT, True
+    return value, "+dirty." in value
 
 
 def env_info() -> dict[str, Any]:

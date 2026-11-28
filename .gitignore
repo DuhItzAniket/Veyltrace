@@ -84,3 +84,6 @@ models/
 # --- Golden fixtures are committed (03 §1): re-include them after *.parquet above ---
 !packages/*/fixtures/**/*.parquet
 !lab/tests/fixtures/**
+
+# --- Build stamp for bundled apps (scripts/stamp_build_commit.py; core pipeline.build_stamp) ---
+packages/core/src/veyltrace_core/_build_commit
