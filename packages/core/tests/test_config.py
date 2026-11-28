@@ -141,6 +141,14 @@ def test_receipt_signing_is_environment(cfg_dir: Path) -> None:
     assert json.loads(resolve(cfg_dir).lock_bytes())["sections"]["relentra"]["signing"] == {"enabled": True}
 
 
+def test_contract_example_lock_rebuilds() -> None:
+    """#679 review: contracts/examples/config_lock.example.json must stay a lock from_lock accepts
+    (it once carried a dormant causivra.signing subtree that the environment rule now rejects)."""
+    example = json.loads((REPO / "contracts" / "examples" / "config_lock.example.json").read_bytes())
+    rebuilt = ResolvedConfig.from_lock_bytes(canonical_json(example) + b"\n")
+    assert "signing" not in rebuilt.sections["causivra"]
+
+
 def test_config_dir_location_never_enters_the_lock(cfg_dir: Path, tmp_path: Path) -> None:
     other = tmp_path / "elsewhere" / "config"
     shutil.copytree(cfg_dir, other)
