@@ -34,6 +34,7 @@ SECTION: Final = "gateway"
 LOOPBACK_NAMES: Final = frozenset({"localhost"})
 _MAX_PORT: Final = 65535
 _MAX_POLL_S: Final = 10  # an event stream that polls less often than this looks stuck
+_MAX_PROBE_S: Final = 60  # a health probe slower than this is not a probe of a local runtime
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,13 @@ class GatewaySettings:
     #: TLS certificate and key (PEM); both or neither. Relative paths are under the data root.
     tls_cert: str | None
     tls_key: str | None
+    #: Health's LLM runtime probe (06 §3.2, §7): on or off, its timeout and how long an answer is
+    #: reused, in seconds.
+    health_probe: bool
+    health_probe_timeout_s: float
+    health_probe_ttl_s: float
+    #: The captured console responses `--fixtures` serves (06 §5.5), relative like console_dist.
+    fixtures_dir: str
 
 
 def _get(body: Mapping[str, Any], dotted: str) -> object:
@@ -123,7 +131,31 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         allowed_hosts=_hosts(body),
         auth_required=_bool(body, "api.auth_required"),
         **_tls(body),
+        health_probe=_bool(body, "api.health_probe"),
+        health_probe_timeout_s=_seconds(body, "api.health_probe_timeout_s", _MAX_PROBE_S),
+        health_probe_ttl_s=_seconds(body, "api.health_probe_ttl_s", None),
+        fixtures_dir=_path(body, "api.fixtures_dir"),
     )
+
+
+def _seconds(body: Mapping[str, Any], dotted: str, maximum: float | None) -> float:
+    value = _get(body, dotted)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not value > 0
+        or (maximum is not None and value > maximum)
+    ):
+        bound = f"(0, {maximum}]" if maximum is not None else "> 0"
+        raise ConfigError(f"gateway.{dotted} must be seconds in {bound}, got {value!r}")
+    return float(value)
+
+
+def _path(body: Mapping[str, Any], dotted: str) -> str:
+    value = _optional_path(body, dotted)
+    if value is None:
+        raise ConfigError(f"gateway.{dotted} must be a path string, got null")
+    return value
 
 
 def _optional_path(body: Mapping[str, Any], dotted: str) -> str | None:

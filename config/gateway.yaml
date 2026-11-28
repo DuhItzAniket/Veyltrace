@@ -35,6 +35,20 @@ api:
   series_max_points: 2000
   # How often the run event stream checks a job for new step events (s; a priori).
   events_poll_s: 0.2
+  # /health asks the LLM runtime of config/llm.yaml whether it answers (06 §3.2, §7): one GET
+  # in a background thread, never in the request path or before the port opens. false reports
+  # ai.reachable as null.
+  health_probe: true
+  # Connect and read timeout of that GET (s; a priori: a loopback runtime answers in
+  # milliseconds, and a long wait only delays the answer, never a request).
+  health_probe_timeout_s: 2
+  # How long one answer is reused before /health asks again (s; a priori: the console polls
+  # health, and an Ollama started after the gateway shows up within this long).
+  health_probe_ttl_s: 30
+  # `python -m veyltrace_gateway --fixtures` serves these captured responses instead of runs
+  # (06 §5.5; demos and the console smoke test): read-only, no jobs, no live receiver. Relative
+  # to the parent of the config directory, like console_dist.
+  fixtures_dir: "console/src/fixtures"
 
 jobs:
   # AI mode of runs the console starts: AI on is opt-in (06 §6).

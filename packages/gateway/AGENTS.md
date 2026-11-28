@@ -26,6 +26,7 @@ Adds to the root [AGENTS.md](../../AGENTS.md) and never overrides it.
 | Check this package | `uv run python scripts/check.py --package gateway` |
 | Run the API | `uv run python -m veyltrace_gateway` |
 | Pair a device (mint the token) | `uv run python -m veyltrace_gateway pair` |
+| Serve the console fixtures (read-only demo) | `uv run python -m veyltrace_gateway --fixtures` |
 | Run the MCP server (stdio) | `uv run python -m veyltrace_gateway.mcp` |
 | Export OpenAPI | `uv run python -m veyltrace_gateway.export_openapi` |
 

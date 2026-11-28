@@ -1,6 +1,8 @@
-"""`uv run python -m veyltrace_gateway [--host H] [--port P] [--allow-lan] [--console-dist DIR]`:
-serve the API and the built console (06 §2, §3.6); `python -m veyltrace_gateway pair`: mint the
-bearer token and print the pairing URL, token and QR code (`veyltrace_gateway.pair`).
+"""`uv run python -m veyltrace_gateway [--host H] [--port P] [--allow-lan] [--console-dist DIR]
+[--fixtures [DIR]]`: serve the API and the built console (06 §2, §3.6); `python -m
+veyltrace_gateway pair`: mint the bearer token and print the pairing URL, token and QR code
+(`veyltrace_gateway.pair`). `--fixtures` serves the captured console responses instead of runs
+(`veyltrace_gateway.fixtures`, 06 §5.5): read-only, with no job runner and no OTLP receiver.
 
 Binds `api.host:api.port` from `config/gateway.yaml` (default 127.0.0.1:8000) and, with
 `live.enabled`, the OTLP receiver on `live.otlp_host:live.otlp_port` (default 127.0.0.1:4319). A
@@ -53,6 +55,8 @@ _CONVERTER_FUNCTIONS: Final = ("spans", "metrics", "logs")
 #: An import of the converter that fails on one of these names means O-07 is not installed.
 _CONVERTER_PACKAGES: Final = ("veyltrace_infralume", CONVERTER_MODULE)
 _LOG: Final = get_logger(__name__)
+#: `--fixtures` without a directory: use `api.fixtures_dir`.
+FIXTURES_DEFAULT: Final = ""
 
 
 class _ModuleConverter:
@@ -117,6 +121,13 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--allow-lan", action="store_true", help="allow a non-loopback bind (needs a paired token)"
     )
     ap.add_argument("--console-dist", help="built console directory (default: gateway.api.console_dist)")
+    ap.add_argument(
+        "--fixtures",
+        nargs="?",
+        const=FIXTURES_DEFAULT,
+        metavar="DIR",
+        help="serve captured responses read-only (default DIR: gateway.api.fixtures_dir)",
+    )
     return ap.parse_args(argv)
 
 
@@ -161,7 +172,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         check_bind(settings.host, allow_lan=args.allow_lan)
         token = resolve_token(settings)
         tls = tls_files(settings)
-        if settings.live_enabled:
+        if settings.live_enabled and args.fixtures is None:
             check_bind(settings.live.otlp_host, allow_lan=args.allow_lan)
             if settings.live.otlp_port == settings.port:
                 raise ConfigError(f"gateway.live.otlp_port {settings.port} is also the API port")
@@ -170,12 +181,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return int(exc.exit_code)
-    if not is_loopback(settings.host) and tls is None:
-        print(
-            f"warning: serving on {settings.host} over plain HTTP: the bearer token can be read on "
-            "this network; use api.tls_cert/api.tls_key, `tailscale serve` or a reverse proxy (06 §3.6)",
-            file=sys.stderr,
-        )
+    if args.fixtures is not None:
+        return _serve_fixtures(settings, cast(str, args.fixtures), token, tls)
+    _warn_plain_http(settings, tls)
     import uvicorn
 
     from veyltrace_gateway.app import create_app
@@ -188,6 +196,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:  # e.g. a malformed config/llm.yaml; the receiver thread is a daemon
         print(f"error: {exc}", file=sys.stderr)
         return int(exc.exit_code)
+    ssl: dict[str, Any] = {"ssl_certfile": tls[0], "ssl_keyfile": tls[1]} if tls is not None else {}
+    uvicorn.run(app, host=settings.host, port=settings.port, **ssl)
+    return 0
+
+
+def _warn_plain_http(settings: GatewaySettings, tls: tuple[str, str] | None) -> None:
+    if not is_loopback(settings.host) and tls is None:
+        print(
+            f"warning: serving on {settings.host} over plain HTTP: the bearer token can be read on "
+            "this network; use api.tls_cert/api.tls_key, `tailscale serve` or a reverse proxy (06 §3.6)",
+            file=sys.stderr,
+        )
+
+
+def _serve_fixtures(
+    settings: GatewaySettings, raw: str, token: str | None, tls: tuple[str, str] | None
+) -> int:
+    """`--fixtures [DIR]`: the read-only fixture gateway; never starts jobs or the receiver."""
+    import uvicorn
+
+    from veyltrace_gateway.app import repo_path
+    from veyltrace_gateway.fixtures import create_fixture_app
+
+    directory = (
+        Path(raw).expanduser().resolve() if raw != FIXTURES_DEFAULT else repo_path(settings.fixtures_dir)
+    )
+    try:
+        app = create_fixture_app(replace(settings, live_enabled=False), directory, token_sha256=token)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return int(exc.exit_code)
+    _warn_plain_http(settings, tls)
     ssl: dict[str, Any] = {"ssl_certfile": tls[0], "ssl_keyfile": tls[1]} if tls is not None else {}
     uvicorn.run(app, host=settings.host, port=settings.port, **ssl)
     return 0

@@ -3,24 +3,39 @@
 One worker: a run may use 3 GB of RAM and the LLM runtime has one slot (02 §9). The run id is
 computed first with core's `plan_run_id` (02 §4.1), so `POST /runs` is idempotent. A job is
 `run_case` on disk (package rule 1); a finished run is its directory.
+
+A replay is Causivra's command with `--report` and `--keep` into a temp directory: the report's
+detail goes into the job (06 §3.2 `replay_report`), and the kept card is compared field by field
+with the run's card, so a narrative-only mismatch says which fields differ (10 §3.9). The temp
+directory is deleted when the replay ends; replay results stay in memory.
 """
 
 from __future__ import annotations
 
+import json
 import queue
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal, cast
+
+from pydantic import ValidationError
 
 from veyltrace_core.ids import AIMode
 from veyltrace_core.pipeline import StepEvent, plan_run_id, run_case
 from veyltrace_core.steps import STEPS
+from veyltrace_gateway.api_models import ReplayCardDiff, ReplayCheck, ReplayHash
 
-__all__ = ["Job", "JobRunner", "JobState", "ReplayJob"]
+__all__ = ["NARRATIVE_CARD_FIELDS", "Job", "JobRunner", "JobState", "ReplayJob", "card_diff", "report_detail"]
 
 JobState = Literal["queued", "running", "done", "failed"]
+#: Card fields (03 §11.1) a model may change: the prose and how it was produced (10 §3.9).
+NARRATIVE_CARD_FIELDS: Final = frozenset({"summary", "narrator"})
+_SELF_HASH: Final = "card_hash"
+_CARD: Final = "card.json"
+_HASHES: Final = ("verdict_hash", "card_hash", "agent_trace_head")
 
 
 @dataclass
@@ -48,7 +63,45 @@ class ReplayJob:
     state: JobState = "queued"
     exit_code: int | None = None
     error: str | None = None
+    #: `replay_report` fields from Causivra's report and the card comparison (`report_detail`).
+    detail: dict[str, Any] = field(default_factory=lambda: {})
     finished: threading.Event = field(default_factory=threading.Event)
+
+
+def report_detail(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The `replay_report` fields of Causivra's report (10 §3.9 "Report"); ValueError when it is
+    not that shape."""
+    try:
+        checks = [ReplayCheck.model_validate(c) for c in cast(list[Any], raw["checks"])]
+        drift = cast(list[Any], raw["env_drift"])
+        if not isinstance(drift, list) or not all(isinstance(d, str) for d in drift):
+            raise ValueError(f"env_drift must be a list of strings, got {drift!r}")
+        divergence = raw["first_divergence"]
+        if divergence is not None and not isinstance(divergence, str):
+            raise ValueError(f"first_divergence must be a string or null, got {divergence!r}")
+        hashes = {k: ReplayHash.model_validate(raw[k]) for k in _HASHES}
+    except (KeyError, TypeError, ValidationError) as exc:
+        raise ValueError(f"not a replay report: {exc}") from exc
+    return {"checks": checks, "env_drift": [str(d) for d in drift], "first_divergence": divergence, **hashes}
+
+
+def card_diff(recorded: Path, replayed: Path) -> ReplayCardDiff | None:
+    """The top-level fields where the replayed card differs from the run's, or None when either
+    card is missing or unreadable, or the two card hashes agree."""
+    try:
+        before, after = (json.loads(p.read_bytes()) for p in (recorded, replayed))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return None
+    old, new = cast(dict[str, Any], before), cast(dict[str, Any], after)
+    if old.get(_SELF_HASH) == new.get(_SELF_HASH):
+        return None
+    changed = sorted(k for k in old.keys() | new.keys() if k != _SELF_HASH and old.get(k) != new.get(k))
+    return ReplayCardDiff(
+        narrative=[k for k in changed if k in NARRATIVE_CARD_FIELDS],
+        deterministic=[k for k in changed if k not in NARRATIVE_CARD_FIELDS],
+    )
 
 
 class JobRunner:
@@ -108,7 +161,8 @@ class JobRunner:
             return self._replays.get(run_id)
 
     def submit_replay(self, run_id: str, receipt: Path, command: Callable[[list[str]], int]) -> ReplayJob:
-        """Queue `command([receipt])` (the replay entry point) unless one is queued or running."""
+        """Queue the replay entry point on `receipt` unless one is queued or running; it gets
+        `[receipt, --report, <file>, --keep, <dir>]` (Causivra's `replay.main` arguments)."""
         with self._lock:
             job = self._replays.get(run_id)
             if job is not None and job.state in ("queued", "running"):
@@ -131,12 +185,23 @@ class JobRunner:
     def _replay(self, job: ReplayJob, receipt: Path, command: Callable[[list[str]], int]) -> None:
         with self._lock:
             job.state = "running"
-        try:
-            code, error = int(command([str(receipt)])), None
-        except Exception as exc:  # any failure is the replay's, never the worker thread's
-            code, error = None, f"{type(exc).__name__}: {exc}"
+        detail: dict[str, Any] = {}
+        with tempfile.TemporaryDirectory(prefix="veyltrace-replay-", ignore_cleanup_errors=True) as tmp:
+            report, kept = Path(tmp) / "report.json", Path(tmp) / "rerun"
+            try:
+                code = int(command([str(receipt), "--report", str(report), "--keep", str(kept)]))
+                error = None
+            except Exception as exc:  # any failure is the replay's, never the worker thread's
+                code, error = None, f"{type(exc).__name__}: {exc}"
+            if report.is_file():
+                try:
+                    detail = report_detail(json.loads(report.read_bytes()))
+                except ValueError as exc:
+                    error = f"unreadable replay report: {exc}"
+            detail["card_diff"] = card_diff(receipt.parent / _CARD, kept / _CARD)
         with self._lock:
             job.state, job.exit_code, job.error = ("done" if code is not None else "failed"), code, error
+            job.detail = detail
         job.finished.set()
 
     def _run(self, job: Job) -> None:

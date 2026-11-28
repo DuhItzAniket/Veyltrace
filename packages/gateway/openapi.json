@@ -1640,7 +1640,7 @@
       },
       "Health": {
         "additionalProperties": false,
-        "description": "`GET /api/v1/health` (06 §3.2).",
+        "description": "`GET /api/v1/health` (06 §3.2). `degraded` when the LLM runtime is unreachable: AI-off runs\nand replays still work, AI-on (`record`) runs would not.",
         "properties": {
           "ai": {
             "$ref": "#/components/schemas/HealthAI"
@@ -1677,7 +1677,7 @@
       },
       "HealthAI": {
         "additionalProperties": false,
-        "description": "AI defaults the console shows. `reachable` is null until the provider probe exists (X-04).",
+        "description": "AI defaults the console shows. `reachable`: the LLM runtime answered the health probe\n(`veyltrace_gateway.probe`); null before its first answer, with `api.health_probe: false` and\nfor the `fake` provider.",
         "properties": {
           "default_mode": {
             "enum": [
@@ -2417,10 +2417,139 @@
         "title": "ReceiptSubject",
         "type": "object"
       },
+      "ReplayCardDiff": {
+        "additionalProperties": false,
+        "description": "Top-level card fields (03 §11.1) whose replayed value differs from the run's card, sorted\nand split: `narrative` is the prose and how it was made (`summary`, `narrator`), which a\nmodel may change; `deterministic` is everything else, and a change there means template or\nplaybook code changed (10 §3.9 \"Narrative-only mismatch\"). `card_hash` is not listed.",
+        "properties": {
+          "deterministic": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deterministic",
+            "type": "array"
+          },
+          "narrative": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Narrative",
+            "type": "array"
+          }
+        },
+        "required": [
+          "narrative",
+          "deterministic"
+        ],
+        "title": "ReplayCardDiff",
+        "type": "object"
+      },
+      "ReplayCheck": {
+        "additionalProperties": false,
+        "description": "One replay check of Causivra's report (10 §3.9 R1-R9), in the order it ran.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ok",
+          "detail"
+        ],
+        "title": "ReplayCheck",
+        "type": "object"
+      },
+      "ReplayHash": {
+        "additionalProperties": false,
+        "description": "A hash the receipt records (`expected`) and the replay recomputed (`actual`); null when the\nreplay stopped before it, or the run has no such hash (no agent trace with AI off).",
+        "properties": {
+          "actual": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          }
+        },
+        "required": [
+          "expected",
+          "actual"
+        ],
+        "title": "ReplayHash",
+        "type": "object"
+      },
       "ReplayReport": {
         "additionalProperties": false,
-        "description": "`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning\n(`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch).",
+        "description": "`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning\n(`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch), and\nthe detail of Causivra's report once it finished: the checks, environment drift, the first\ndivergent artifact and the three hashes. The lists are empty and the rest null until then,\nor when the command wrote no report. `card_diff` is the gateway's comparison of the replayed\ncard with the run's card, present when both cards exist and their hashes differ.",
         "properties": {
+          "agent_trace_head": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayHash"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "card_diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayCardDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "card_hash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayHash"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "env_drift": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Env Drift",
+            "type": "array"
+          },
           "error": {
             "anyOf": [
               {
@@ -2442,6 +2571,17 @@
               }
             ],
             "title": "Exit Code"
+          },
+          "first_divergence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Divergence"
           },
           "meaning": {
             "anyOf": [
@@ -2467,6 +2607,16 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "verdict_hash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayHash"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2474,7 +2624,14 @@
           "state",
           "exit_code",
           "meaning",
-          "error"
+          "error",
+          "checks",
+          "env_drift",
+          "first_divergence",
+          "verdict_hash",
+          "card_hash",
+          "agent_trace_head",
+          "card_diff"
         ],
         "title": "ReplayReport",
         "type": "object"
@@ -4466,15 +4623,24 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                }
+              }
+            },
             "description": "the run already exists"
           },
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "queued, or already queued or running"
           },
           "401": {
             "content": {
@@ -5020,7 +5186,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response"
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "step events"
           },
           "401": {
             "content": {

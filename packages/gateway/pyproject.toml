@@ -14,11 +14,14 @@ license = "Apache-2.0"
 # and the snapshot window (06 §3.4, X-10). veyltrace-infralume: its OTLP converter
 # veyltrace_infralume.otlp, which the live receiver calls (06 §3.3; 01 §3.9 "used by ... the
 # gateway's live buffer"; O-07, #24). segno: the terminal QR code of `python -m veyltrace_gateway pair`
-# (06 §3.6), pure Python with no dependencies. Minimums only; uv.lock pins.
+# (06 §3.6), pure Python with no dependencies. veyltrace-llm: its settings, localhost guard and
+# stdlib transport for the /health LLM runtime probe only (probe.py; 06 §3.2, §7; AGENTS §4.3).
+# Minimums only; uv.lock pins.
 dependencies = [
     "veyltrace-core",
     "veyltrace-contracts",
     "veyltrace-infralume",
+    "veyltrace-llm",
     "fastapi>=0.162.2",
     "uvicorn>=0.54.0",
     "pydantic>=2.9",
@@ -30,6 +33,7 @@ dependencies = [
 veyltrace-core = { workspace = true }
 veyltrace-contracts = { workspace = true }
 veyltrace-infralume = { workspace = true }
+veyltrace-llm = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/veyltrace_gateway"]
