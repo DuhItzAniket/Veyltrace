@@ -1,6 +1,6 @@
 # 10 · Causivra — incident card under a claim checker, verdict receipt, and replay
 
-> Status: v0.1-draft · Lane: Explain · Master: [docs/02-architecture.md §6.10](../02-architecture.md#610-causivra--explanation-and-receipt) (also §2 P3–P4, §4 step 10, §5.2) · Contracts: [docs/03-contracts.md §10, §11, §12](../03-contracts.md#11-causivra-outputs) · Last updated: 2026-11-24
+> Status: v0.1-draft · Lane: Explain · Master: [docs/02-architecture.md §6.10](../02-architecture.md#610-causivra--explanation-and-receipt) (also §2 P3–P4, §4 step 10, §5.2) · Contracts: [docs/03-contracts.md §10, §11, §12](../03-contracts.md#11-causivra-outputs) · Last updated: 2026-11-29
 
 ---
 
@@ -10,8 +10,8 @@ Causivra turns a sealed verdict into something a person can read and anyone can 
 
 1. **Card** (`card.json`, `card.md`): title, status, root, candidate set, confidence, timeline, propagation path, evidence table, why-not for runner-ups, asks, next steps from deterministic playbooks ([02 §6.10](../02-architecture.md#610-causivra--explanation-and-receipt)).
 2. **Prose under a claim checker**: the LLM writes sentences with placeholders; code fills names and numbers; the checker rejects any sentence with a raw number, an entity outside the enum, or no atom citation. Two failures → template prose. Numeric hallucination is impossible by construction.
-3. **Receipt** (`receipt.json`): the run manifest, `verdict_hash`, `card_hash` and the agent-trace head, wrapped as an in-toto Statement v1; optional minisign signature (not built in v1.0, §3.8 step 6).
-4. **Replay** (`veyltrace replay <receipt>`): re-hash, reload the cassette, re-run steps 5–10, compare hashes, exit 0–6.
+3. **Receipt** (`receipt.json`): the run manifest, `verdict_hash`, `card_hash` and the agent-trace head, wrapped as an in-toto Statement v1; optional minisign signature, off by default (§3.8 step 6).
+4. **Replay** (`veyltrace replay <receipt>`): re-hash, verify a signature if there is one, reload the cassette, re-run steps 5–10 (`--full`: re-hash the raw inputs and re-run 0–10), compare hashes, exit 0–6.
 
 Causivra never changes the verdict. With `ai.mode = off` it produces the same card structure with template prose ([02 §3.1](../02-architecture.md#31-why-these-boundaries)).
 
@@ -224,22 +224,29 @@ Rendered from `card.json` only: title; status banner with `confidence.level`, se
 3. Verify the `agent_trace` chain; `agent_trace_head` = last `line_hash`, or `null` when `agent_trace.jsonl` is absent or has no lines (`ai off`, or `status = skipped`).
 4. `predicate` = `{run_manifest, verdict_hash, card_hash, agent_trace_head}`; Statement `_type` and `predicateType` exactly as 03 §11.2.
 5. Write `receipt.json` as `canonical_json` bytes.
-6. Optional signing (`signing.enabled`), **not built in v1.0** (no `signing.*` keys in `config/causivra.yaml`): sign the `receipt.json` bytes with a minisign-compatible Ed25519 key whose secret-key path comes from the environment variable `VEYLTRACE_MINISIGN_SECRET_KEY` (never from the repo); write `receipt.json.minisig`. The signature file is outside every hash. Tool or library choice is an ADR at X-09.
+6. Optional signing (`signing.enabled`, default `false`; [ADR 20261129-ak-receipt-signing](../adr/20261129-ak-receipt-signing.md)).
+   - **Key.** The secret key is an unencrypted minisign key (`minisign -G -W`, or `uv run python scripts/explain/receipt_keygen.py <dir>`). Its path comes from the environment variable `VEYLTRACE_MINISIGN_SECRET_KEY`, never from the repo. Password-protected keys are refused, because a pipeline step cannot prompt.
+   - **Signature.** Step 10b signs the exact `receipt.json` bytes in minisign's prehashed form: algorithm `ED`, Ed25519 over BLAKE2b-512. It writes `receipt.json.minisig` with the trusted comment `file:receipt.json<TAB>hashed<TAB>run_id:<run_id>`. There is no timestamp, so the signature file is deterministic too.
+   - **Hashes.** The signature file is outside every hash, and the `signing` subtree is environment that core keeps out of `config.lock.json`. A signed run's artefacts, `config_sha256` and `run_id` are therefore byte-identical to an unsigned run's.
+   - **Failure.** A missing or unusable key leaves the receipt unsigned, with a warning and an `EngineResult` note (§6).
+   - **Implementation.** Ed25519 is pure Python (`veyltrace_causivra.ed25519`, RFC 8032 §5.1, checked against the §7.1 vectors). It is not constant time, which suits one person signing their own receipts on their own laptop. The minisign file formats are in `veyltrace_causivra.signing`, so `minisign -Vm receipt.json -p <key>.pub` verifies a receipt without Veyltrace.
 
 ### 3.9 Replay
 
-`veyltrace replay <receipt.json> [--run-dir DIR] [--full] [--allow-env-drift] [--report PATH] [--keep DIR]`. Core's CLI forwards the arguments to `veyltrace.commands:replay` (`veyltrace_causivra.replay.main`), which calls `replay(...)`. `--full` is not built in v1.0 and exits 1; `--keep DIR` keeps the re-run directory in DIR.
+`veyltrace replay <receipt.json> [--run-dir DIR] [--full] [--allow-env-drift] [--report PATH] [--keep DIR] [--public-key PATH]`. Core's CLI forwards the arguments to `veyltrace.commands:replay` (`veyltrace_causivra.replay.main`), which calls `replay(...)`. `--full` also regenerates steps 0–4 from the raw data (R6). `--keep DIR` keeps the re-run directory in DIR. `--public-key PATH` is the minisign public key for R2; it defaults to `causivra.signing.public_key_path`.
 
 ```mermaid
 flowchart TD
   R1[R1 load receipt, check Statement fields] -->|bad| X1[exit 1]
-  R1 --> R2[R2 signature: reported only in v1.0]
+  R1 --> R2[R2 signature: verified when present and a public key is configured]
+  R2 -->|bad signature| X3
+  R2 -->|unreadable public key| X4
   R2 --> R3[R3 receipt run_manifest == run_manifest.json; subject digest == verdict.json bytes]
   R3 -->|differs| X3[exit 3]
   R3 --> R4[R4 config.lock.json hash == config_sha256; config valid]
   R4 -->|no| X4[exit 4]
   R4 --> R5[R5 env: python major.minor, libs, uv_lock_sha256]
-  R5 --> R6[R6 inputs: hashes of step 0-4 outputs, locked calibration, cassette]
+  R5 --> R6[R6 inputs: hashes of step 0-4 outputs, locked calibration, cassette; --full: re-run 0-4 from raw data]
   R6 -->|missing/changed| X3
   R6 --> R7[R7 re-run steps 5-10a into a temp dir]
   R7 -->|error| X7[exit 1, or the error's replay code]
@@ -254,11 +261,19 @@ flowchart TD
 Steps:
 
 1. **R1** Parse `receipt.json` (schema-validated); require `_type`, exactly one subject with `subject[0].name = "verdict.json"`, `predicateType = https://veyltrace.dev/rca-verdict/v1`. Unreadable or malformed → 1.
-2. **R2** Spec: if `receipt.json.minisig` exists and `signing.public_key_path` is configured, verify; failure → 3. Signature present but no public key → warning. Not built in v1.0: there is no `signing.*` key, so R2 only reports whether a `.minisig` file is present and never fails (#432).
+2. **R2** If `receipt.json.minisig` exists and a public key is configured, replay verifies three things: the key id, the Ed25519 signature of the receipt bytes (`ED` prehashed or legacy `Ed`), and the signature of the trusted comment.
+   - **Failures.** A failed check → 3. An unreadable or malformed public key, or a malformed `causivra.signing` subtree → 4.
+   - **Where the key comes from.** `--public-key`, else the verifying machine's `causivra.signing.public_key_path`, read from `$VEYLTRACE_CONFIG_DIR` or `config/` above the current directory. A relative path is resolved against the directory that holds `config/`. This trust anchor is the one key replay reads from `config/`; the run's lock never carries it.
+   - **No key or no signature.** A signature with no key configured is reported ("signature present, no public key configured") and passes. No signature is reported as "unsigned" and passes, so receipts recorded before signing existed replay as before.
 3. **R3** Run dir = receipt's directory unless `--run-dir`. The receipt's embedded `run_manifest` must equal `run_manifest.json` on disk (canonical bytes), and SHA-256 of `verdict.json` must equal `subject[0].digest.sha256`; else → 3.
 4. **R4** Load the run dir's `config.lock.json` (the fully resolved config, [02 §4.1](../02-architecture.md#41-run-directory)) through core's loader; invalid or hash ≠ `config_sha256` → 4. Replay never reads the repo's current `config/<engine>.yaml` files.
 5. **R5** Environment: compare `env.python` (major.minor), every `env.libs` version and `uv_lock_sha256`; `env.os` and `code.commit` are reported but never fail (a receipt from a Windows laptop must replay on CI Linux, [verified_agents §Q3][va-q3] Tier 1). Drift is recorded; it decides the exit code only at the end.
-6. **R6** Inputs: recompute SHA-256 of every `run_manifest.outputs` entry produced by pipeline steps 0–4 (`case_manifest.json`, `telemetry/*`, `alert.json`, `signal_cube/*`, `anomalies.parquet`, `onsets.json`, `alignment.json`, `changes.parquet`, `graph/*`), the calibration embedded in `config.lock.json` (its `sha256`, or the uncalibrated sentinel, must equal `calibration_sha256`; no file under `config/calibration/` is read) and, when `ai.mode ≠ off`, the cassette (`cassette_sha256`, [08 §5.2](08-relentra.md#52-cassette-veyltrace_llm)). These files are read, not regenerated, so their bytes must match exactly; missing or changed → 3. With `--full` (not built in v1.0), also `case_manifest.inputs` against the dataset location, and steps 0–4 are re-run too; a regenerated Parquet file that differs while pyarrow differs from `env.libs` is environment drift (→ 5), not a mismatch ([03 §1](../03-contracts.md#1-how-contracts-work), "Parquet hashes").
+6. **R6** Inputs: recompute SHA-256 of every `run_manifest.outputs` entry produced by pipeline steps 0–4 (`case_manifest.json`, `telemetry/*`, `alert.json`, `signal_cube/*`, `anomalies.parquet`, `onsets.json`, `alignment.json`, `changes.parquet`, `graph/*`), the calibration embedded in `config.lock.json` (its `sha256`, or the uncalibrated sentinel, must equal `calibration_sha256`; no file under `config/calibration/` is read) and, when `ai.mode ≠ off`, the cassette (`cassette_sha256`, [08 §5.2](08-relentra.md#52-cassette-veyltrace_llm)). These files are read, not regenerated, so their bytes must match exactly; missing or changed → 3. With `--full`, replay also re-runs steps 0–4 (Infralume to Causalith) into the temp dir. It uses the locked config and the receipt's run id, with `RunPlan.convert_cache = False`, so Infralume reads the raw files instead of its convert cache. Then:
+   - **Raw inputs.** The regenerated `case_manifest.inputs` (name, SHA-256 and byte count of every raw file, overlay included) must equal the recorded ones; else → 3.
+   - **Missing raw data.** The step's own error decides the exit code: a missing case file is `CaseRejected` → 3; a missing overlay named by the locked config is `ConfigError` → 4.
+   - **Regenerated outputs.** Every regenerated step 0–4 output must be byte-identical to `run_manifest.steps`. A difference is → 3, and `first_divergence` names the first differing file.
+   - **Drift.** If R5 found environment drift, a difference is not decided here: a pyarrow upgrade rewrites Parquet bytes ([03 §1](../03-contracts.md#1-how-contracts-work), "Parquet hashes"). R9 then decides: 5, or under `--allow-env-drift` the verdict's own result.
+   - **R7.** Steps 5–10a then run on the regenerated files, not on copies of the stored ones.
 7. **R7** Re-run steps 5–10a (no manifest, no receipt) via `veyltrace_core.pipeline.run_case(…, from_step="faultloom", to_step="causivra.card", out_dir=<temp dir>, reuse_dir=<run dir>, write_manifest=False, write_receipt=False)`, with `ai_mode = off` if the original was `off`, else `replay`. A `CassetteMiss` raised by Relentra or the claim pass marks the verdict "not reproducible" (→ 2). A `CassetteMiss` in narration falls through to template prose and shows up as a card difference (→ 6 if the verdict matched). Any other `VeyltraceError` exits with its own replay code (`ConfigError` → 4, `ArtifactMissing` → 3); any other error → 1.
 8. **R8** Compare the recomputed `verdict_hash` and `agent_trace_head` with the receipt, then `card_hash`. To help diagnosis, also compare `evidence.parquet`, `slate.json` and `proposals.json` hashes and report the first divergent artifact.
 9. **R9** Checks run in order and the first failure stops replay with its code: R1 (1), R3 (3), R4 (4; it needs R3's manifest), R6 (3), R7, R8 (2, 6). Drift found without `--allow-env-drift` is decided last: 5 replaces 2, 6 or 0, never 1, 3 or 4.
@@ -266,14 +281,20 @@ Steps:
 | Exit | Meaning ([02 §6.10](../02-architecture.md#610-causivra--explanation-and-receipt)) | Raised by |
 |---|---|---|
 | 0 | ok: verdict, trace head and card reproduced | R9 |
-| 1 | error: malformed receipt, unexpected exception, `--full` | R1, R7 |
+| 1 | error: malformed receipt, unexpected exception | R1, R6 (`--full`), R7 |
 | 2 | verdict hash mismatch (also: agent-trace head mismatch, or Relentra cassette miss) | R7, R8 |
-| 3 | inputs missing or changed (incl. embedded manifest, cassette, calibration; signature not checked in v1.0) | R3, R6, R7 |
-| 4 | invalid config, or config hash differs | R4, R7 |
+| 3 | inputs missing or changed (incl. embedded manifest, cassette, calibration, a bad signature; with `--full` the raw inputs and regenerated step 0–4 outputs) | R2, R3, R6, R7 |
+| 4 | invalid config, or config hash differs (also: unreadable public key for R2) | R2, R4, R6 (`--full`), R7 |
 | 5 | environment drift (python, libs, `uv.lock`) | R5 |
 | 6 | narrative mismatch only: verdict and trace reproduced, card differs | R8 |
 
-**Narrative-only mismatch.** Exit 6 is a pass for the decision and a fail for the explanation. Spec, not built in v1.0: the report lists differing card fields and separates `summary` (LLM prose) from deterministic fields (title, table, playbooks), since a deterministic-field difference means template or playbook code changed. The v1.0 report gives only the two `card_hash` values.
+**Narrative-only mismatch.** Exit 6 is a pass for the decision and a fail for the explanation. The `card_hash` check under R8 lists the differing card fields in its `detail`, with the narrative fields (`summary` and `narrator`) apart from the deterministic ones (for example `title`, `evidence_table`, `next_steps`).
+   - **Narrative fields only**, for example `card fields differ: narrative ['summary']; deterministic none`: usually a narration cassette miss that fell back to template prose.
+   - **A deterministic field**: the detail adds "(template or playbook code changed)".
+   - **Reproduced card.** If the card reproduced but the receipt's `card_hash` is not the card's, the detail says so.
+   - **Tampered card.** If the run dir's `card.json` no longer matches the manifest, the fields are not compared.
+
+The report shape is unchanged; the `card_hash` pair still carries both values.
 
 **Report.** Canonical JSON to stdout and to `--report`: `{exit_code, checks: [{id, ok, detail}], env_drift: [...], first_divergence (null when none), verdict_hash: {expected, actual}, card_hash: {expected, actual}, agent_trace_head: {expected, actual}}`. The gateway serves it as the `replay_report` API type ([03 §14](../03-contracts.md#14-api-types-gateway), [06](../06-gateway-and-console.md)). The temp dir is deleted unless `--keep`.
 
@@ -313,8 +334,8 @@ Computed by code from cards; no judge ([verified_agents §Q8][va-q8]).
 | `asks.<kind>` | one template per ask kind | text | display |
 | `ask_phrases.<kind>` | what each ask kind would settle, for the INCONCLUSIVE summary (§3.5); no digit or brace | text | display |
 | `format.sig_digits` | 3 | digits | a priori |
-| `signing.enabled` | `false` | bool | demo only; not built in v1.0 (key absent) |
-| `signing.public_key_path` | `null` | path | public key may be committed; secret key never; not built in v1.0 (key absent) |
+| `signing.enabled` | `false` | bool | demo only (§3.8 step 6). Environment: kept out of `config.lock.json`, so it changes no hash or run id |
+| `signing.public_key_path` | `null` | path | the verifier's trust anchor for R2; relative to the directory holding `config/`; the public key may be committed, the secret key never (it comes from `VEYLTRACE_MINISIGN_SECRET_KEY`). Environment, like `signing.enabled` |
 
 There is no `replay.*` key: R8 always compares the intermediate hashes.
 
@@ -323,7 +344,7 @@ There is no `replay.*` key: R8 always compares the intermediate hashes.
 1. Every deterministic part (title, table, timeline, path, why-not, asks, playbooks, templates, `card.md`, receipt) is a pure function of the run artifacts and config; lists are sorted as stated in §2.2; no clock reads.
 2. LLM narration goes through `veyltrace_llm` with the cassette ([08 §5.2](08-relentra.md#52-cassette-veyltrace_llm)); seeds come from `veyltrace_core.rng.seed_int(case_id, "causivra.seed/<seed_index>")`. Narration calls are recorded in the cassette only, not in `agent_trace.jsonl`, whose producer is Relentra (03 §9.2).
 3. `card.json` and `receipt.json` are written with `canonical_json`; `card_hash` and the receipt are therefore stable across machines.
-4. minisign signatures may embed a timestamp in the trusted comment; that is why the signature file sits outside every hash.
+4. minisign signatures may embed a timestamp in the trusted comment; that is why the signature file sits outside every hash. Causivra's trusted comment has none, so its signatures are deterministic. Signing reads the environment (the key path) and nothing else; it never reads the clock.
 5. Causivra imports `veyltrace_llm` (allowed, [02 §9](../02-architecture.md#9-cross-cutting-rules)); it never imports an HTTP client directly and never writes to any verdict input.
 
 ## 6. Failure behaviour
@@ -341,7 +362,7 @@ There is no `replay.*` key: R8 always compares the intermediate hashes.
 | `run_manifest.json` missing card outputs, or a listed file changed since | refuse to write the receipt | pipeline error (core sequencing bug) |
 | `card.json` is for another verdict (`verdict_hash` differs) | refuse to write the receipt | pipeline error |
 | Empty evidence table (AI on) | no narration call | template prose, `attempts = 0` |
-| Signing key missing while enabled | receipt written unsigned; warning (not built in v1.0) | — |
+| Signing key missing or unusable while enabled | receipt written unsigned; warning and an `EngineResult` note | — |
 
 ## 7. Tests
 
@@ -351,8 +372,9 @@ There is no `replay.*` key: R8 always compares the intermediate hashes.
 | Seeded bad sentences (adversarial) | "Latency rose to 512 ms." (C4) · "CPU doubled on {ROOT}." (C5) · "The fault is in paymentservice-v2." (C6) · "frontend errors grew." with `frontend` a node (C6) · sentence without cites (C3) · cite not in the table (C3) · `{ROOT}` under `NO_FAULT` (C2) · "The root cause is confirmed." under `INCONCLUSIVE` (C7) · two sentences in one item (C8) · `{E0000000000.value}` unknown atom (C2/C3). Each must be rejected with the stated rule; acceptance of X-09 |
 | Template safety | every template sentence passes the checker on `synth-01…05` (property test over verdict fixtures) |
 | Golden | `synth-01…05` cards with `ai off` from Causentra's verdict fixtures → `packages/causivra/fixtures/synth-0N/{card.json,card.md}`; FakeProvider narration scripted for one valid and one twice-rejected case |
-| Receipt | in-toto field check; round trip; `subject` digest equals file hash; tamper `verdict.json` → R3 fails |
-| Replay | one case per exit code on copied synth-01 runs (AI off and fake record): 0 clean; 1 malformed receipt; 2 an edited `verdict_hash`, and a cassette miss in the re-run; 3 a changed step 0–4 output, `verdict.json` or cassette; 4 edited `config.lock.json`; 5 a different Python version (and 5 over a cassette miss unless `--allow-env-drift`); 6 an edited `card_hash`. Runs in `packages/causivra/tests/test_replay.py` |
+| Receipt | in-toto field check; round trip; `subject` digest equals file hash; tamper `verdict.json` → R3 fails; signing on gives byte-identical `receipt.json` plus a verifying `.minisig`; signing keys stay out of the lock; missing or bad key → unsigned with a note |
+| Signing | RFC 8032 §7.1 vectors; sign/verify property test; minisign public-key, secret-key and signature layouts byte by byte; tampered data, trusted comment, key id → rejected; password-protected key refused (`test_signing.py`) |
+| Replay | one case per exit code on copied synth-01 runs (AI off and fake record): 0 clean; 1 malformed receipt; 2 an edited `verdict_hash`, and a cassette miss in the re-run; 3 a changed step 0–4 output, `verdict.json` or cassette; 4 edited `config.lock.json`; 5 a different Python version (and 5 over a cassette miss unless `--allow-env-drift`); 6 an edited `card_hash`, with the card-field detail. `--full` on synth-01 (AI off and fake record) → 0 with the convert cache bypassed; a changed raw overlay → 3 only with `--full`; a regenerated output that differs → 3, 5 with drift, 0 with drift allowed. R2: verified signature → 0, bad signature → 3, unreadable key → 4, key from the verifier's config. Runs in `packages/causivra/tests/test_replay.py` |
 | Determinism | two runs on `synth-01` give identical `card.json`, `card.md`, `receipt.json` bytes |
 
 ## 8. Performance budget
@@ -361,7 +383,7 @@ There is no `replay.*` key: R8 always compares the intermediate hashes.
 |---|---|
 | Deterministic card + receipt | < 1 s per case (*estimate*; small JSON and one Parquet read) |
 | Narration call | prompt ≈ 1,500 tokens, output ≤ 300 tokens (*estimates*); wall ≈ 1,500 / pp + 300 / tg; at the sourced 6.1–6.5 tok/s decode, output alone ≈ 50 s ([verified_agents §Q4][va-q4]); cap `narration.budget_ms` = 60 s (02 §9 *target*) |
-| Replay | time of steps 5–10 with no LLM latency (cassette), i.e. within the deterministic-path budget of ≤ 30 s per RE2 case ([02 §9](../02-architecture.md#9-cross-cutting-rules)) plus hashing |
+| Replay | time of steps 5–10 with no LLM latency (cassette), i.e. within the deterministic-path budget of ≤ 30 s per RE2 case ([02 §9](../02-architecture.md#9-cross-cutting-rules)) plus hashing; `--full` adds steps 0–4 and a raw conversion (one RE2-OB case on this laptop: 11.9 s for the whole `--full` replay, measured 2026-11-29) |
 
 ## 9. Evaluation hooks and ablations
 

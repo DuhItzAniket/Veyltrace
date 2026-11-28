@@ -8,11 +8,17 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
-from veyltrace_causivra.replay import main, replay
+from veyltrace_causivra.replay import _card_difference, configured_public_key, main, replay
+from veyltrace_causivra.signing import SecretKey, sign
+from veyltrace_contracts import models
+from veyltrace_core import io
 from veyltrace_core.canonical import canonical_json
+from veyltrace_core.config import data_root
 from veyltrace_core.errors import CassetteMiss, ReplayExit, StepFailed
+from veyltrace_core.hashing import sha256_file
 from veyltrace_core.ids import AIMode, case_id
 from veyltrace_core.pipeline import env_info, run_case
 from veyltrace_core.testing import FIXTURE_CODE_COMMIT, repo_root
@@ -67,7 +73,7 @@ def test_main_prints_the_report_and_returns_the_exit_code(
     printed = json.loads(capsys.readouterr().out)
     assert printed == json.loads(out.read_text(encoding="utf-8")) and printed["exit_code"] == 0
     assert {c["id"] for c in printed["checks"]} >= {"R1", "R3", "R4", "R5", "R6", "R7", "R8"}
-    assert main([str(runs["off"] / "receipt.json"), "--full"]) == ReplayExit.ERROR
+    assert main([str(runs["off"] / "receipt.json"), "--full"]) == ReplayExit.OK
 
 
 def test_a_malformed_receipt_is_exit_1(copy: Path) -> None:
@@ -163,3 +169,166 @@ def test_a_fake_ai_run_reports_narration_in_run_manifest_ai(runs: dict[str, Path
     assert ai["provider"] == "fake" and ai["model"] is not None
     assert ai["prompt_sha256"] is not None and ai["schema_sha256"] is not None
     assert (runs["record"] / "cassette" / "narration" / "index.json").is_file()
+
+
+# --- --full: steps 0-4 from the raw data (10 §3.9 R6) ------------------------------------------
+@pytest.mark.parametrize("mode", ["off", "record"])
+def test_a_full_replay_regenerates_steps_0_to_4(runs: dict[str, Path], mode: str) -> None:
+    report = replay(runs[mode] / "receipt.json", full=True)
+    assert report.exit_code == ReplayExit.OK, report.as_json()
+    details = [c["detail"] for c in report.checks if c["id"] == "R6"]
+    assert "0 raw inputs re-hashed against the dataset; changed: none" in details  # synth is generated
+    assert "steps 0-4 regenerated from the raw data are byte-identical" in details
+    assert report.first_divergence is None
+
+
+def test_full_bypasses_the_convert_cache_and_default_replay_does_not(
+    runs: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return run_case(*args, **kwargs)
+
+    monkeypatch.setattr("veyltrace_causivra.replay.run_case", spy)
+    assert replay(runs["off"] / "receipt.json").exit_code == ReplayExit.OK
+    assert [(c["from_step"], c.get("convert_cache", True)) for c in calls] == [("faultloom", True)]
+    assert calls[0]["reuse_dir"] == runs["off"]
+    calls.clear()
+    assert replay(runs["off"] / "receipt.json", full=True).exit_code == ReplayExit.OK
+    steps = [(c["from_step"], c["to_step"], c.get("convert_cache", True), c.get("reuse_dir")) for c in calls]
+    assert steps == [("infralume", "causalith", False, None), ("faultloom", "causivra.card", True, None)]
+
+
+Row = tuple[
+    int, str, str, str, str, str | None
+]  # telemetry.events: t_ns, entity, kind, source, detail, actor
+OVERLAY = "overlays/replay/events.parquet"
+
+
+def _overlay(rows: list[Row]) -> Path:
+    schema = io.arrow_schema("telemetry.events")
+    cols = list(zip(*rows, strict=True)) if rows else [[]] * len(schema.names)
+    path = data_root() / OVERLAY
+    io.write_path(
+        "telemetry.events", pa.table(dict(zip(schema.names, cols, strict=True)), schema=schema), path
+    )
+    return path
+
+
+def test_a_changed_raw_input_is_exit_3_only_with_full(tmp_path: Path) -> None:
+    """The stored outputs still match the record, so only --full sees that a raw file changed."""
+    _overlay([])
+    run_dir = _run(tmp_path / "runs", "off", {"infralume.events.overlay_path": OVERLAY})
+    manifest = io.read_model("case_manifest", run_dir, models.CaseManifest)
+    assert [i.name for i in manifest.inputs] == ["overlay/events.parquet"]
+    assert replay(run_dir / "receipt.json", full=True).exit_code == ReplayExit.OK
+    path = _overlay([(manifest.data_start_ns, "cart", "deploy", "k8s", "{}", "ci")])
+    assert replay(run_dir / "receipt.json").exit_code == ReplayExit.OK
+    report = replay(run_dir / "receipt.json", full=True)
+    assert report.exit_code == ReplayExit.INPUTS_CHANGED, report.as_json()
+    changed = "1 raw inputs re-hashed against the dataset; changed: ['overlay/events.parquet']"
+    assert report.checks[-1] == {"id": "R6", "ok": False, "detail": changed}
+    path.unlink()  # Infralume's own error decides: an overlay the locked config names is a ConfigError
+    gone = replay(run_dir / "receipt.json", full=True)
+    assert (
+        gone.exit_code == ReplayExit.CONFIG and "overlays/replay/events.parquet" in gone.checks[-1]["detail"]
+    )
+
+
+@pytest.mark.parametrize(("drift", "allow", "code"), [(False, False, 3), (True, False, 5), (True, True, 0)])
+def test_a_regenerated_output_that_differs_is_3_or_drift(
+    runs: dict[str, Path], monkeypatch: pytest.MonkeyPatch, drift: bool, allow: bool, code: int
+) -> None:
+    """03 §1: a regenerated file that differs is a mismatch, unless environment drift explains it."""
+    real = env_info()
+    if drift:
+        drifted = {**real, "libs": {**real["libs"], "pyarrow": "0.0.0"}}
+        monkeypatch.setattr("veyltrace_causivra.replay.env_info", lambda: drifted)
+
+    def regenerate_differently(*args: Any, **kwargs: Any) -> Any:
+        summary = run_case(*args, **kwargs)
+        if kwargs["from_step"] == "infralume":  # stands in for a reader or writer that changed
+            alert = kwargs["out_dir"] / "alert.json"
+            alert.write_bytes(alert.read_bytes() + b" ")
+            outputs = tuple((n, sha256_file(kwargs["out_dir"] / n)) for n, _ in summary.outputs)
+            return dataclasses.replace(summary, outputs=outputs)
+        return summary
+
+    monkeypatch.setattr("veyltrace_causivra.replay.run_case", regenerate_differently)
+    report = replay(runs["off"] / "receipt.json", full=True, allow_env_drift=allow)
+    assert report.exit_code == code, report.as_json()
+    assert report.first_divergence == "alert.json"
+
+
+# --- R2: optional minisign signature (10 §3.9) -------------------------------------------------
+KEY = SecretKey.from_seed(bytes(range(32)), bytes.fromhex("0123456789abcdef"))
+
+
+def _sign_copy(copy: Path, tmp_path: Path, data: bytes | None = None) -> Path:
+    """Sign the copy's receipt (or other bytes) and return the public key file."""
+    receipt = copy / "receipt.json"
+    signed = receipt.read_bytes() if data is None else data
+    text = sign(signed, KEY, trusted_comment="file:receipt.json\thashed", untrusted_comment="test")
+    (copy / "receipt.json.minisig").write_bytes(text.encode("ascii"))
+    public = tmp_path / "veyltrace.pub"
+    public.write_bytes(KEY.public_key().to_text().encode("ascii"))
+    return public
+
+
+def test_a_signature_is_verified_with_a_public_key(copy: Path, tmp_path: Path) -> None:
+    public = _sign_copy(copy, tmp_path)
+    report = replay(copy / "receipt.json", public_key=public)
+    assert report.exit_code == ReplayExit.OK
+    assert report.checks[1]["detail"].startswith(f"signature verified with minisign key {KEY.key_id_hex}")
+    unchecked = replay(copy / "receipt.json")  # the repository config names no public key
+    assert unchecked.checks[1]["detail"] == "signature present, no public key configured"
+    assert main([str(copy / "receipt.json"), "--public-key", str(public)]) == ReplayExit.OK
+
+
+def test_a_bad_signature_is_exit_3_and_a_bad_key_exit_4(copy: Path, tmp_path: Path) -> None:
+    public = _sign_copy(copy, tmp_path, data=b"another receipt")
+    report = replay(copy / "receipt.json", public_key=public)
+    assert report.exit_code == ReplayExit.INPUTS_CHANGED and report.checks[-1]["id"] == "R2"
+    assert replay(copy / "receipt.json", public_key=tmp_path / "missing.pub").exit_code == ReplayExit.CONFIG
+
+
+def test_the_public_key_comes_from_the_verifiers_config(tmp_path: Path) -> None:
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    path = config / "causivra.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "public_key_path: null" in text
+    path.write_text(text.replace("public_key_path: null", "public_key_path: keys/v.pub"), encoding="utf-8")
+    assert configured_public_key(config) == tmp_path / "keys" / "v.pub"
+    assert configured_public_key(CONFIG) is None
+
+
+# --- exit 6 detail: which card fields changed (10 §3.9 "Narrative-only mismatch") ---------------
+DETERMINISTIC = (
+    "card fields differ: narrative none; deterministic ['title'] (template or playbook code changed)"
+)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("summary", [], "card fields differ: narrative ['summary']; deterministic none"),
+        ("title", "another title", DETERMINISTIC),
+    ],
+)
+def test_a_narrative_mismatch_names_the_card_fields(
+    runs: dict[str, Path], tmp_path: Path, field: str, value: Any, expected: str
+) -> None:
+    manifest = io.read_model("run_manifest", runs["off"], models.RunManifest)
+    card: dict[str, Any] = json.loads((runs["off"] / "card.json").read_text(encoding="utf-8"))
+    (tmp_path / "card.json").write_bytes(canonical_json({**card, field: value}))
+    assert _card_difference(manifest, runs["off"], tmp_path) == expected
+
+
+def test_a_receipt_card_hash_edit_says_the_card_reproduced(copy: Path) -> None:
+    _edit_receipt(copy, card_hash="0" * 64)
+    report = replay(copy / "receipt.json")
+    assert report.exit_code == ReplayExit.NARRATIVE_MISMATCH
+    assert "card.json reproduced" in report.checks[-1]["detail"]
