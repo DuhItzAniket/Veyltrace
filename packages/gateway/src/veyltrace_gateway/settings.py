@@ -1,8 +1,9 @@
 """Gateway settings from `config/gateway.yaml` and the bind rule (06 §3.6, §6).
 
-Why: v1 has no authentication, so the gateway must listen on loopback unless the operator asks for
-a LAN bind on purpose (`--allow-lan`, split demo). Every value is checked here, before a socket is
-opened, and a bad value is a ConfigError (exit 4), never a silent default.
+Why: the gateway listens on loopback unless the operator asks for a LAN bind on purpose
+(`--allow-lan`), and a LAN bind always needs the per-install bearer token (`veyltrace_gateway.auth`).
+Every value is checked here, before a socket is opened, and a bad value is a ConfigError (exit 4),
+never a silent default.
 """
 
 from __future__ import annotations
@@ -17,7 +18,16 @@ from veyltrace_core.config import load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.ids import AI_MODES, AIMode
 
-__all__ = ["LOOPBACK_NAMES", "GatewaySettings", "LiveSettings", "check_bind", "is_loopback", "load_settings"]
+__all__ = [
+    "LOOPBACK_NAMES",
+    "GatewaySettings",
+    "LiveSettings",
+    "auth_needed",
+    "check_bind",
+    "is_loopback",
+    "load_settings",
+    "settings_from",
+]
 
 SECTION: Final = "gateway"
 #: Host names that always mean this machine (06 §3.6); IP literals are checked with ipaddress.
@@ -55,6 +65,16 @@ class GatewaySettings:
     series_max_points: int
     events_poll_s: float
     live: LiveSettings
+    #: The built console (`console/dist`), or None to serve no console (§3.6). A relative path is
+    #: resolved against the parent of the config directory (the repo root in a checkout).
+    console_dist: str | None
+    #: Host-header values accepted while the bind is loopback (DNS-rebinding guard, §3.6).
+    allowed_hosts: tuple[str, ...]
+    #: Require the bearer token on a loopback bind too; a non-loopback bind always requires it.
+    auth_required: bool
+    #: TLS certificate and key (PEM); both or neither. Relative paths are under the data root.
+    tls_cert: str | None
+    tls_key: str | None
 
 
 def _get(body: Mapping[str, Any], dotted: str) -> object:
@@ -99,7 +119,57 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         series_max_points=_positive(body, "api.series_max_points"),
         events_poll_s=_poll(body),
         live=_live(body),
+        console_dist=_optional_path(body, "api.console_dist"),
+        allowed_hosts=_hosts(body),
+        auth_required=_bool(body, "api.auth_required"),
+        **_tls(body),
     )
+
+
+def _optional_path(body: Mapping[str, Any], dotted: str) -> str | None:
+    value = _get(body, dotted)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"gateway.{dotted} must be a path string or null, got {value!r}")
+    return value
+
+
+def _bool(body: Mapping[str, Any], dotted: str) -> bool:
+    value = _get(body, dotted)
+    if not isinstance(value, bool):
+        raise ConfigError(f"gateway.{dotted} must be a bool, got {value!r}")
+    return value
+
+
+def _hosts(body: Mapping[str, Any]) -> tuple[str, ...]:
+    """Lower-case host names or IP literals without a port; an empty list would refuse everything."""
+    hosts = _get(body, "api.allowed_hosts")
+    if (
+        not isinstance(hosts, list | tuple)
+        or not hosts
+        or not all(isinstance(h, str) and h and h == h.strip().lower() for h in hosts)
+    ):
+        raise ConfigError(
+            f"gateway.api.allowed_hosts must be a non-empty list of lower-case hosts, got {hosts!r}"
+        )
+    found = tuple(cast(list[str], hosts))
+    if any(_has_port(h) for h in found):
+        raise ConfigError(f"gateway.api.allowed_hosts lists hosts without a port, got {hosts!r}")
+    return found
+
+
+def _has_port(host: str) -> bool:
+    if host.startswith("["):
+        return not host.endswith("]")
+    return ":" in host
+
+
+def _tls(body: Mapping[str, Any]) -> dict[str, str | None]:
+    cert, key = _optional_path(body, "api.tls_cert"), _optional_path(body, "api.tls_key")
+    if (cert is None) != (key is None):
+        raise ConfigError("gateway.api.tls_cert and api.tls_key must be set together or both null")
+    return {"tls_cert": cert, "tls_key": key}
 
 
 def _live(body: Mapping[str, Any]) -> LiveSettings:
@@ -163,7 +233,13 @@ def is_loopback(host: str) -> bool:
 
 
 def check_bind(host: str, *, allow_lan: bool) -> None:
-    """Refuse a non-loopback bind unless `--allow-lan` was given (06 §3.6)."""
+    """Refuse a non-loopback bind unless `--allow-lan` was given (06 §3.6). The token rule for such
+    a bind is checked by `veyltrace_gateway.auth.resolve_token`."""
     if not allow_lan and not is_loopback(host):
-        msg = f"refusing to bind {host!r}: the gateway has no authentication; pass --allow-lan for a LAN demo"
+        msg = f"refusing to bind {host!r}: not loopback; pass --allow-lan (needs a paired token, 06 §3.6)"
         raise ConfigError(msg)
+
+
+def auth_needed(settings: GatewaySettings) -> bool:
+    """The bearer token is required on any non-loopback bind, and on loopback with api.auth_required."""
+    return settings.auth_required or not is_loopback(settings.host)

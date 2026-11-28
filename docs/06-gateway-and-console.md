@@ -1,6 +1,6 @@
 # 06 · Gateway, MCP server and console
 
-> Status: v0.1-draft · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-11-24
+> Status: v0.1-draft · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-11-29
 
 ---
 
@@ -11,7 +11,7 @@
 | Gateway | `packages/gateway` (`veyltrace_gateway`) | FastAPI HTTP API over run directories; a job runner that calls `veyltrace_core.pipeline.run_case`; the live OTLP receiver, buffer and snapshot. The alert watcher (#227) and the MCP server (X-12) are not built in v1.0; they move to v1.1 |
 | Console | `console/` | React + TypeScript UI over the gateway API |
 
-The gateway holds **no analysis logic**. Every verdict, live ones included, comes from `run_case` on files written to disk, so every verdict is replayable ([02 §5](02-architecture.md#5-execution-modes)). The gateway never writes to the cluster, and v1.0 has no authentication (multi-tenant auth is out of scope, [02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build)); both facts are why it binds to loopback by default (§3.6).
+The gateway holds **no analysis logic**. Every verdict, live ones included, comes from `run_case` on files written to disk, so every verdict is replayable ([02 §5](02-architecture.md#5-execution-modes)). The gateway never writes to the cluster and binds to loopback by default. Its only authentication is one per-install bearer token for a single user, required on any non-loopback bind (§3.6). Multi-tenant auth stays out of scope ([02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build)).
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
 
 ## 2. Runtime model
 
-- One Python process: `uv run python -m veyltrace_gateway` (the `veyltrace` CLI belongs to core; the gateway ships its own module entry). Two listeners: the API (`api.host:api.port`, default `127.0.0.1:8000`) and the OTLP receiver (`live.otlp_host:live.otlp_port`, default `127.0.0.1:4319`, enabled only with `live.enabled`). `--host` and `--port` override `api.host` and `api.port`. The MCP server (a separate stdio process `python -m veyltrace_gateway.mcp`) is not built in v1.0 (§4).
+- One Python process: `uv run python -m veyltrace_gateway` (the `veyltrace` CLI belongs to core; the gateway ships its own module entry). Two listeners: the API (`api.host:api.port`, default `127.0.0.1:8000`) and the OTLP receiver (`live.otlp_host:live.otlp_port`, default `127.0.0.1:4319`, enabled only with `live.enabled`). `--host` and `--port` override `api.host` and `api.port`, and `--console-dist` overrides `api.console_dist`. The same listener serves the built console at `/` (§3.6). `python -m veyltrace_gateway pair` mints the bearer token and prints the pairing details (§3.6). The MCP server (a separate stdio process `python -m veyltrace_gateway.mcp`) is not built in v1.0 (§4).
 - **Job runner:** one worker thread and a FIFO queue (`jobs.workers = 1`), because each run may use up to 3 GB RAM ([02 §9](02-architecture.md#9-cross-cutting-rules)) and the LLM runtime has one slot. `run_id` is computed before the run from (`case_id`, config hash, code commit, `ai.mode`) ([02 §4.1](02-architecture.md#41-run-directory)), so `POST /runs` is idempotent.
 - Run directories are the only state. Restarting the gateway loses only queued jobs and the live buffer.
 
@@ -40,7 +40,7 @@ flowchart LR
 - Base path `/api/v1`; JSON; artifact responses are the **contract objects unchanged**, typed with the generated Pydantic models from `veyltrace_contracts`. The gateway never adds or renames fields of a contract.
 - Gateway-only envelopes (job status, lists, errors, replay report) are the API types of [03 §14](03-contracts.md#14-api-types-gateway): Pydantic models in `veyltrace_gateway.api_models`, exported through `packages/gateway/openapi.json` (§3.5). They never redefine a run artifact.
 - Path parameters are validated before touching the filesystem: `dataset` ∈ known datasets, `case_id` = 12 hex, `run_id` = 16 hex; anything else → 404 (no path traversal).
-- Errors: `{"error": {"code": str, "message": str}}` with HTTP 400/404/405/409/413/415/422/500/503 (415 only from the OTLP receiver, §3.3). 500 is `artifact_invalid` when `veyltrace_core.io` refuses an artifact (another contract version, a truncated file), `internal_error` for any other failure, and the receiver's `conversion_failed` (#524).
+- Errors: `{"error": {"code": str, "message": str}}` with HTTP 400/401/404/405/409/413/415/422/500/503 (415 only from the OTLP receiver, §3.3; 401 `unauthorized` and 400 `invalid_host` from the guards of §3.6). 500 is `artifact_invalid` when `veyltrace_core.io` refuses an artifact (another contract version, a truncated file), `internal_error` for any other failure, and the receiver's `conversion_failed` (#524).
 
 ### 3.2 Routes
 
@@ -118,12 +118,69 @@ The gateway and console read these artifacts for display only and never write th
 2. The lead's `scripts/gen_contracts.py` generates TypeScript from its `components.schemas` with its own renderer (not `openapi-typescript`) into `contracts/generated/ts/api/index.ts` ([03 §14](03-contracts.md#14-api-types-gateway); `contracts/generated/ts` is the only place the console may import types from, [AGENTS.md §5](../AGENTS.md)). The plan was `openapi-fetch`, which is types-only and the smallest runtime of the options compared in the notes ([stack_and_market §A5][sm-a5]). The generated module has no `paths` map, so on `main` the console calls the API through a thin typed `fetch` wrapper, `console/src/api.ts`, with one function per route.
 3. CI fails when `openapi.json` differs from a fresh export (`packages/gateway/tests/test_openapi.py`) or the generated TS from a fresh generation (`gen_contracts.py --check`), the same drift rule as contracts.
 
-### 3.6 Binding, CORS, no auth
+### 3.6 Binding, auth, CORS and the served console
 
-- Default bind `127.0.0.1` for both listeners. A non-loopback `api.host` or `live.otlp_host` needs the explicit start flag `--allow-lan` and prints a warning; without it the CLI exits with a config error (exit 4) before opening a socket. Used only for the split demo.
-- No authentication in v1: anyone who can reach the port can read every run and start runs. That is acceptable on a single-user laptop bound to loopback and is stated in the README; a hosted deployment would need auth first ([02 §10](02-architecture.md#10-deployment-shapes), "Cloud (later)").
-- CORS allows only `api.cors_origins` (default the Vite dev origin `http://127.0.0.1:5173`); the production console is to be served by the gateway from `console/dist` on the same origin. Not built on `main`: the gateway serves no static files, so the console runs with `pnpm -C console dev`.
-- The Collector inside kind reaches the loopback-bound OTLP listener through `host.docker.internal` on Docker Desktop, so the live demo needs no `--allow-lan` (OQ-7, measured on 2026-11-24 for #489).
+**Binding.**
+- Both listeners bind `127.0.0.1` by default.
+- A non-loopback `api.host` or `live.otlp_host` needs the explicit start flag `--allow-lan`. Without it, the CLI exits with a config error (exit 4) before it opens a socket.
+- A non-loopback API bind also needs a paired token (below). `--allow-lan` without one exits 4.
+- The OTLP receiver has no auth, so keep `live.otlp_host` on loopback (see the last bullet).
+
+**Bearer token** (`veyltrace_gateway.auth`). One token per install, for a single user. It keeps other people on the network out; it is not the multi-tenant auth that [02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) leaves out.
+- `python -m veyltrace_gateway pair` mints the token with `secrets.token_urlsafe(32)` and stores only its SHA-256, in `${VEYLTRACE_DATA}/gateway/token.sha256` (never in the repo or `runs/`). A malformed file exits 4.
+- Pairing always rotates the token, because the old token cannot be shown again. Devices paired before must pair again.
+- The token is required on any non-loopback bind. On loopback it is required only with `api.auth_required: true`; then a missing token also exits 4.
+- While auth is on, every `/api/...` request needs `Authorization: Bearer <token>`. Requests are checked with `hmac.compare_digest` on the hashes. A missing or wrong token gets 401 `unauthorized` with `WWW-Authenticate: Bearer`.
+- `GET /api/v1/health` is exempt, so a client can probe a gateway before pairing. The console's static files are exempt too, because they hold no run data. CORS preflights pass, since browsers send no credentials on them.
+- `create_app` refuses settings that need auth when it gets no token, so no entry point can serve a LAN bind unauthenticated.
+- The token never goes in a URL, and it is never logged. Only `pair` prints it, on purpose.
+
+**Pairing output.**
+- `pair` prints the gateway URL and the token as text, plus a terminal QR code (`segno`).
+- The QR code holds one compact JSON object with sorted keys: `{"token": "<t>", "url": "<origin>", "veyltrace_pair": 1}`. A client refuses any `veyltrace_pair` version it does not know.
+- The URL is `--url` if given. Otherwise it comes from `api.host:api.port` (or `--host`/`--port`): https when TLS keys are set, and a wildcard bind (`0.0.0.0`, `::`) is replaced by this machine's LAN address.
+- `pair --json` prints one line, `{"pair", "token", "token_file", "url"}`, for a launcher such as the desktop app, which draws its own QR code. `--no-qr` prints the text only.
+
+**Host-header allowlist.** CORS does not stop DNS rebinding, where a page's own name resolves to 127.0.0.1. A Host check does.
+- While the API is bound to loopback, a request whose `Host` (port stripped, lower case) is not in `api.allowed_hosts` gets 400 `invalid_host`. The default list is `127.0.0.1`, `localhost` and `[::1]`.
+- A request with no `Host` header is not from a browser and passes.
+- Behind `tailscale serve` or a reverse proxy, add the forwarded name to `api.allowed_hosts`.
+- A non-loopback bind skips this check, because its clients use LAN names and the token guards it.
+
+**TLS.** Over plain HTTP, the token can be read by anyone on the network.
+- The gateway speaks HTTPS when `api.tls_cert` and `api.tls_key` (PEM, both or neither) are set. Relative paths are under `${VEYLTRACE_DATA}`, so keys never sit in the repo. A missing file exits 4.
+- Without keys, use one of two supported paths:
+  1. `tailscale serve`: it gives real HTTPS on the MagicDNS name, and the gateway stays bound to loopback (add that name to `api.allowed_hosts`).
+  2. A reverse proxy such as Caddy, with a real certificate.
+- Plain HTTP with `--allow-lan` is for trusted LANs only, and start-up prints a warning.
+- Self-signed certificates pinned by fingerprint are not supported: the webviews give no reliable way to pin them.
+
+**CORS.**
+- CORS allows only `api.cors_origins`: the Vite dev origin `http://127.0.0.1:5173` and the Tauri 2 webview origins of the phone app calling a remote gateway (`tauri://localhost` on macOS and iOS, `http://tauri.localhost` and `https://tauri.localhost` on Windows and Android).
+- Allowed methods are GET and POST, and allowed headers are `Authorization` and `Content-Type`.
+- A 401 carries the CORS headers, so the console can read it.
+- The served console and the desktop app (which loads `http://127.0.0.1:<port>/`) are same-origin and need no CORS.
+
+**Served console** (`veyltrace_gateway.static`). The gateway serves the built console (`pnpm -C console build`) from `api.console_dist` on its own origin, so web, desktop and LAN clients share one code path.
+- `api.console_dist` defaults to `console/dist`, relative to the parent of the config directory (the repo root in a checkout). `--console-dist` overrides it, and `null` turns the console off.
+- The console answers only GET and HEAD outside `/api` and `/openapi.json`. Everything else goes to the API, so unknown API routes keep the JSON 404 envelope.
+- A file under the directory is served as is.
+- A path whose last segment has no extension is a BrowserRouter route (`/runs/<id>`, `/live`) and gets `index.html`. A missing asset is 404.
+- A path that would leave the directory (`..`, a drive or a backslash) is 404.
+- Content types come from a fixed table, not `mimetypes`: the Windows registry can map `.js` to `text/plain`, and the browser then refuses the module script.
+- `assets/` files, which have content-hashed names, are cached as immutable. `index.html` is sent with `no-cache`.
+- When the directory has no `index.html`, non-API GETs get a 404 HTML page saying how to build it. The gateway still starts, and the API still works.
+
+**Middleware order**, outermost first: Host allowlist (loopback only), console files, CORS, bearer token.
+
+**Thread pins.** `python -m veyltrace_gateway` sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 (with setdefault) before anything imports numpy, like core `cli.py`. So runs the gateway starts sum floats in the same order as `veyltrace diagnose`.
+
+**Build commit.** An installed bundle has no `.git`, which would make every run `unknown` and dirty: never reused from cache, with `unknown` in its run id and receipt. When git fails, core `code_commit()` reads a build stamp instead:
+- the stamp is `$VEYLTRACE_CODE_COMMIT`, else the git-ignored `veyltrace_core/_build_commit` that `scripts/stamp_build_commit.py` writes before the wheel is built (hatch `artifacts` ships it);
+- the stamp is the commit's sha only if the tree was clean, else `<sha>+dirty.<hex>`, so a bundle reports clean exactly when its build was;
+- inside a git checkout, git always wins, so `results-v1` runs keep their commit.
+
+**Live demo.** The Collector inside kind reaches the loopback-bound OTLP listener through `host.docker.internal` on Docker Desktop, so the live demo needs no `--allow-lan` (OQ-7, measured on 2026-11-24 for #489).
 
 ## 4. MCP server
 
@@ -214,7 +271,11 @@ Every key the gateway reads is required (no hidden defaults). The rows marked v1
 | Key | Default | Unit | Rationale |
 |---|---|---|---|
 | `api.host` / `api.port` | `127.0.0.1` / 8000 | — | loopback (§3.6) |
-| `api.cors_origins` | `[http://127.0.0.1:5173]` | — | Vite dev server |
+| `api.cors_origins` | `[http://127.0.0.1:5173, tauri://localhost, http://tauri.localhost, https://tauri.localhost]` | — | Vite dev server; Tauri 2 phone webview origins (§3.6) |
+| `api.console_dist` | `console/dist` | path | §3.6; relative to the config directory's parent; `--console-dist` overrides; `null` serves no console |
+| `api.allowed_hosts` | `[127.0.0.1, localhost, "[::1]"]` | — | a priori; Host-header allowlist while bound to loopback (DNS rebinding, §3.6); lower case, no port |
+| `api.auth_required` | `false` | bool | require the bearer token on loopback too; a non-loopback bind always does (§3.6) |
+| `api.tls_cert` / `api.tls_key` | `null` / `null` | path | optional HTTPS, both or neither; relative paths under `${VEYLTRACE_DATA}` (§3.6) |
 | `api.series_max_points` | 2,000 | points | a priori; chart size |
 | `api.page_limit_max` | 1,000 | rows | a priori |
 | `api.evidence_limit` | 200 | rows | a priori; the evidence route's default page (§3.2) |
@@ -260,6 +321,7 @@ Every key the gateway reads is required (no hidden defaults). The rows marked v1
 - OTLP round trip (`tests/integration/test_explain_live.py`): OTLP/JSON requests → receiver with the test stub converter → buffer → "Diagnose now" → snapshot → runs queued with `dataset = live`. Until the `otlp_live` adapter lands (#508) the test checks that the runs fail at the adapter; protobuf requests built with `opentelemetry-proto` come with that dependency.
 - Watcher (v1.1): synthetic span streams with and without a breach; cooldown.
 - Idempotent `POST /runs`; 404 on malformed ids (path traversal attempts).
+- Security and serving (`packages/gateway/tests/test_security.py`): the bearer token (health exempt, 401 envelope, CORS preflight with `Authorization`), the token file (hash only, rotation, malformed file), `--allow-lan` without a token exits 4, TLS keys passed to uvicorn, the Host allowlist, the served console (SPA fallback, content types, traversal, missing `dist`), `pair` (stored hash, QR payload, no token in a URL) and the thread pins. The build stamp is covered in `packages/core/tests/test_pipeline.py` and `tests/test_stamp_build_commit.py`.
 - MCP (v1.1): in-process client calls `diagnose` and `get_receipt` on synth; `verify_hypothesis` rejects unknown services and predicates.
 
 ## 10. Tasks and milestones

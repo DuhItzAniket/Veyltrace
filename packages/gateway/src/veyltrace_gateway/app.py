@@ -1,8 +1,14 @@
 """The gateway's FastAPI app (06 §2, §3): `GET /api/v1/health` (X-00) and the read-only artifact
-routes of finished runs (X-04, `veyltrace_gateway.runs`).
+routes of finished runs (X-04, `veyltrace_gateway.runs`), the built console on the same origin and
+the request guards of 06 §3.6.
 
 The gateway holds no analysis logic (package rule 1). Health is computed once, when the app is
 created, from config and the code commit; a request handler never calls an LLM or starts a run.
+
+Middleware, outermost first: the Host-header allowlist (loopback binds only), the console's static
+files, CORS, then the bearer token (when auth is on). So a rebinding page is refused before
+anything else, the console loads without a token, and a 401 still carries CORS headers the browser
+can read.
 """
 
 from __future__ import annotations
@@ -14,11 +20,12 @@ from typing import Any, Final
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from veyltrace_core.config import load_section_file
+from veyltrace_core.config import find_config_dir, load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.pipeline import code_commit, runs_root
 from veyltrace_gateway import __version__
 from veyltrace_gateway.api_models import ErrorBody, Health, HealthAI, HealthLive
+from veyltrace_gateway.auth import BearerAuth, HostAllowlist
 from veyltrace_gateway.buffer import LiveBuffer
 from veyltrace_gateway.cases import case_router
 from veyltrace_gateway.errors import add_error_handlers
@@ -26,15 +33,21 @@ from veyltrace_gateway.jobs import JobRunner
 from veyltrace_gateway.live import live_router
 from veyltrace_gateway.otlp import ReceiverCounters
 from veyltrace_gateway.runs import run_router
-from veyltrace_gateway.settings import GatewaySettings, load_settings
+from veyltrace_gateway.settings import GatewaySettings, auth_needed, is_loopback, load_settings
+from veyltrace_gateway.static import ConsoleStatic
 from veyltrace_gateway.submit import submit_router
 
-__all__ = ["API_PREFIX", "build_health", "create_app"]
+__all__ = ["API_PREFIX", "HEALTH_PATH", "build_health", "console_dist_path", "create_app"]
 
 API_PREFIX: Final = "/api/v1"
+HEALTH_PATH: Final = f"{API_PREFIX}/health"
 LLM_SECTION: Final = "llm"
-#: Every API route documents the 06 §3.1 error envelope, so OpenAPI shows the body actually sent.
-ERRORS: Final[dict[int | str, dict[str, Any]]] = {c: {"model": ErrorBody} for c in (404, 409, 422, 503)}
+#: Every API route documents the 06 §3.1 error envelope, so OpenAPI shows the body actually sent;
+#: 401 is the bearer-token refusal (§3.6), sent only while auth is on.
+ERRORS: Final[dict[int | str, dict[str, Any]]] = {c: {"model": ErrorBody} for c in (401, 404, 409, 422, 503)}
+#: Paths the console's static files never answer: the API and FastAPI's own schema route.
+_NOT_STATIC: Final = ("/api", "/openapi.json")
+_CORS_HEADERS: Final = ["Authorization", "Content-Type"]
 
 
 def build_health(settings: GatewaySettings, llm: Mapping[str, Any], commit: str) -> Health:
@@ -53,6 +66,18 @@ def build_health(settings: GatewaySettings, llm: Mapping[str, Any], commit: str)
     )
 
 
+def console_dist_path(settings: GatewaySettings, config_dir: Path | None = None) -> Path | None:
+    """`api.console_dist` as an absolute path: relative values are under the parent of the config
+    directory (the repo root in a checkout); None when the console is switched off."""
+    if settings.console_dist is None:
+        return None
+    path = Path(settings.console_dist).expanduser()
+    if path.is_absolute():
+        return path
+    base = Path(config_dir).resolve() if config_dir is not None else find_config_dir()
+    return base.parent / path
+
+
 def create_app(
     settings: GatewaySettings | None = None,
     *,
@@ -61,24 +86,41 @@ def create_app(
     jobs: JobRunner | None = None,
     live: LiveBuffer | None = None,
     counters: ReceiverCounters | None = None,
+    token_sha256: str | None = None,
 ) -> FastAPI:
     """The ASGI app; `settings` default to `config/gateway.yaml`, `runs` to core's runs root (the
     directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root.
     `live` is the OTLP receiver's buffer when `live.enabled` (06 §3.4) and `counters` its request
-    counts; without a buffer the `/live/*` routes answer 503."""
+    counts; without a buffer the `/live/*` routes answer 503. `token_sha256` turns the bearer check
+    on (`veyltrace_gateway.auth.resolve_token`); settings that need auth without one are a
+    ConfigError, so no entry point can serve a LAN bind unauthenticated."""
     resolved = settings if settings is not None else load_settings(config_dir)
+    if token_sha256 is None and auth_needed(resolved):
+        msg = f"the gateway on {resolved.host!r} needs a bearer token (06 §3.6); none was given"
+        raise ConfigError(msg)
     health = build_health(resolved, load_section_file(LLM_SECTION, config_dir=config_dir), code_commit()[0])
     app = FastAPI(title="Veyltrace gateway", version=__version__, docs_url=None, redoc_url=None)
+    # add_middleware wraps from the inside out: the last one added runs first (module docstring).
+    if token_sha256 is not None:
+        app.add_middleware(
+            BearerAuth, token_sha256=token_sha256, prefix="/api", exempt=frozenset({HEALTH_PATH})
+        )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved.cors_origins),
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=_CORS_HEADERS,
     )
+    dist = console_dist_path(resolved, config_dir)
+    if dist is not None:
+        label = resolved.console_dist or str(dist)
+        app.add_middleware(ConsoleStatic, dist=dist, label=label, passthrough=_NOT_STATIC)
+    if is_loopback(resolved.host):
+        app.add_middleware(HostAllowlist, allowed=resolved.allowed_hosts)
 
     add_error_handlers(app)
 
-    @app.get(f"{API_PREFIX}/health", response_model=Health)
+    @app.get(HEALTH_PATH, response_model=Health)
     def get_health() -> Health:
         receiving = live is not None and live.receiving(resolved.live.receiving_s)
         return health.model_copy(

@@ -13,7 +13,8 @@ license = "Apache-2.0"
 # gateway-only envelopes, imported directly (06 §3.1); pyarrow: the live buffer's record batches
 # and the snapshot window (06 §3.4, X-10). veyltrace-infralume: its OTLP converter
 # veyltrace_infralume.otlp, which the live receiver calls (06 §3.3; 01 §3.9 "used by ... the
-# gateway's live buffer"; O-07, #24). Minimums only; uv.lock pins.
+# gateway's live buffer"; O-07, #24). segno: the terminal QR code of `python -m veyltrace_gateway pair`
+# (06 §3.6), pure Python with no dependencies. Minimums only; uv.lock pins.
 dependencies = [
     "veyltrace-core",
     "veyltrace-contracts",
@@ -22,6 +23,7 @@ dependencies = [
     "uvicorn>=0.54.0",
     "pydantic>=2.9",
     "pyarrow>=17",
+    "segno>=1.6",
 ]
 
 [tool.uv.sources]
@@ -45,4 +47,5 @@ packages = ["src/veyltrace_gateway"]
 # veyltrace_infralume.otlp: Infralume's OTLP converter, imported by name at start-up so the gateway
 # runs (receiver 503) while O-07 is not installed (__main__.py; 06 §3.3; 01 §3.9; #24). Only that
 # module: the gateway never imports Infralume's adapters or fetcher.
-allow = ["fastapi", "pyarrow", "pydantic", "starlette", "uvicorn", "veyltrace_infralume.otlp"]
+# segno: the pairing QR code (pair.py; 06 §3.6).
+allow = ["fastapi", "pyarrow", "pydantic", "segno", "starlette", "uvicorn", "veyltrace_infralume.otlp"]

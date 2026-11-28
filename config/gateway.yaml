@@ -5,12 +5,28 @@
 # The runs root is core's paths.runs (config/core.yaml), the directory run_case writes to.
 
 api:
-  # Loopback by default: v1 has no authentication (06 §3.6). A non-loopback host needs the
-  # explicit start flag --allow-lan (split demo only).
+  # Loopback by default (06 §3.6). A non-loopback host needs the explicit start flag --allow-lan
+  # and a paired bearer token (`python -m veyltrace_gateway pair`); without a token it exits 4.
   host: "127.0.0.1"
   port: 8000
-  # Origins allowed by CORS: the Vite dev server only; the built console is served same-origin (06 §3.6).
-  cors_origins: ["http://127.0.0.1:5173"]
+  # Origins allowed by CORS (06 §3.6): the Vite dev server, and the Tauri 2 webview of the phone
+  # app calling a remote gateway (tauri://localhost on macOS/iOS, http(s)://tauri.localhost on
+  # Windows/Android). The built console and the desktop app are served same-origin and need none.
+  cors_origins: ["http://127.0.0.1:5173", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
+  # The built console (pnpm -C console build), served same-origin at / with an SPA fallback
+  # (06 §3.6). Relative to the parent of the config directory (the repo root in a checkout);
+  # --console-dist overrides it; null serves no console. A missing directory serves a 404 page.
+  console_dist: "console/dist"
+  # Host-header values accepted while the bind is loopback: a DNS-rebinding guard, because CORS
+  # does not stop a page whose own name resolves to 127.0.0.1 (06 §3.6; a priori). Add the name a
+  # reverse proxy or `tailscale serve` forwards. Lower case, no port.
+  allowed_hosts: ["127.0.0.1", "localhost", "[::1]"]
+  # Require the bearer token on a loopback bind too (06 §3.6). A non-loopback bind always does.
+  auth_required: false
+  # Optional TLS: PEM certificate and key, both or neither; relative paths are under
+  # ${VEYLTRACE_DATA} (keys never live in the repo). null serves plain HTTP (06 §3.6).
+  tls_cert: null
+  tls_key: null
   # Largest page a list route returns (06 §6; a priori).
   page_limit_max: 1000
   # Evidence rows per page when the request gives no limit (06 §3.2 "default limit 200"; a priori).
