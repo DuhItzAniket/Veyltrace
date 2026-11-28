@@ -314,7 +314,7 @@ Real lab decoys complement bench's synthetic RCAEval-C decoys ([02 §6.4](02-arc
 
 ### 8.1 Phases
 
-The orchestrator `lab/campaign.py` executes a plan file `lab/plans/<plan>.yaml` (`profile`, `dataset`, `seed`, optional `durations_s` overrides, ordered `entries` of `fault`, `target`, `severity` (default L1), `variant`, `users` (10 or 30), `roots` (F15 only), `decoy` and `noise`). At setup it builds and loads the F12 images the plan uses and measures the reference p95 at each load profile of the plan (reset, warm-up, then the probes below). Then it runs these phases for each entry; `--dry-run` prints every command without touching a cluster, and `--cleanup` only removes leftover faults and re-applies the overlay. Committed plans: `x02-smoke.yaml`, `x06-catalog.yaml`, `v1-catalog.yaml` (each fault, variant and plan feature added for v1.0, once); `lab/make_plan.py` writes night plans to `lab/captures/`. Each attempt ends `captured`, `reset_failed`, `baseline_unrecovered`, `inject_failed`, `host_suspended` (the host slept mid-phase; no key) or `case_failed`.
+The orchestrator `lab/campaign.py` executes a plan file `lab/plans/<plan>.yaml` (`profile`, `dataset`, `seed`, optional `durations_s` overrides, ordered `entries` of `fault`, `target`, `severity` (default L1), `variant`, `users` (10 or 30), `roots` (F15 only), `decoy` and `noise`). At setup it builds and loads the F12 images the plan uses and measures the reference p95 at each load profile of the plan (reset, warm-up, then the probes below). Then it runs these phases for each entry; `--dry-run` prints every command without touching a cluster, and `--cleanup` only removes leftover faults and re-applies the overlay. Committed plans: `x02-smoke.yaml`, `x06-catalog.yaml`, `v1-catalog.yaml` (each fault, variant and plan feature added for v1.0, once); `v1-live-smoke.yaml` (F03, F09 and one F16 spike, the short live check of §14.1); `lab/make_plan.py` writes night plans to `lab/captures/`. Each attempt ends `captured`, `reset_failed`, `baseline_unrecovered`, `inject_failed`, `host_suspended` (the host slept mid-phase; no key) or `case_failed`.
 
 | Phase | Duration | Action |
 |---|---|---|
@@ -449,7 +449,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 - Answer keys: test that no answer-key file is ever written under a capture or case folder.
 - Validation rule: unit tests with synthetic SLI series (breach, no breach, no-fault control).
 - Catalog completion (`test_catalog_completion.py`): the manifest or kubectl arguments of F03, F09, F11 `target-port`, F12 and F13 `stress`; neutral F12 tags against the deny-list; F15, F16 and decoy plans; the frozen `x11` grid hash and the `full` grid's shares.
-- Protocol (`test_campaign_protocol.py`): the SLI baseline check and its retry, the 10th-case namespace recreate, and an F15 + decoy + noise case end to end on a fake cluster (command order, `extra_roots_json`, `decoy_changes_json`); `v1-catalog.yaml` dry-runs.
+- Protocol (`test_campaign_protocol.py`): the SLI baseline check and its retry, the 10th-case namespace recreate, and an F15 + decoy + noise case end to end on a fake cluster (command order, `extra_roots_json`, `decoy_changes_json`); `v1-catalog.yaml` and `v1-live-smoke.yaml` dry-run.
 - F10 labelling and the timed probe (`test_flags_and_probe.py`).
 - `otel` profile (`test_otel_profile.py`): the committed files match `SHA256SUMS` and no `.env` is committed; vendoring from a synthetic tag archive (listed files only, rename, refused for another commit or a path outside it); every upstream service pinned by digest at the tag; only the frontend published, on loopback; the spool and flag-file mounts; the Collector layer keeps upstream processors and uses `ob`'s file exporters; the scrub rules; `up`/`down` dry runs; refusal while the kind node exists, when files are unvendored and with `--live-export`; `ob` refusing while the project runs; capture start/collect on a fake runner; recorded versions.
 - Release build (`test_release.py`), on synthetic captures packaged by the real packager in a temporary folder: the layout with answer keys only under `answer_keys/`; telemetry files read back as their contracts, with a span sent twice kept once; `MANIFEST.json` hashes every file; Croissant core and RAI fields, FileObject hashes and RecordSet columns; datasheet threats and counts, NOTICE and licences; two builds give the same manifest; a planted flag name leaves its case out (exit 1); an output inside the work tree, a foreign folder, no selected case and an unpackaged case are refused.
@@ -463,6 +463,39 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 | X-06 | catalog automation (≥ 8 fault types), load profiles, packager, answer keys; `otel` profile cut (07 §1.1 item 5); its up/down and capture are built for v1.0.0 (§4), its faults are open | M2, 15 Nov; `otel` v1.0.0 |
 | X-11 | overnight collection on all laptops, validation rule, daily counts; v1.0: only the live-demo captures, the ≥ 120 target moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)) | M3–M4 |
 | X-14 | packaging, Croissant draft, release files: `lab/release.py` built for v1.0.0; publication waits for ≥ 120 validated cases | v1.0.0 (build); publication open |
+
+### 14.1 Live validation note, 2026-11-29 (`ob`, catalog completion)
+
+Goal: bring the `ob` profile up on the lead's laptop, run `x02-smoke.yaml` and `v1-live-smoke.yaml` (F03, F09 and an F16 spike, once each) with validation, then tear down. This is a lab check only; no number here feeds the paper.
+
+**Result: not run live. It is blocked on downloads that need the lead's go-ahead.** The laptop has none of the `ob` tooling or images, and the session that ran the check had no approval to download them:
+
+| Needed | State on 2026-11-29 | Source and size |
+|---|---|---|
+| Docker Desktop | running, server 29.8.2, 24 CPUs and 7.6 GiB for the VM | — |
+| kubectl | present (Docker Desktop's) | — |
+| kind v0.33.0 (pinned, §2.3) | missing | `kind-windows-amd64` from the kubernetes-sigs/kind GitHub release v0.33.0, 10,844,160 bytes, with its `.sha256sum` |
+| Helm (not pinned, §2.3) | missing | proposed v3.22.1 (2026-10-15): the helm/helm GitHub release links `helm-v3.22.1-windows-amd64.zip` on get.helm.sh, 19,122,096 bytes |
+| `kindest/node:v1.37.0`, the 12 OB images, the Collector, Chaos Mesh 2.8.7 images | none cached | the registries named in `pins.yaml` and the overlay, all pinned by digest; sizes not measured |
+
+What did run, without a cluster:
+
+| Command | Result | Duration |
+|---|---|---|
+| `uv run python lab/up.py --profile ob --dry-run` | exit 0; prints kind create, the Helm install of Chaos Mesh 2.8.7, the Collector, the overlay and the wait | 1.1 s |
+| `uv run python lab/campaign.py --plan lab/plans/x02-smoke.yaml --dry-run` | exit 0; 94 commands | 1.0 s |
+| `uv run python lab/campaign.py --plan lab/plans/v1-live-smoke.yaml --dry-run` | exit 0; 135 commands, including the IOChaos and HTTPChaos apply and delete and the `loadgenerator` scale to 3 and back to 1 | 1.4 s |
+
+To finish the check:
+
+1. Put `kind.exe` and `helm.exe` in `C:\Users\Luikz\veyltrace-logs\tools\bin` and put that folder first on `PATH`.
+2. Run `uv run python lab/up.py --profile ob`.
+3. Run the netem check of §2.2, which F04 needs.
+4. Run `uv run python lab/campaign.py --plan lab/plans/x02-smoke.yaml`, then the same with `v1-live-smoke.yaml`.
+5. Run `uv run python lab/validate.py`.
+6. Run `uv run python lab/up.py --profile ob --down`.
+
+Expect 25–30 min per case (§8.1), so about 2.5 h for the five cases plus the image pulls (*estimate*). Record the outcomes here in place of this note.
 
 ## 15. Open questions
 
