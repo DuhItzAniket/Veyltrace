@@ -1,6 +1,6 @@
 # 05 · Fault lab and the VeylLab dataset
 
-> Status: v0.1-draft · Lane: Explain · Master: [02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (Lab row), [§10](02-architecture.md#10-deployment-shapes), [§6.1](02-architecture.md#61-infralume--ingest), [P7](02-architecture.md#2-design-principles-binding) · Contracts: [03 §2](03-contracts.md#2-infralume-outputs), [§13.1](03-contracts.md#131-answer_key--key-case_id) · Roadmap: X-02, X-06, X-11, X-14 · Last updated: 2026-11-24
+> Status: v0.1-draft · Lane: Explain · Master: [02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (Lab row), [§10](02-architecture.md#10-deployment-shapes), [§6.1](02-architecture.md#61-infralume--ingest), [P7](02-architecture.md#2-design-principles-binding) · Contracts: [03 §2](03-contracts.md#2-infralume-outputs), [§13.1](03-contracts.md#131-answer_key--key-case_id) · Roadmap: X-02, X-06, X-11, X-14 · Last updated: 2026-11-29
 
 ---
 
@@ -173,26 +173,72 @@ Parameters are a priori defaults with two severity levels; every value used is w
 |---|---|---|---|---|---|---|
 | F01 | CPU hog | `cpu` / `cpu` | StressChaos cpu / — | 2 workers at 80% / 100% load | target CPU and self-time up; caller latency up | — |
 | F02 | Memory pressure / leak | `mem` / `mem` | StressChaos memory / flags `emailMemoryLeak`, `recommendationCacheFailure` | 256 MB / 512 MB (may hit the limit and OOM-kill) | memory up; restarts; latency up | — |
-| F03 | Disk I/O latency | `disk` / `disk` | IOChaos latency on a mounted volume / — | 100 ms / 500 ms, all operations | I/O latency on `redis-cart`; cart latency up | OB volume targets other than `redis-cart` |
+| F03 | Disk I/O latency | `disk` / `disk` | IOChaos latency on `redis-cart`'s `/data` volume (the only OB volume) / — | 100 ms / 500 ms, all operations | I/O latency on `redis-cart`; cart latency up | IOChaos on the non-root, read-only-rootfs redis; redis writes `/data` only when it snapshots, so the SLI may not move |
 | F04 | Network delay | `delay` / `latency` | NetworkChaos delay / netns `tc netem delay` | 200 ms / 1,000 ms, jitter 10% | edge latency into the target; caller latency; edge gap | netem on WSL2 (§2.2) |
 | F05 | Packet loss | `loss` / `net` | NetworkChaos loss / netem loss | 10% / 50% (AIOpsLab used 99%) | retries, errors, latency tails | netem |
 | F06 | Pod kill | `availability` / `errors` | PodChaos pod-kill / `docker kill` with restart policy | one kill / kill every 120 s | brief silence, restart events, caller errors | — |
 | F07 | Container restart | `availability` / `errors` | PodChaos container-kill / `docker restart` | one / every 120 s | restart events, brief silence | — |
 | F08 | Pod failure | `availability` / `errors` | PodChaos pod-failure / `docker pause` | 200 s (AIOpsLab default) / 600 s | target silent; caller errors | — |
-| F09 | HTTP / gRPC error injection | `error` / `errors` | HTTPChaos abort on the frontend HTTP server / flags `paymentFailure`, `cartFailure`, `adFailure`, `productCatalogFailure` | 10% / 50% abort; flag variants | error rate and error log templates at target and callers | HTTPChaos on OB's gRPC services is not expected to work |
+| F09 | HTTP / gRPC error injection | `error` / `errors` | HTTPChaos abort on the frontend HTTP server (port 8080) / flags `paymentFailure`, `cartFailure`, `adFailure`, `productCatalogFailure` | abort on the cart routes `/cart*` / on every route (HTTPChaos has no request percentage, so the 10% / 50% levels became route coverage); flag variants | fewer frontend server spans (an aborted request never reaches the app); errors at the client | HTTPChaos inside kind; HTTPChaos on OB's gRPC services is not expected to work, so they are not targets |
 | F10 | Exception via feature flag | `exception` / `errors` | — / flags whose effect is a thrown exception | flag on | exception records in logs or span events | per-flag mapping at X-06 (`error` if no exception record appears) |
-| F11 | Config change regression | `config` / `cpu` or `errors` | `kubectl set resources` (CPU limit cut) or Service `targetPort` misconfiguration (AIOpsLab) / `docker update` limits | limit ÷ 4 / ÷ 10; wrong port | rollout event, then throttling and latency, or connection errors | — |
-| F12 | Bad deploy (image change) | `error` or `delay` (by patch) / `errors` or `latency` | `kubectl set image` to a locally built OB variant (`kind load docker-image`) / Compose image swap | one-line patch adding errors / delay | deploy event, onset after rollout | stretch: image build effort |
-| F13 | Dependency (DB/cache) slowdown | `dependency` / `latency` | NetworkChaos delay or StressChaos on `redis-cart` / flags `productCatalogLockContention`, `kafkaQueueProblems` | as F04 / F01 | callers of the datastore slow; datastore signals | — |
+| F11 | Config change regression | `config` / `cpu` or `errors` | `kubectl set resources` (CPU limit cut, default) or `kubectl patch service` `targetPort` (`variant: target-port`, AIOpsLab) / `docker update` limits | limit ÷ 4 / ÷ 10; targetPort + 1 (one level) | rollout event, then throttling and latency, or connection errors | the Service patch makes no change record (`k8s_objects` watches Deployments and Events only) |
+| F12 | Bad deploy (image change) | `error` or `delay` (by patch) / `errors` or `latency` | `kubectl set image` to a locally built one-line variant of the vendored `productcatalogservice` image (`lab/ob/variants/`, `kind load docker-image`) / Compose image swap | `latency`: `EXTRA_LATENCY` 200 ms / 1 s; `empty-catalog`: an empty product catalog (one level) | deploy event, onset after rollout | that the image honours `EXTRA_LATENCY` and reads its catalog from its working directory; a start-up log line naming the latency would be a tell to drop at packaging |
+| F13 | Dependency (DB/cache) slowdown | `dependency` / `latency` | NetworkChaos delay (default) or StressChaos cpu (`variant: stress`) on `redis-cart` / flags `productCatalogLockContention`, `kafkaQueueProblems` | as F04 / F01 | callers of the datastore slow; datastore signals | — |
 | F14 | No fault | — (`is_no_fault = true`) | none | — | none (control) | implemented (X-11): no target, same phases; key with null times and `injection_json` (03 §13.1, as synth-05), reference time in `orchestrator.json` |
-| F15 | Multi-fault | per root | two of F01, F04, F05 on two different services, overlapping | L1 each | both patterns | — |
-| F16 | Benign noise | — (added to another case) | 2-minute load spike (30 users) on the load generator | — | transient traffic change, no SLI breach expected | — |
+| F15 | Multi-fault | per root | plan entry with two `roots`: two of F01, F04, F05 on two different services, the second `offset_s` after the first (60 s in the full grid), both until the window ends | L1 each | both patterns | — |
+| F16 | Benign noise | — (added to another case) | `noise: true` on a 10-user entry: the load generator scaled from 1 to 3 replicas (30 users) for 2 min inside the baseline, ending ≥ 60 s before `t_inject` | — | transient traffic change, two `config` records on `loadgenerator`, no SLI breach expected | — |
 
-**Implemented** (X-06, `lab/vlab/faults.py`; [ADR 20261109-cl-lab-catalog-packager](adr/20261109-cl-lab-catalog-packager.md)): F01, F02, F04–F08, F11, F13. The indicator column above uses `family` names; answer keys use the 03 §1 `indicator` vocabulary (`errors` → `error`; F05's `net` → `latency`, the pre-registered mapping of 04 §7). Keys also carry `mode` by mechanism (F01, F02 `resource`; F04, F05 `network`; F11 `change`; F13 `dependency`; F06–F08 null). As built: F02 uses 1 worker; L2 kills (F06, F07) apply one PodChaos at `t_inject` and repeat it through a Chaos Mesh `Schedule` (`@every 120s`); F08's duration is capped by the fault window; F11 is only the CPU limit cut (the request is cut with it when needed, and both are restored from the vendored manifest), not the `targetPort` variant; F13 is only the NetworkChaos delay (F04's levels), not the StressChaos variant. F14 is a plan entry with no target or severity. F09 is deferred: HTTPChaos has no request percentage, so 10% / 50% abort cannot be expressed. Not built: F03, F09, F12, F15, F16; F10 and every flag variant need the `otel` profile (cut, §4).
+**Implemented** (`lab/vlab/faults.py`, `plan.py`, `variants.py`, `flags.py`; X-06 [ADR 20261109-cl-lab-catalog-packager](adr/20261109-cl-lab-catalog-packager.md), completed for v1.0 in [ADR 20261129-ak-lab-catalog-completion](adr/20261129-ak-lab-catalog-completion.md)):
+
+- **Built faults.** F01–F09, F11–F13 as catalog entries; F14, F15 and F16 as plan features.
+- **Indicator column.** The column above uses `family` names; answer keys use the 03 §1 `indicator` vocabulary: `errors` → `error`; F05's `net` → `latency` (the pre-registered mapping of 04 §7); F03's `disk` → `diskio`.
+- **Mode.** Keys carry `mode` by mechanism:
+  - `resource`: F01–F03;
+  - `network`: F04, F05, F09;
+  - `change`: F11, F12;
+  - `dependency`: F13;
+  - null: F06–F08.
+- **Variants.** Plan key `variant`; the first one listed is the default:
+  - F11: `cpu-limit` or `target-port`;
+  - F12: `latency` or `empty-catalog`;
+  - F13: `delay` or `stress`.
+- **As built:**
+  - F02 uses 1 worker.
+  - L2 kills (F06, F07) apply one PodChaos at `t_inject` and repeat it through a Chaos Mesh `Schedule` (`@every 120s`).
+  - F08's duration is capped by the fault window.
+  - F11's CPU cut also cuts the request when needed; both are restored from the vendored manifest, as is the `target-port` value.
+  - F12 images are built once per campaign at setup, tagged `veyllab/productcatalogservice:r-<hash8>` (a hash of the build context and arguments), and reverted to the vendored name@digest.
+  - F14 is a plan entry with no target or severity.
+- **Unverified.** Nothing added for v1.0 has run on a live cluster yet. The "To verify" column lists what the first run of `lab/plans/v1-catalog.yaml` must check.
+- **F10** needs the `otel` profile (cut, §4). `vlab.flags` fixes how its cases will be labelled: `exception` if the target recorded an exception span event or log record, else `error`. It also hashes flag keys for change records (§7). No flag is assumed to throw.
 
 **Live demo fault.** `lab/demo/f04-currencyservice-l1.yaml` is the NetworkChaos `vl-demo-f04`: F04 L1 (200 ms, 20 ms jitter) on `currencyservice` for 600 s, exactly what `injection()` builds for that entry; `lab/tests/test_demo_manifest.py` keeps the two equal ([06-live-demo](06-live-demo.md)).
 
-**Targets.** OB: the 10 application services (all faults but F13) plus `redis-cart` (F13 only; F03 later); `loadgenerator` is never a target. Default grid (`lab/vlab/plan_gen.py`, a priori; [ADR 20261110-cl-lab-validation](adr/20261110-cl-lab-validation.md)): 5 target services (`cartservice`, `checkoutservice`, `currencyservice`, `frontend`, `productcatalogservice`) × 8 fault types (F01, F02, F04–F08, F11), plus F13 on `redis-cart`, × 3 repetitions at L1, L2, L1 (F02 and F07 always L2; the third repetition at 30 users), plus ⌈10%⌉ F14 controls: 136 cases. The notes' ≈ 10% noisy cases and up to 20 multi-fault cases ([bt §Q5][bt-q5]) are not in the grid (F15, F16 not built). The seed shuffles the grid once; `lab/make_plan.py` deals it round-robin to laptops and cuts it into nights of 24. Collection beyond the demo captures moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)).
+**Targets.** OB targets:
+
+- the 10 application services, for every fault except F03, F09, F12 and F13;
+- `redis-cart`, for F03 and F13;
+- only `frontend` for F09, and only `productcatalogservice` for F12;
+- never `loadgenerator`.
+
+Grids (`lab/vlab/plan_gen.py`, `lab/make_plan.py --grid`, a priori; [ADR 20261110-cl-lab-validation](adr/20261110-cl-lab-validation.md)):
+
+- **`x11`** (default) is the grid the X-11 nights were dealt from, frozen by a hash test so that nights still to be dealt from an existing seed stay disjoint. It has:
+  - 5 target services (`cartservice`, `checkoutservice`, `currencyservice`, `frontend`, `productcatalogservice`);
+  - 8 fault types (F01, F02, F04–F08, F11), plus F13 on `redis-cart`;
+  - 3 repetitions at L1, L2, L1: F02 and F07 always at L2, the third repetition at 30 users;
+  - ⌈10%⌉ F14 controls.
+
+  That makes 136 cases.
+- **`full`** (for v1.1 collection) adds, from the notes ([bt §Q5][bt-q5]):
+  - every later fault and variant (a single-level variant repeats at L1);
+  - 20 F15 cases (two of F01, F04, F05 on two grid services);
+  - F16 noise on ≈ 10% of the 10-user cases;
+  - a decoy with p_decoy = 0.5 per case (§7).
+
+  With seed 1 that is 191 cases.
+
+The seed shuffles the grid once; `lab/make_plan.py` deals it round-robin to laptops and cuts it into nights of 24. Collection beyond the demo captures moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)).
 
 ## 7. Change events
 
@@ -200,7 +246,16 @@ Parameters are a priori defaults with two severity levels; every value used is w
 
 **Flag flips and Compose changes** (`otel` profile only; not built, §4) have no Kubernetes object. The orchestrator emits one OTLP log record per change to the Collector, with resource attribute `service.name = veyllab-orchestrator` and attributes `veyllab.change.kind`, `veyllab.change.entity`, `veyllab.change.detail` (canonical JSON). Flag keys are replaced by `sha256(flag_key)[:8]` so the change channel works but the name does not reveal the fault (`paymentFailure` would). The packager writes them to `events.jsonl` as `kind = flag | config | deploy`, `source_system = manual` (OQ-3).
 
-**Decoy changes** (*not built*: `lab/vlab/plan.py` rejects `decoy: true`, and every key has `decoy_changes_json = null`). With probability `p_decoy` = 0.5 (a priori) per case, the orchestrator makes one benign change on a random non-root service at a time drawn uniformly in [`t_inject` − 10 min, `t_inject` + 2 min]: `kubectl set env deploy/<svc> APP_REVISION=<n>` (a real rolling restart) or an image re-tag to the same digest. Names are neutral on purpose (no "decoy" token). Each decoy is listed in `answer_key.decoy_changes_json`. Real lab decoys complement bench's synthetic RCAEval-C decoys ([02 §6.4](02-architecture.md#64-causync--time-and-change)).
+**Decoy changes** (plan key `decoy`; the `full` grid sets it with probability `p_decoy` = 0.5, a priori). The orchestrator makes one benign change on a non-root service: `kubectl set env deploy/<svc> APP_REVISION=<n>`, a real rolling restart, recorded as `config`.
+
+- **When.** At `t_inject` + `offset_s`, drawn uniformly in [−10 min, +2 min] and clipped to the plan's baseline and fault phases.
+- **What is drawn.** `decoy: true` draws the service, the offset and `<n>` in `vlab.plan` from the plan seed and the entry index, so a plan file fully determines its changes. `decoy: {target, offset_s}` fixes them.
+- **Undo.** The variable is removed after export.
+- **Not built.** The image re-tag alternative: it needs a second image per service and adds nothing over a rolling restart.
+- **Names** are neutral on purpose (no "decoy" token).
+- **Answer key.** When a case has any planted change (decoy or F16 noise), `answer_key.decoy_changes_json` lists them all as `[{t_ns, entity, kind, is_true}]`. The root's own change is included with `is_true = true`: F11's CPU cut as `config`, F12's image as `deploy`. Otherwise the column stays null.
+
+Real lab decoys complement bench's synthetic RCAEval-C decoys ([02 §6.4](02-architecture.md#64-causync--time-and-change)).
 
 **Never a change event:** Chaos Mesh CRDs, chaos-daemon actions and their Kubernetes events. They are filtered in the Collector and again at packaging (§11).
 
@@ -208,17 +263,17 @@ Parameters are a priori defaults with two severity levels; every value used is w
 
 ### 8.1 Phases
 
-The orchestrator `lab/campaign.py` executes a plan file `lab/plans/<plan>.yaml` (`profile`, `dataset`, `seed`, optional `durations_s` overrides, ordered `entries` of `fault`, `target`, `severity` (default L1), `users` (10 or 30) and `decoy`) and runs these phases for each entry; `--dry-run` prints every command without touching a cluster, and `--cleanup` only removes leftover faults and re-applies the overlay. Committed plans: `x02-smoke.yaml`, `x06-catalog.yaml`; `lab/make_plan.py` writes night plans to `lab/captures/`. Each attempt ends `captured`, `reset_failed`, `baseline_unrecovered`, `inject_failed`, `host_suspended` (the host slept mid-phase; no key) or `case_failed`.
+The orchestrator `lab/campaign.py` executes a plan file `lab/plans/<plan>.yaml` (`profile`, `dataset`, `seed`, optional `durations_s` overrides, ordered `entries` of `fault`, `target`, `severity` (default L1), `variant`, `users` (10 or 30), `roots` (F15 only), `decoy` and `noise`). At setup it builds and loads the F12 images the plan uses and measures the reference p95 at each load profile of the plan (reset, warm-up, then the probes below). Then it runs these phases for each entry; `--dry-run` prints every command without touching a cluster, and `--cleanup` only removes leftover faults and re-applies the overlay. Committed plans: `x02-smoke.yaml`, `x06-catalog.yaml`, `v1-catalog.yaml` (each fault, variant and plan feature added for v1.0, once); `lab/make_plan.py` writes night plans to `lab/captures/`. Each attempt ends `captured`, `reset_failed`, `baseline_unrecovered`, `inject_failed`, `host_suspended` (the host slept mid-phase; no key) or `case_failed`.
 
 | Phase | Duration | Action |
 |---|---|---|
-| Reset | ≤ 5 min | delete leftover chaos CRDs; restore config, flags and images (re-apply the overlay; set the entry's `USERS`); `kubectl rollout restart` every app Deployment (every 10th case: delete and recreate the namespace, *not built yet*); wait for every rollout (300 s each), else mark `reset_failed` and skip |
+| Reset | ≤ 5 min | delete leftover chaos CRDs; restore config, flags and images (re-apply the overlay; set the entry's `USERS`); `kubectl rollout restart` every app Deployment (every 10th case of a campaign instead deletes the namespace and re-applies the overlay); wait for every rollout (300 s each), else mark `reset_failed` and skip |
 | Warm-up | 3 min | traffic on; not part of the capture's baseline |
-| Baseline check | ≈ 0.5 min | entry-service p95 latency ≤ 1.5 × the reference p95 measured at setup, and error rate ≤ 1% (a priori; *not built yet*: the campaign checks only that the entry service answers HTTP 200); on failure wait 2 min and retry once, else `baseline_unrecovered` |
-| Baseline | 10 min | capture on (Collector scaled to 0, spool emptied, scaled to 1); decoy change if scheduled (not built) |
-| Fault | 10 min | record host clock ns and kind node clock ns (`docker exec veyllab-control-plane date +%s%N`) for skew; inject at `t_inject` |
-| Recovery | 2 min | remove the fault; keep capturing |
-| Export | ≈ 1 min | scale the Collector to 0 (flushes the spool) and `docker cp` it out; write `orchestrator.json` and the answer key; run validation |
+| Baseline check | ≈ 0.5 min | 30 HTTP probes of the entry service 1 s apart: p95 latency ≤ 1.5 × the reference p95 of the same load profile measured at setup, and ≤ 1% failed (a priori); client-side probes, because the spool belongs to the capture; results go into the attempt log and `orchestrator.json`. On failure wait 2 min and retry once, else `baseline_unrecovered` |
+| Baseline | 10 min | capture on (Collector scaled to 0, spool emptied, scaled to 1); the decoy change and the F16 spike at their offsets |
+| Fault | 10 min | record host clock ns and kind node clock ns (`docker exec veyllab-control-plane date +%s%N`) for skew; inject at `t_inject`; F15's second root and a late decoy at their offsets |
+| Recovery | 2 min | remove every root; keep capturing |
+| Export | ≈ 1 min | scale the Collector to 0 (flushes the spool) and `docker cp` it out; write `orchestrator.json` (with the timeline of timed steps) and the answer key; run validation (F15 from its first root's `t_inject`); undo the decoy |
 
 Total ≈ 25–30 min per case, matching the ≈ 25 min the notes assume ([bt §Q5][bt-q5]). The capture holds 10 minutes before the fault, while [02 §5.1](02-architecture.md#51-alert-time-and-windows) defines an 18-minute baseline window; core's alert step clamps the window to the available data and records `clamped = true` in `alert.json`, as it does for RCAEval cases with ~10–12 min before injection (OQ-4).
 
@@ -263,7 +318,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 `uv run python lab/package.py --dataset veyllab-ob --captures lab/captures/<id>…`:
 
 1. Read the raw capture; drop records matched by the scrub rules (§11).
-2. Move `k8s_objects` records from the logs into `events.jsonl` (§7). Orchestrator change records and flag-key hashing belong to the `otel` profile (not built, §4).
+2. Move `k8s_objects` records from the logs into `events.jsonl` (§7). Orchestrator change records belong to the `otel` profile (not built, §4); their flag-key hash is `vlab.flags.hashed_flag`.
 3. Write the scrubbed OTLP files, `oracle_alert.json` (the key's `t_inject_ns`; for F14 the reference time in `orchestrator.json`) and `capture.json`; host identity is replaced (§11).
 4. Post-scan every packaged file and path for deny-listed tokens; a hit removes that capture's package, withholds its key and makes the run exit 1.
 5. Merge the answer key into `${VEYLTRACE_DATA}/answer_keys/<dataset>.parquet`, the registry path of [03 §13.1](03-contracts.md#131-answer_key--key-case_id), keyed by `case_id`, through bench's `write_answer_keys` (core io: schema, unique `case_id`, refuses a git work tree; `--data-root` overrides `$VEYLTRACE_DATA`); bench loads it from there. Every key carries all 03 §13.1 columns, null where unknown.
@@ -272,7 +327,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 
 ## 11. Answer keys and leakage
 
-**Answer keys** follow [03 §13.1](03-contracts.md#131-answer_key--key-case_id): `case_id`, `dataset`, `system` (`ob`), `is_no_fault`, `root_service`, `root_component` (container), `fault_class`, `fault_label` (the F-id), `indicator`, `mode`, `t_inject_ns`, `t_end_ns`, `injection_json` (`{fault_id, tool, tool_version, params, severity, seed}`; `params` also holds the applied Chaos Mesh specs or kubectl arguments), `extra_roots_json` (F15), `decoy_changes_json`, `validated` (the §8.2 rule passed) and `sli_impact_json` (measured entry-service SLI change). An F14 key has null root columns, times and `injection_json`. Keys are written by the orchestrator under `lab/captures/answer_keys/`, never into a capture folder, and read only by lab and bench code ([AGENTS.md §4.5](../AGENTS.md)).
+**Answer keys** follow [03 §13.1](03-contracts.md#131-answer_key--key-case_id): `case_id`, `dataset`, `system` (`ob`), `is_no_fault`, `root_service`, `root_component` (container), `fault_class`, `fault_label` (the F-id), `indicator`, `mode`, `t_inject_ns`, `t_end_ns`, `injection_json` (`{fault_id, tool, tool_version, params, severity, seed}`; `params` also holds the applied Chaos Mesh specs or kubectl arguments), `extra_roots_json` (F15: the second root as `[{root_service, root_component, fault_class, fault_label, indicator, mode, t_inject_ns, t_end_ns}]`; the key's own root columns are the first root, with `fault_label = F15`), `decoy_changes_json`, `validated` (the §8.2 rule passed) and `sli_impact_json` (measured entry-service SLI change). An F14 key has null root columns, times and `injection_json`. Keys are written by the orchestrator under `lab/captures/answer_keys/`, never into a capture folder, and read only by lab and bench code ([AGENTS.md §4.5](../AGENTS.md)).
 
 **Leakage scrubbing (P7)**, applied in the Collector (`filter/scrub`, `transform/scrub`), again at packaging, and a third time by Infralume at ingest:
 
@@ -322,6 +377,9 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 - Leak scan: `feature_flag.*` attributes and a kube-apiserver line naming a chaos CRD are scrubbed; planted tokens that survive scrubbing (a flag name, `stress-ng`, the pause image) must fail packaging.
 - Answer keys: test that no answer-key file is ever written under a capture or case folder.
 - Validation rule: unit tests with synthetic SLI series (breach, no breach, no-fault control).
+- Catalog completion (`test_catalog_completion.py`): the manifest or kubectl arguments of F03, F09, F11 `target-port`, F12 and F13 `stress`; neutral F12 tags against the deny-list; F15, F16 and decoy plans; the frozen `x11` grid hash and the `full` grid's shares.
+- Protocol (`test_campaign_protocol.py`): the SLI baseline check and its retry, the 10th-case namespace recreate, and an F15 + decoy + noise case end to end on a fake cluster (command order, `extra_roots_json`, `decoy_changes_json`); `v1-catalog.yaml` dry-runs.
+- F10 labelling and the timed probe (`test_flags_and_probe.py`).
 
 ## 14. Tasks and milestones
 
@@ -342,7 +400,7 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 | OQ-3 | Packaged-capture layout and the `events.jsonl` mapping are agreed between two lanes but are not a 03 contract | §9 layout as in engines/01; confirm at O-07 (adapter not on `main` yet); propose a `veyllab_capture` contract only if the layout changes after M1 |
 | OQ-4 | Lab baseline (10 min) is shorter than the 02 §5.1 baseline window (18 min) | keep 10 min (comparable to RCAEval's ~10–12 min); `alert.json` records `clamped = true`; move to 20 min if Anomara's onset error on lab cases is worse than on RE2 (costs ≈ 10 min per case) |
 | OQ-5 | Does the demo laptop fit the lab, the gateway and the 9B model? | *Resolved in 02 §10 (2026-10-30):* lab + gateway ≈ 5–8.5 GB in WSL2 (*estimate*); the single-laptop demo runs with `--ai off` or the 4B model; the 9B model only on the split or cassette demo. Still measure at X-02 |
-| OQ-6 | OB tracing variables, `k8sobjects` on kind, `kubeletstats` RBAC, HTTPChaos on gRPC, IOChaos targets, `extraMounts` path form on Docker Desktop | *Partly resolved at X-02* ([ADR 20261109-cl-lab-ob-profile](adr/20261109-cl-lab-ob-profile.md)): no `extraMounts` (spool copied with `docker cp`); spans from 6 OB services; `k8s_objects` change records work on kind. Open: HTTPChaos on gRPC (F09 deferred), IOChaos targets (F03 not built) |
+| OQ-6 | OB tracing variables, `k8sobjects` on kind, `kubeletstats` RBAC, HTTPChaos on gRPC, IOChaos targets, `extraMounts` path form on Docker Desktop | *Partly resolved at X-02* ([ADR 20261109-cl-lab-ob-profile](adr/20261109-cl-lab-ob-profile.md)): no `extraMounts` (spool copied with `docker cp`); spans from 6 OB services; `k8s_objects` change records work on kind. F09 uses HTTPChaos on the frontend only and F03 IOChaos on `redis-cart`'s `/data` ([ADR 20261129-ak-lab-catalog-completion](adr/20261129-ak-lab-catalog-completion.md)); both still to verify live |
 | OQ-7 | Does `scripts/check.py --package lab` support a non-workspace folder? | *Resolved in 08 §3 (2026-10-30):* yes, it lints and tests `lab/` by path |
 | OQ-8 | OTel Demo and Collector licences | verify before release; block X-14 publication until done |
 
