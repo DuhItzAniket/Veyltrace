@@ -27,9 +27,12 @@ __all__ = [
     "estimate_tokens",
     "fit_prompt",
     "load_prompt_files",
+    "package_file_sha256",
     "pool_context",
+    "read_package_file",
     "render_messages",
     "repair_messages",
+    "system_brief",
 ]
 
 _PACKAGE: Final = Path(__file__).parent
@@ -42,6 +45,31 @@ _NO_POOL: Final = "(none)"
 
 def _read(name: str) -> str:
     return textio.read_text(_PACKAGE / name).replace("\r\n", "\n").strip("\n")
+
+
+def read_package_file(name: str) -> str:
+    """A prompt or brief file of this package (`prompts/…`, `briefs/…`), CRLF turned into LF."""
+    return _read(name)
+
+
+def package_file_sha256(name: str) -> str:
+    """The file's contribution to `prompt_sha256` (08 §3.5), hashed after CRLF→LF."""
+    return sha256_text_lf(_PACKAGE / name)
+
+
+def system_brief(
+    system: str, dataset: str, nodes: Iterable[str], settings: BriefSettings
+) -> tuple[tuple[str, ...], str]:
+    """(brief files read, brief text) for `system`: `other.md` filled with the graph nodes for unknown
+    systems and live snapshots, nothing with `prompt.include_brief` off (08 §3.5, §9)."""
+    if not settings.include_brief:
+        return (), ""
+    stem = GENERATED_BRIEF if dataset == LIVE_DATASET else system
+    name = f"briefs/{stem}.md"
+    brief = _read(name)
+    if stem == GENERATED_BRIEF:
+        brief = Template(brief).substitute(services=", ".join(sorted(set(nodes))))
+    return (name,), brief
 
 
 @dataclass(frozen=True)
@@ -60,14 +88,8 @@ def load_prompt_files(
 ) -> PromptFiles:
     """Read the templates and the brief for `system`. With `prompt.include_brief` off the brief is
     empty and no brief file is read (the ablation of 08 §9)."""
-    names: list[str] = list(_TEMPLATES)
-    brief = ""
-    if settings.include_brief:
-        stem = GENERATED_BRIEF if dataset == LIVE_DATASET else system
-        names.append(f"briefs/{stem}.md")
-        brief = _read(names[-1])
-        if stem == GENERATED_BRIEF:
-            brief = Template(brief).substitute(services=", ".join(sorted(set(nodes))))
+    read, brief = system_brief(system, dataset, nodes, settings)
+    names: list[str] = [*_TEMPLATES, *read]
     return PromptFiles(
         system=_read(_TEMPLATES[0]),
         user=Template(_read(_TEMPLATES[1])),
