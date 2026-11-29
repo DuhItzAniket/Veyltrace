@@ -1,6 +1,6 @@
 # 08 · Collaboration and git workflow
 
-> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-10-30
+> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-11-14
 > Goal: three people, each driving a different AI coding agent, build one repo for a month with **zero merge conflicts on code** and no silent drift. The rules are structural (paths, contracts, generated files), not etiquette.
 
 ## 1. Why structure, not goodwill

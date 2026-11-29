@@ -1,6 +1,6 @@
 # 13 · Glossary
 
-> **Status:** v1.0-draft · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-10-30
+> **Status:** v1.0-draft · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-11-29
 > Definitions follow [02-architecture](02-architecture.md) and [03-contracts](03-contracts.md); if a definition here disagrees with them, they win and this file is fixed. Metric formulas that depend on RCAEval's code are marked "per RCAEval" and must match the pinned RCAEval commit.
 
 ## 1. Metrics
@@ -133,7 +133,7 @@
 | **Worktree** | A separate git working directory on its own branch; one per agent session, so two agents never share a working copy. | [08 §4](08-collaboration-and-git.md) |
 | **Towncrier fragment** | One-sentence changelog entry `changes/<issue>.<type>.md`, one per PR, compiled into release notes at release. Replaces a hand-edited CHANGELOG. | [08 §3.1](08-collaboration-and-git.md) |
 | **Entry point** | A Python packaging hook (`veyltrace.engines`, `.adapters`, `.fetchers`, `.rankers`, `.trials`, `.predicates`) declared in each package's own `pyproject.toml`, replacing central registries. | [08 §3.1](08-collaboration-and-git.md) |
-| **Milestones M0–M5** | Ground ready (3 Nov), contracts frozen (8 Nov), AI-off scored (15 Nov), AI-on and live (22 Nov), results frozen (29 Nov), v1.0.0 (1 Dec). | [07 §1](07-roadmap.md) |
+| **Milestones M0–M5** | Ground ready (3 Nov), contracts frozen (8 Nov), AI-off scored (15 Nov), AI-on and live (22 Nov), results frozen (29 Nov), v1.0.0 (planned 1 Dec; moved past it on 29 Nov, [07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)). | [07 §1](07-roadmap.md) |
 | **Cut list** | The ordered list of features dropped if a milestone slips by more than a day. | [07 §1.1](07-roadmap.md) |
 
 ## 9. The ten engines
@@ -150,3 +150,14 @@
 | 8 | **Relentra** | LLM investigator that proposes candidates, claims and trials; never decides. | Explain | [engines/08-relentra](engines/08-relentra.md) |
 | 9 | **Causentra** | Deterministic verifier: runs trials, applies the decision function, conformal set and abstention; seals `verdict_hash`. | Reason | [engines/09-causentra](engines/09-causentra.md) |
 | 10 | **Causivra** | Writes the incident card under a claim checker, assembles the receipt and implements replay. | Explain | [engines/10-causivra](engines/10-causivra.md) |
+
+## 10. Product surfaces
+
+| Term | Definition | Where |
+|---|---|---|
+| **Gateway** | `veyltrace_gateway`: the local HTTP API over run directories, the live OTLP receiver and watcher, and the server of the built console. It holds no analysis logic. | [06](06-gateway-and-console.md) |
+| **Bearer token** | One per-install token for a single user, minted by `python -m veyltrace_gateway pair`; only its SHA-256 is stored. Required whenever the API can be reached from another machine. Not account-based auth. | [06 §3.6](06-gateway-and-console.md#36-binding-auth-cors-and-the-served-console) |
+| **Pairing** | Giving another device the gateway's address and token, as text or a QR code; the token never goes in a URL. | [06 §3.6](06-gateway-and-console.md#36-binding-auth-cors-and-the-served-console) |
+| **MCP server** | `python -m veyltrace_gateway.mcp`: `diagnose`, `verify_hypothesis` and `get_receipt` for other agents, over stdio or loopback HTTP. | [06 §4](06-gateway-and-console.md#4-mcp-server) |
+| **Desktop app** | The Tauri app for Windows, macOS and Linux: it runs the bundled engine and gateway on the computer and shows the console. | [apps/veyltrace](../apps/veyltrace/README.md) |
+| **Phone client** | The Tauri app for Android and iOS: the console only, connected to a paired gateway; a phone cannot run the engine. | [apps/veyltrace](../apps/veyltrace/README.md) |

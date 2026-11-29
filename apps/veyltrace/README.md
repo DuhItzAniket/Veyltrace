@@ -218,7 +218,9 @@ paired address is known only at run time. The app therefore allows cleartext to 
 - the app contacts only the host the person typed or scanned;
 - a LAN bind requires the per-install bearer token (the gateway exits 4 without one), and every
   API request carries it;
-- the Connection screen warns that plain `http://` sends the token unencrypted.
+- plain `http://` still sends the token unencrypted, and the console's Connection screen does not
+  warn about it (only the stand-in page of `--allow-fallback` test builds does), so use it only on
+  a network you trust.
 
 `https://` works for any gateway with a publicly trusted certificate (`tailscale serve`, a reverse
 proxy), and for the gateway's own `api.tls_cert` once its CA is installed on the phone as a user

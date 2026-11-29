@@ -1,6 +1,6 @@
 # 08 · Relentra — LLM investigator that proposes hypotheses and checks for code to verify
 
-> Status: v0.1-draft · Lane: Explain · Master: [docs/02-architecture.md §6.8](../02-architecture.md#68-relentra--the-investigator-proposes) (also §2 P1–P3, §4 steps 7–8, §5.2, §9) · Contracts: [docs/03-contracts.md §7, §8, §9, §12](../03-contracts.md) · Last updated: 2026-11-29
+> Status: built (X-07, X-08); `investigate` mode built for v1.0.0 after `results-code-v1` (#679), off by default and not evaluated · Lane: Explain · Master: [docs/02-architecture.md §6.8](../02-architecture.md#68-relentra--the-investigator-proposes) (also §2 P1–P3, §4 steps 7–8, §5.2, §9) · Contracts: [docs/03-contracts.md §7, §8, §9, §12](../03-contracts.md) · Last updated: 2026-11-29
 
 This spec also covers the `veyltrace_llm` package (providers, constrained calls, cassette), because Relentra is its main user. Causivra uses the same package ([10-causivra](10-causivra.md)).
 

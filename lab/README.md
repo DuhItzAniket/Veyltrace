@@ -1,6 +1,6 @@
 # Veyltrace lab
 
-A fault-injection testbed that fits one 16 GB Windows laptop (Docker Desktop + WSL2), used for the live demo and to collect the VeylLab dataset.
+A fault-injection testbed that fits one 16 GB Windows laptop (Docker Desktop + WSL2), used for the live demo and to collect and build the VeylLab dataset. Collection beyond the demo captures has not been done, and no reported result uses a lab capture.
 
 - Profiles: `ob` (Online Boutique v0.10.7 on kind, Chaos Mesh 2.8.7, OTel Collector contrib v0.164.0) and `otel` (OpenTelemetry Demo 3.1.0 on Compose). Never both at once.
 - Fault catalog F01–F16 (`vlab/faults.py`; 05 §6). On `ob`:
@@ -13,7 +13,7 @@ A fault-injection testbed that fits one 16 GB Windows laptop (Docker Desktop + W
   - dependency slowdown (delay or CPU stress on redis).
 - Plan features: no-fault controls, multi-fault cases (`roots`), benign load spikes (`noise`) and decoy changes (`decoy`).
 - `otel` profile: `up.py --profile otel` starts the demo's core services from files vendored at tag 3.1.0 (`otel/upstream/`), with the overlay `otel/compose.veyllab.yaml` (images by digest, only the frontend on 127.0.0.1:8080, browser users off) and a Collector layer `otel/collector-extras.yaml` that writes the same spool files as `ob`. Checked live once on 2026-11-29. Its faults are not built yet, so plans accept only `ob`; exceptions via flags (F10) wait for them. `vlab/flags.py` already labels such cases.
-- Status: the faults added for v1.0 have not run on a live cluster yet. `plans/v1-catalog.yaml` is their first live check (ADR 20261129-ak-lab-catalog-completion).
+- Status: the faults added for v1.0 have not run on a live cluster yet. `plans/v1-live-smoke.yaml` (F03, F09 and one F16 spike) is the short live check and `plans/v1-catalog.yaml` the full one (ADR 20261129-ak-lab-catalog-completion); the first live run waits for the kind and Helm downloads (05 §14.1).
 - Campaign setup builds the plan's image variants and measures a reference p95 per load profile.
 - Per case: reset (every 10th case recreates the namespace), 3 min warm-up, a ≈ 30 s baseline check against the reference p95, 10 min baseline, 10 min fault, 2 min recovery (≈ 25 min). A case is kept only if user-facing latency or errors moved.
 - Spec and setup (`.wslconfig`, memory budget, capture format, release plan): [docs/05-fault-lab-and-dataset.md](../docs/05-fault-lab-and-dataset.md)

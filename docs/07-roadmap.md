@@ -1,6 +1,6 @@
 # 07 · Roadmap: phases, milestones, tasks
 
-> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-10-30
+> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-11-29 (§9 v1.0.0 scope; §1–§8 are the plan as written on 30 Oct)
 > Duration: **one month, Sat 31 Oct → Tue 1 Dec 2026**, three people. Lanes: **R** = Reason (Aniket, lead), **O** = Observe (Annapurna), **X** = Explain (Lakshanaa), **L** = everyone / lead-coordinated. Every task below becomes one GitHub issue (title = `<ID> <title>`), assigned to its lane, attached to its milestone.
 > Estimates are *estimates* in focused person-days with an AI agent.
 
@@ -34,7 +34,7 @@ gantt
 | **M2 AI-off scored** | Sun 15 Nov | `--ai off` runs on every RE2 case in ≤ 30 s each; per-system AC@1/3/5, Avg@5 and Retrieval@5 with bootstrap CIs vs chance/N-Sigma/BARO/alert-count, under oracle and detected alert protocols; console shows a verdict | `v0.2.0` |
 | **M3 AI-on, live** | Sun 22 Nov | `--ai record` (brief mode, local model) on RE2; `veyltrace replay` reproduces `verdict_hash` on 100% of recorded cases; conformal sets + `NO_FAULT` + `INCONCLUSIVE` live; live demo diagnoses an injected fault end to end in ≤ 5 min with `--ai off` (the AI-on result follows on the split or cassette demo, [02 §10](02-architecture.md)); lab collection running nightly | `v0.3.0` |
 | **M4 Results frozen** | Sun 29 Nov | Every table/figure in the paper plan regenerates from committed experiment configs; paper draft v1 complete; no open P0/P1 bugs | `v0.9.0` |
-| **M5 v1.0.0** | Tue 1 Dec | Release notes from fragments; Zenodo DOI minted; `REPRODUCE.md` verified on a clean clone by someone who did not write it; demo video | `v1.0.0` |
+| **M5 v1.0.0** | Tue 1 Dec (planned; moved past 1 Dec on 29 Nov, §9) | Release notes from fragments; Zenodo DOI minted; `REPRODUCE.md` verified on a clean clone by someone who did not write it; demo video | `v1.0.0` |
 
 ### 1.1 Cut list (if a milestone slips by > 1 day)
 
@@ -46,6 +46,8 @@ Cut in this order, top first. Each cut gets an ADR line so the paper reports it 
 4. MCP server (X-12)
 5. OTel Demo lab profile (part of X-06) — keep Online Boutique
 6. Lab dataset release (X-14) moves to v1.1
+
+On 29 Nov the lead reversed cuts 1, 3 and 4, cut 5 for the profile without its faults, cut 6 for the release tooling (not the dataset), and the X-10 console and watcher sub-cuts of #227, for the v1.0.0 code ([ADR 20261129-ak-v1-complete-scope](adr/20261129-ak-v1-complete-scope.md), §9). Cut 2 stands. Every experiment these cuts removed stays "not run" at `results-v1`.
 
 **Never cut:** RE2 AI-off pipeline, trials T1–T4, conformal set and abstention, replay, Relentra `brief`, console verdict view, the live demo on Online Boutique.
 
@@ -99,7 +101,7 @@ Observe is on the critical path in weeks 1–2. Reason and Explain start on synt
 | R-11 | Bench: oracle vs detected alert protocols; full RE2 run; scorecard v1 with per-system bootstrap CIs | R | 1 | R-10 | M2 table generated from a committed config |
 | X-04 | Gateway v0: FastAPI endpoints ([06](06-gateway-and-console.md)); OpenAPI → TS types | X | 1.5 | X-03 | contract tests pass |
 | X-05 | Console v0: case list, run view, verdict, candidate set, evidence table | X | 2 | X-04 | renders synth + RE2 runs |
-| X-06 | Lab v1: fault catalog automation (≥ 8 fault types), load generator, capture packager + answer keys; OTel Demo profile (cut to v1.1, 07 §1.1 item 5) | X | 2 | X-02 | 8 fault types captured once each |
+| X-06 | Lab v1: fault catalog automation (≥ 8 fault types), load generator, capture packager + answer keys; OTel Demo profile (cut on 23 Nov, 07 §1.1 item 5; built for v1.0.0 without its faults, §9) | X | 2 | X-02 | 8 fault types captured once each |
 | X-07 | Relentra v0: `brief` mode with evidence cards and constrained proposals on fixtures (FakeProvider), then on the real model | X | 1.5 | X-01, R-08 fixtures | proposals validate against schema 100% |
 
 ## 5. Phase 3 — Propose–verify and live (Mon 16 – Sun 22 Nov) → M3
@@ -108,16 +110,16 @@ Observe is on the critical path in weeks 1–2. Reason and Explain start on synt
 |---|---|---|---|---|---|
 | O-08 | Nezha adapter; FSE'26 TrainTicket adapter if R-07 review confirmed size/format/licence | O | 1.5 | O-01 | Nezha cases ingest |
 | O-09 | Robustness hooks: `sources.drop` (telemetry ablation), `alert.shift_s` config passed to core's alert step (onset shift), `events.overlay_path` (merges decoy-change overlays from O-13) | O | 0.5 | O-01 | bench can drive all three |
-| O-10 | Anomara TSFM plugin (off by default) — *cut first* | O | 1 | O-04 | ablation arm runs on RE2-OB |
+| O-10 | Anomara TSFM plugin (off by default) — *cut first*; built for v1.0.0, not evaluated (§9) | O | 1 | O-04 | ablation arm runs on RE2-OB |
 | O-11 | Performance pass: ≤ 30 s and ≤ 3 GB per RE2 case | O | 1 | O-04 | measured on the slowest laptop |
 | R-12 | Causentra v2: trials T5–T10, conformal set, `NO_FAULT` threshold, statuses, asks | R | 2 | R-10, R-13 | **held-out** coverage within 1 − α ± 0.05 on RE2 (calibration cases excluded); `NO_FAULT` false-alarm rate on held-out normal windows ≤ β + 0.05 |
 | R-13 | Calibration fitting in bench per [04](04-evaluation-protocol.md) splits; writes `config/calibration/<family>.json` (hashed into manifests) | R | 1 | R-11 | calibration file per family |
 | O-13 | RCAEval-C: decoy-change generator in `bench/decoys/` + experiment configs (moved from Reason to balance load) | O | 1 | R-11, O-06 | decoys reproducible from seed; Causync treats them like real changes |
 | O-14 | Statistics in `bench/stats/`: cluster bootstrap, cluster sign-flip permutation, McNemar + Holm (moved from Reason) | O | 1 | R-11 | validated on a toy example with a known answer |
-| X-08 | Relentra v1: budgets, cassette, hash-chained `agent_trace`; `investigate` mode for the ablation | X | 2 | X-07 | 100% replay on recorded RE2 cases |
+| X-08 | Relentra v1: budgets, cassette, hash-chained `agent_trace`; `investigate` mode for the ablation (cut on 21 Nov; built for v1.0.0, not evaluated, §9) | X | 2 | X-07 | 100% replay on recorded RE2 cases |
 | X-09 | Causivra v1: LLM narration with placeholders + claim checker + template fallback; receipt (in-toto); `veyltrace replay` exit codes | X | 2 | X-03, X-08 | replay CLI passes on recorded runs; checker rejects seeded bad sentences |
-| X-10 | Live: gateway OTLP buffer + snapshot + alert watcher; console live view, evidence graph (Cytoscape.js), timeline (ECharts), receipt view | X | 2.5 | X-04, X-05, O-07 | injected fault → AI-off verdict on screen ≤ 5 min; RAM measured and recorded |
-| X-11 | Lab collection: overnight runs on all laptops; validation rule; target ≥ 120 validated cases by M4 (v1.0: demo captures only; the target moves to v1.1, [ADR](adr/20261123-cl-explain-scope-cuts.md)) | X | 1 | X-06 | daily count posted in standup |
+| X-10 | Live: gateway OTLP buffer + snapshot + alert watcher; console live view, evidence graph (Cytoscape.js), timeline (ECharts), receipt view (watcher, live view, graph, timeline and receipt view built for v1.0.0, §9) | X | 2.5 | X-04, X-05, O-07 | injected fault → AI-off verdict on screen ≤ 5 min; RAM measured and recorded |
+| X-11 | Lab collection: overnight runs on all laptops; validation rule; target ≥ 120 validated cases by M4 (demo captures only, and no result uses them; the target is open, [ADR](adr/20261123-cl-explain-scope-cuts.md), §9) | X | 1 | X-06 | daily count posted in standup |
 
 ## 6. Phase 4 — Evaluate, harden, write (Mon 23 – Sun 29 Nov) → M4
 
@@ -127,9 +129,9 @@ Observe is on the critical path in weeks 1–2. Reason and Explain start on synt
 | R-17 | Tables and figures generator; result freeze tag | R | 1 | R-16 | `bench/results/tables/*.md` regenerate identically |
 | R-18 | Paper draft v1 ([11](11-research-paper-plan.md)): lead writes intro, method, results; lanes write their sections | R | 2 | R-17 | full draft in `paper/` |
 | O-12 | Observe docs final; fixtures refreshed; paper sections on data and signals | O | 1.5 | — | reviewed by lead |
-| X-12 | MCP server: `diagnose`, `verify_hypothesis`, `get_receipt` — *cut 4th* | X | 1 | X-04 | callable from Claude Code / Codex |
+| X-12 | MCP server: `diagnose`, `verify_hypothesis`, `get_receipt` — *cut 4th*; built for v1.0.0, not evaluated (§9) | X | 1 | X-04 | callable from Claude Code / Codex |
 | X-13 | Demo script + 3-minute video; console polish; paper sections on proposer and narration | X | 1.5 | X-10 | video in release assets |
-| X-14 | VeylLab packaging: Parquet + answer keys + Croissant metadata draft (moved to v1.1, [ADR](adr/20261121-ak-r16-cut-list.md) addendum of 22 Nov) | X | 1 | X-11 | ships in v1.0 if ≥ 120 validated cases, else v1.1 |
+| X-14 | VeylLab packaging: Parquet + answer keys + Croissant metadata draft (moved to v1.1, [ADR](adr/20261121-ak-r16-cut-list.md) addendum of 22 Nov; `lab/release.py` built for v1.0.0, §9) | X | 1 | X-11 | published only with ≥ 120 validated cases, when the lead decides |
 | L-04 | Bug bash (Thu 26 Nov) + full docs review against code | all | 0.5 | — | P0/P1 list empty or assigned |
 
 ## 7. Release (Mon 30 Nov – Tue 1 Dec) → M5
@@ -138,8 +140,28 @@ Observe is on the critical path in weeks 1–2. Reason and Explain start on synt
 |---|---|---|---|---|
 | L-05 | `towncrier build`; tag `v1.0.0`; GitHub Release; Zenodo DOI; `CITATION.cff` version + DOI | R | 0.5 | DOI resolves |
 | L-06 | `REPRODUCE.md` verified on a clean clone by a teammate who did not write it | O | 0.5 | one command reproduces the headline table |
-| L-07 | Retrospective; post-month plan (venue, arXiv endorser, v1.1 scope) recorded in `docs/adr/` | all | 0.5 | ADR merged |
+| L-07 | Retrospective; post-month plan (venue, arXiv endorser, v1.1 scope, then folded into v1.0.0, §9) recorded in `docs/adr/` | all | 0.5 | ADR merged |
 
 ## 8. After the month
 
 See [11-research-paper-plan §7](11-research-paper-plan.md) for venues. Default plan: arXiv preprint + Zenodo artifact in December 2026; submission to KDD 2027 (cycle 2, Feb 2027, date to confirm) or ISSRE 2027 (spring 2027, date inferred); the VeylLab dataset as a separate NeurIPS 2027 Evaluations & Datasets submission if it reaches ≥ 300 validated cases.
+
+## 9. v1.0.0 scope (decided Sun 29 Nov 2026)
+
+§1–§8 are the one-month plan as written; they stay as history. On 29 Nov the lead decided not to tie v1.0.0 to Tue 1 Dec ([ADR 20261129-ak-v1-complete-scope](adr/20261129-ak-v1-complete-scope.md), #679): the release waits until the cut product is built, together with a redesigned console and native apps. M5's date is set when the release is published.
+
+Results stay frozen at `results-v1`. Nothing below produced or changes a reported number: every new engine code path is off by default, default outputs are bit-identical, and every cut experiment stays "not run" ([`bench/results/not_run.yaml`](../bench/results/not_run.yaml)).
+
+| Stream | Built for v1.0.0 | Not built or not checked |
+|---|---|---|
+| S1 gateway ([06](06-gateway-and-console.md)) | console served same-origin; single-user bearer token with `pair` and a QR code; loopback Host allowlist; optional TLS; LLM health probe; replay report detail; `--fixtures`; alert watcher, `/live/series`, `/live/events` and protobuf OTLP; the MCP server (X-12) | replay of a derived `verify_hypothesis` run (06 OQ-9); the watcher on the lab's real stream |
+| S2 MCP server (X-12) | built with the gateway; see S1 | — |
+| S3 Causivra ([10](engines/10-causivra.md)) | `replay --full`; minisign receipt signing, off by default; the card fields named on a narrative-only mismatch | — |
+| S4 Relentra ([08](engines/08-relentra.md)) | `investigate` mode with seven read-only tools and budgets, off by default | its experiments (not run) |
+| S5 Observe ([01](engines/01-infralume.md), [03](engines/03-anomara.md)) | `veyllab` adapter; Anomara TSFM plugin (lazy, off by default); `check.py --anomara-drift`; Nezha collection-start counts (#514) | the fixes of #245, #256 and #514 |
+| S6 lab ([05](05-fault-lab-and-dataset.md)) | F01–F09 and F11–F16 on `ob`, multi-fault cases, noise and decoys, the baseline check; the `otel` profile (start, stop, capture; checked live once); `lab/release.py` with datasheet and Croissant metadata | `otel` faults (F10); the first live run of the new faults (05 §14.1); collection beyond the demo captures |
+| S7 console ([06 §5](06-gateway-and-console.md#5-console)) | design system with light and dark themes; app shell; Connection screen; run view sections a–i; run progress from the event stream; the live view (status, RED charts, event feed, live runs, "Diagnose now"); a polish pass over every page | the Playwright smoke test |
+| S8 apps ([apps/veyltrace](../apps/veyltrace/README.md)) | Tauri 2 shell; Windows installer and Linux .deb and AppImage running the bundled engine; Android client, tested on a phone; a workflow for the macOS and iOS builds | macOS and iOS builds not run or tested; scanning the pairing QR code in the phone app; installers unsigned |
+| S9 docs | this section; docs, READMEs and paper describe what is built | — |
+
+Still out of v1.0.0, as open issues or later work: #571, the fixes of #514, #245, #256 and #576, #540, #448 and #450 (they change every config hash), the VeylLab and `investigate` experiments, Mondrian conformal, the FSE'26 adapter and the v1.2 AI arms.
