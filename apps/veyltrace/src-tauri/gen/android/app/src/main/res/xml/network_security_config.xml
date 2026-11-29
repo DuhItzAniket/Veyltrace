@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Veyltrace phone app (apps/veyltrace/README.md, "Phone app network policy").
+<!-- Veyltrace phone app (apps/veyltrace/README.md, "Network policy").
 
      The app talks to one gateway the person paired: a computer on their own LAN, a Tailscale
      address, or an https reverse proxy. Android's network security config can only scope
@@ -8,16 +8,21 @@
      run time. Cleartext is therefore allowed for every host, on these grounds:
      - the app contacts no host except the one the person typed or scanned;
      - every API request carries the gateway's per-install bearer token, which a LAN bind requires
-       (the gateway refuses a LAN bind without one, exit 4), and the Connection screen warns that plain
-       http sends that token unencrypted;
-     - https works for any gateway with a publicly trusted certificate (tailscale serve, a reverse
-       proxy), and for the gateway's own api.tls_cert once its CA is installed on the phone as a
-       user certificate, which the user trust anchor below accepts. -->
+       (the gateway refuses a LAN bind without one, exit 4); plain http sends that token
+       unencrypted, so it is for trusted networks only.
+     Release builds trust only the system CAs: a user-installed CA (an MDM, a corporate proxy,
+     malware) could otherwise intercept even an https gateway connection and read the token. https
+     works for any gateway with a publicly trusted certificate (tailscale serve, a reverse proxy).
+     Debug builds also trust user CAs, so a self-signed api.tls_cert can be tested. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
 </network-security-config>

@@ -223,8 +223,10 @@ paired address is known only at run time. The app therefore allows cleartext to 
   a network you trust.
 
 `https://` works for any gateway with a publicly trusted certificate (`tailscale serve`, a reverse
-proxy), and for the gateway's own `api.tls_cert` once its CA is installed on the phone as a user
-certificate (the config trusts user CAs). The only permission is `INTERNET`. Backups are off
+proxy). Release builds trust only the system CAs, because a user-installed CA (an MDM, a corporate
+proxy, malware) could otherwise intercept an https connection and read the token; a self-signed
+`api.tls_cert` therefore works only in debug builds (`debug-overrides` trusts user CAs). The only
+permission is `INTERNET`. Backups are off
 (`allowBackup="false"`), so the token is not copied into a cloud backup.
 
 On iOS, `src-tauri/Info.ios.plist` (merged into the generated Info.plist) sets
