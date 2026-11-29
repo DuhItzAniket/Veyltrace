@@ -237,11 +237,11 @@ Parameters are a priori defaults with two severity levels; every value used is w
 | F13 | Dependency (DB/cache) slowdown | `dependency` / `latency` | NetworkChaos delay (default) or StressChaos cpu (`variant: stress`) on `redis-cart` / flags `productCatalogLockContention`, `kafkaQueueProblems` | as F04 / F01 | callers of the datastore slow; datastore signals | — |
 | F14 | No fault | — (`is_no_fault = true`) | none | — | none (control) | implemented (X-11): no target, same phases; key with null times and `injection_json` (03 §13.1, as synth-05), reference time in `orchestrator.json` |
 | F15 | Multi-fault | per root | plan entry with two `roots`: two of F01, F04, F05 on two different services, the second `offset_s` after the first (60 s in the full grid), both until the window ends | L1 each | both patterns | — |
-| F16 | Benign noise | — (added to another case) | `noise: true` on a 10-user entry: the load generator scaled from 1 to 3 replicas (30 users) for 2 min inside the baseline, ending ≥ 60 s before `t_inject` | — | transient traffic change, two `config` records on `loadgenerator`, no SLI breach expected | — |
+| F16 | Benign noise | — (added to another case) | `noise: true` on a 10-user entry: the load generator scaled from 1 to 3 replicas (30 users) for 2 min inside the baseline, ending ≥ 60 s before `t_inject` | — | transient traffic change, two `scale` records on `loadgenerator` (03 §1 `event_kind`), no SLI breach expected | — |
 
 **Implemented** (`lab/vlab/faults.py`, `plan.py`, `variants.py`, `flags.py`; X-06 [ADR 20261109-cl-lab-catalog-packager](adr/20261109-cl-lab-catalog-packager.md), completed for v1.0 in [ADR 20261129-ak-lab-catalog-completion](adr/20261129-ak-lab-catalog-completion.md)):
 
-- **Built faults.** F01–F09, F11–F13 as catalog entries; F14, F15 and F16 as plan features.
+- **Built faults.** F01–F09, F11–F13 as catalog entries; F14, F15 and F16 as plan features. The v1.0 additions (F03, F09, F11 `target-port`, F12, F13 `stress`, the F15/F16/decoy plan features and the namespace recreate) are checked by unit tests and dry runs only; none has run on a cluster, so the catalog is not validated until §14.1 has run.
 - **Indicator column.** The column above uses `family` names; answer keys use the 03 §1 `indicator` vocabulary: `errors` → `error`; F05's `net` → `latency` (the pre-registered mapping of 04 §7); F03's `disk` → `diskio`.
 - **Mode.** Keys carry `mode` by mechanism:
   - `resource`: F01–F03;
@@ -293,7 +293,7 @@ The seed shuffles the grid once; `lab/make_plan.py` deals it round-robin to lapt
 
 ## 7. Change events
 
-**Real changes.** Every lab change is made through the platform so it shows up the way it would in production: `kubectl set image`, `set env`, `set resources`, `rollout restart`, `patch` (OB) and Compose image or limit updates (OTel). On `ob`, the Collector's `k8s_objects` receiver turns Deployment updates and Kubernetes events into log records ([stack_and_market §A4][sm-a4]). The packager (§10) moves these records out of the logs and into the capture's `events.jsonl` in `telemetry.events` shape ([03 §2.5](03-contracts.md#25-telemetryevents--key-t_ns-entity-kind)): `kind` ∈ `deploy | config | restart | k8s_event`, `source_system = k8s`. Only the app namespace counts. A Deployment record is a change when `generation > observedGeneration`, the first per (deployment, generation); its kind comes from the latest `managedFields` update (`f:image` → `deploy`, `restartedAt` → `restart`, else `config`). Events from the capture window become `k8s_event`, or `restart` for reasons `Killing`, `BackOff`, `OOMKilling` ([ADR 20261109-cl-lab-catalog-packager](adr/20261109-cl-lab-catalog-packager.md)).
+**Real changes.** Every lab change is made through the platform so it shows up the way it would in production: `kubectl set image`, `set env`, `set resources`, `rollout restart`, `patch` (OB) and Compose image or limit updates (OTel). On `ob`, the Collector's `k8s_objects` receiver turns Deployment updates and Kubernetes events into log records ([stack_and_market §A4][sm-a4]). The packager (§10) moves these records out of the logs and into the capture's `events.jsonl` in `telemetry.events` shape ([03 §2.5](03-contracts.md#25-telemetryevents--key-t_ns-entity-kind)): `kind` ∈ `deploy | config | scale | restart | k8s_event`, `source_system = k8s`. Only the app namespace counts. A Deployment record is a change when `generation > observedGeneration`, the first per (deployment, generation); its kind comes from the latest `managedFields` update (`f:image` → `deploy`, `restartedAt` → `restart`, a change of `replicas` alone → `scale`, else `config`). Events from the capture window become `k8s_event`, or `restart` for reasons `Killing`, `BackOff`, `OOMKilling` ([ADR 20261109-cl-lab-catalog-packager](adr/20261109-cl-lab-catalog-packager.md)).
 
 **Flag flips and Compose changes** (`otel` profile only; not built, §4) have no Kubernetes object. The orchestrator emits one OTLP log record per change to the Collector, with resource attribute `service.name = veyllab-orchestrator` and attributes `veyllab.change.kind`, `veyllab.change.entity`, `veyllab.change.detail` (canonical JSON). Flag keys are replaced by `sha256(flag_key)[:8]` so the change channel works but the name does not reveal the fault (`paymentFailure` would). The packager writes them to `events.jsonl` as `kind = flag | config | deploy`, `source_system = manual` (OQ-3).
 
@@ -304,7 +304,7 @@ The seed shuffles the grid once; `lab/make_plan.py` deals it round-robin to lapt
 - **Undo.** The variable is removed after export.
 - **Not built.** The image re-tag alternative: it needs a second image per service and adds nothing over a rolling restart.
 - **Names** are neutral on purpose (no "decoy" token).
-- **Answer key.** When a case has any planted change (decoy or F16 noise), `answer_key.decoy_changes_json` lists them all as `[{t_ns, entity, kind, is_true}]`. The root's own change is included with `is_true = true`: F11's CPU cut as `config`, F12's image as `deploy`. Otherwise the column stays null.
+- **Answer key.** When a case has any planted change (a decoy, the F16 spike, or a root that is itself a change), `answer_key.decoy_changes_json` lists them all as `[{t_ns, entity, kind, is_true}]`, with the kinds the packager gives the same changes in `events.jsonl`: a decoy as `config`, each F16 scale step as `scale`. The root's own change is always included with `is_true = true`, with or without decoys: F11's CPU cut as `config`, F12's image as `deploy`. An F11 or F12 case without decoys therefore has a one-row list (bench scores it `decoy_present = false`). Otherwise the column stays null.
 
 Real lab decoys complement bench's synthetic RCAEval-C decoys ([02 §6.4](02-architecture.md#64-causync--time-and-change)).
 
@@ -434,7 +434,8 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 | Online Boutique v0.10.7 | Apache-2.0 | LICENSE at tag v0.10.7 | recordings; vendored manifest in `code/` |
 | OpenTelemetry Demo 3.1.0 | Apache-2.0 | LICENSE at tag 3.1.0 | named in NOTICE; recordings only if otel cases exist |
 | Chaos Mesh 2.8.7 | Apache-2.0 | LICENSE at tag v2.8.7 | Helm values only |
-| OTel Collector contrib 0.164.0 | Apache-2.0 | LICENSE at tag v0.164.0 (and collector-releases v0.164.0) | Collector config only |
+| OTel Collector contrib 0.164.0 (`ob`) | Apache-2.0 | LICENSE at tag v0.164.0 (and collector-releases v0.164.0) | Collector config only |
+| OTel Collector contrib 0.159.0 (`otel`, the demo's pin) | Apache-2.0 | LICENSE at tag v0.159.0 (and collector-releases v0.159.0) | named in NOTICE only if otel cases exist |
 | Locust (inside OB's loadgenerator image) | MIT | LICENSE at the default branch; bundled version not checked | not redistributed |
 | k6 | AGPL-3.0 | — | not used by the lab |
 
@@ -467,6 +468,8 @@ This is the layout [engines/01 §`veyllab`](engines/01-infralume.md) expects, to
 ### 14.1 Live validation note, 2026-11-29 (`ob`, catalog completion)
 
 Goal: bring the `ob` profile up on the lead's laptop, run `x02-smoke.yaml` and `v1-live-smoke.yaml` (F03, F09 and an F16 spike, once each) with validation, then tear down. This is a lab check only; no number here feeds the paper.
+
+F03 runs at L2 (500 ms) in the smoke plan, and it may still fail validation (§8.2): redis writes `/data` only when it snapshots, so the cart SLI may not move (§6). For F03 the smoke check passes when the IOChaos applies on the `emptyDir`, its delete succeeds and the capture is packaged; a `validated = false` key for F03 is an expected outcome there, not a pipeline failure. F09 and the F16 spike are the checks of the SLI path.
 
 **Result: not run live. It is blocked on downloads that need the lead's go-ahead.** The laptop has none of the `ob` tooling or images, and the session that ran the check had no approval to download them:
 
