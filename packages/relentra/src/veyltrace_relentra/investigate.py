@@ -70,6 +70,8 @@ TEMPLATES: Final[tuple[str, ...]] = (
     "prompts/investigate_emit.md",
 )
 _NONE: Final = "(none)"
+#: The fewest turns a hypothesis needs: its pick and its emit (08 §3.3).
+_HYPOTHESIS_TURNS: Final = 2
 
 
 @dataclass(frozen=True)
@@ -338,6 +340,8 @@ class _Run:
             if len(picked) >= self.settings.brief.max_hypotheses or not remaining:
                 return "complete"
             hit = self.exhausted()
+            if hit is None and self.settings.max_turns - self.budget.turns < _HYPOTHESIS_TURNS:
+                hit = "budget_turns"  # a pick now could not be followed by its emit
             if hit is not None:
                 trace.state(hit)
                 return "budget_exhausted"

@@ -171,6 +171,18 @@ def test_the_turn_budget_forces_emit_on_the_last_turn(tmp_path: Path) -> None:
     assert "budget_turns" in _states(run_dir)
 
 
+def test_no_pick_is_spent_on_the_last_turn(tmp_path: Path) -> None:
+    run_dir = _run_dir(tmp_path)
+    service = _service(run_dir)
+    second = next(c.service for c in io.read_model("slate", run_dir, models.Slate).candidates[1:])
+    provider = _script([pick(service), pick(second)], [EMIT_NOW], [proposal(service)] * 2)
+    run_investigate(_ctx(run_dir, **{"relentra.budget.max_turns": 4}), provider)
+    assert [c.purpose for c in provider.calls] == [PURPOSE_PICK, PURPOSE_PROBE, PURPOSE_EMIT]
+    proposals = _proposals(run_dir)
+    assert proposals.status == "budget_exhausted" and len(proposals.proposals) == 1
+    assert _states(run_dir)[-2:] == ["budget_turns", "done"]
+
+
 @pytest.mark.parametrize(
     ("overrides", "reply", "state"),
     [
