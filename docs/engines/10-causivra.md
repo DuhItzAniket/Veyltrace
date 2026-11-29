@@ -1,6 +1,6 @@
 # 10 · Causivra — incident card under a claim checker, verdict receipt, and replay
 
-> Status: v0.1-draft · Lane: Explain · Master: [docs/02-architecture.md §6.10](../02-architecture.md#610-causivra--explanation-and-receipt) (also §2 P3–P4, §4 step 10, §5.2) · Contracts: [docs/03-contracts.md §10, §11, §12](../03-contracts.md#11-causivra-outputs) · Last updated: 2026-11-24
+> Status: v1.0: built (X-03 template card and playbooks; X-09 LLM narration under the claim checker, in-toto receipt, `veyltrace replay`); not in this release: receipt signing (§3.8 step 6), `replay --full` (§3.9) · Lane: Explain · Master: [docs/02-architecture.md §6.10](../02-architecture.md#610-causivra--explanation-and-receipt) (also §2 P3–P4, §4 step 10, §5.2) · Contracts: [docs/03-contracts.md §10, §11, §12](../03-contracts.md#11-causivra-outputs) · Last updated: 2026-11-29
 
 ---
 
