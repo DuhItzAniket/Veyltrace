@@ -207,3 +207,22 @@ def test_unknown_cases_are_usage_errors() -> None:
             ADAPTER.resolve(dataset, case, data_root())
     with pytest.raises(UsageError):
         ADAPTER.list_cases("live", data_root())
+
+
+@pytest.mark.parametrize(
+    "dataset", ["veyllab-x/../../y", "veyllab-../x", "veyllab-", "veyllab", "veyllab-OB", "veyllab-a\b"]
+)
+def test_a_dataset_that_is_not_a_slug_never_becomes_a_path(dataset: str) -> None:
+    """fnmatch's `*` also matches `/` and `..`; the adapter checks the slug itself (not only core)."""
+    with pytest.raises(UsageError):
+        ADAPTER.list_cases(dataset, data_root())
+    with pytest.raises(UsageError):
+        ADAPTER.resolve(dataset, CID, data_root())
+    with pytest.raises(UsageError):
+        veyllab.capture_dir(data_root(), dataset, CID)
+
+
+def test_capture_dir_rejects_a_capture_id_that_is_not_32_hex() -> None:
+    for capture_id in ("../" + CID, CID[:31], CID + "/x"):
+        with pytest.raises(UsageError):
+            veyllab.capture_dir(data_root(), DATASET, capture_id)

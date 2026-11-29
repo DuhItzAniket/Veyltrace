@@ -81,18 +81,29 @@ _CONVERT: Final[Mapping[str, Callable[[Any, Any], tuple[pa.Table, Mapping[str, i
     "metrics": otlp.metrics, "logs": otlp.logs, "spans": otlp.spans,
 }  # fmt: skip
 _CAPTURE_ID: Final = re.compile(r"[0-9a-f]{32}")  # 05 §9: 32 random hex characters
+#: `veyllab-<slug>`: the shape of core's dataset rule (make_context), checked here as well because
+#: the adapter can be called directly and the id becomes a folder name.
+_DATASET_ID: Final = re.compile(r"veyllab(?:-[a-z0-9]+)+")
 _SYSTEMS: Final[tuple[str, ...]] = get_args(System)
 _METRIC_KEY: Final = ("service", "component", "name", "t_ns")  # 03 §2.2
 
 
 def capture_dir(data_root: Path, dataset: str, capture_id: str) -> Path:
-    """`<data root>/veyllab/<dataset>/<capture_id>/`."""
+    """`<data root>/veyllab/<dataset>/<capture_id>/`; both parts are checked, so the path never
+    leaves `<data root>/veyllab/` (a `..` or `/` in either is a UsageError)."""
+    _check_dataset(dataset)
+    if _CAPTURE_ID.fullmatch(capture_id) is None:
+        raise UsageError(f"{capture_id!r} is not a 32-hex capture id (05 §9)")
     return Path(data_root) / ROOT_DIR / dataset / capture_id
 
 
 def _check_dataset(dataset: str) -> None:
-    if not any(fnmatchcase(dataset, pattern) for pattern in DATASETS):
-        raise UsageError(f"unknown VeylLab dataset {dataset!r}; expected one of {DATASETS}")
+    """A dataset id matches DATASETS and is a slug (core's dataset rule), because fnmatch's `*` also
+    matches `/` and `..` and the id becomes a folder name."""
+    if _DATASET_ID.fullmatch(dataset) is None or not any(
+        fnmatchcase(dataset, pattern) for pattern in DATASETS
+    ):
+        raise UsageError(f"unknown VeylLab dataset {dataset!r}; expected one of {DATASETS} as a slug")
 
 
 def _captures(data_root: Path, dataset: str) -> list[Path]:
