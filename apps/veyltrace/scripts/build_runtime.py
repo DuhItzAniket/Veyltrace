@@ -11,6 +11,11 @@ Writes `apps/veyltrace/src-tauri/resources/runtime-<triple>/` (gitignored):
   config/      the checkout's config/, byte for byte, so config hashes match a checkout's.
   BUILD.json   what was built: the code commit as core's `code_commit()` reports it (a bare sha
                only for a clean tree), the CPython archive and its sha256, every installed version.
+  THIRD_PARTY_NOTICES.txt
+               the licence texts the runtime redistributes: CPython's LICENSE.txt (with the
+               notices of the libraries CPython links) and, for every installed third-party
+               distribution, its name, version, declared licence and every licence file in its
+               dist-info. The build fails if a third-party distribution ships no licence text.
 
 and `apps/veyltrace/src-tauri/tauri.bundle.json`, the `tauri build --config` overlay that maps the
 runtime to `py/` and the console build to `console/` inside the bundle.
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata as md
 import json
 import os
 import shutil
@@ -115,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     compile_bytecode(python)
     smoke = run_smoke(python)
     copy_config(out / "config")
+    write_notices(out)
     write_build_json(out, target, commit, dirty, archive, smoke, shipped)
     write_bundle_config(target)
     summarize(out, started)
@@ -306,6 +313,78 @@ def copy_config(dest: Path) -> None:
         shutil.copyfile(source, target)
         if sha256(target) != sha256(source):
             raise SystemExit(f"error: {name} did not copy byte for byte")
+
+
+NOTICES = "THIRD_PARTY_NOTICES.txt"
+# Licence files a dist-info may carry besides those its License-File metadata names.
+LICENSE_PREFIXES = ("LICEN", "COPYING", "NOTICE", "AUTHORS")
+
+
+def write_notices(out: Path) -> None:
+    """Collect the licence texts the bundle redistributes into `<out>/THIRD_PARTY_NOTICES.txt`
+    (APP-18). Workspace packages are Veyltrace's own (the repository LICENSE, also included)."""
+    prefix = out / "python"
+    stdlib = prefix / "Lib" if os.name == "nt" else next((prefix / "lib").glob("python3.*"))
+    cpython = next((p for p in (prefix / "LICENSE.txt", stdlib / "LICENSE.txt") if p.is_file()), None)
+    if cpython is None:
+        raise SystemExit("error: the CPython archive has no LICENSE.txt")
+    rule = "=" * 78
+    parts = [
+        "Third-party notices for the Veyltrace engine runtime",
+        "",
+        "Veyltrace itself is licensed under the Apache License 2.0 (the LICENSE section below).",
+        "The runtime redistributes CPython and the Python distributions listed after it, each",
+        "under its own licence, reproduced here as shipped in its package metadata.",
+        "",
+        rule,
+        "Veyltrace (LICENSE)",
+        rule,
+        (ROOT / "LICENSE").read_text(encoding="utf-8"),
+        rule,
+        f"CPython {PYTHON_VERSION} (python-build-standalone {PBS_RELEASE}), LICENSE.txt",
+        rule,
+        cpython.read_text(encoding="utf-8", errors="replace"),
+    ]
+    missing: list[str] = []
+    included = 0
+    dists = md.distributions(path=[str(stdlib / "site-packages")])
+    for dist in sorted(dists, key=lambda d: d.metadata["Name"].lower()):
+        name, version = dist.metadata["Name"], dist.version
+        if name.lower().startswith("veyltrace"):
+            continue
+        texts = license_texts(dist)
+        if not texts:
+            missing.append(f"{name} {version}")
+            continue
+        declared = dist.metadata.get("License-Expression") or dist.metadata.get("License") or ""
+        declared = declared.strip().splitlines()[0] if declared.strip() else "see the text below"
+        parts += [rule, f"{name} {version} (licence: {declared})", rule]
+        included += 1
+        for rel, text in texts:
+            parts += [f"--- {rel}", text]
+    if missing:
+        raise SystemExit(f"error: no licence file in the metadata of {', '.join(missing)}")
+    body = "\n".join(p.rstrip("\n") for p in parts) + "\n"
+    (out / NOTICES).write_bytes(body.replace("\r\n", "\n").encode("utf-8"))
+    print(f"  {NOTICES}: Veyltrace, CPython and {included} third-party distributions")
+
+
+def license_texts(dist: md.Distribution) -> list[tuple[str, str]]:
+    """Every licence file in a distribution's dist-info, as (path inside dist-info, text)."""
+    files = dist.files or []
+    found: list[tuple[str, str]] = []
+    for entry in sorted(files, key=str):
+        parts = Path(str(entry)).parts
+        if not parts or not parts[0].endswith(".dist-info"):
+            continue
+        inner = Path(*parts[1:]) if len(parts) > 1 else Path()
+        top = inner.parts[0] if inner.parts else ""
+        if top != "licenses" and not top.upper().startswith(LICENSE_PREFIXES):
+            continue
+        path = Path(str(entry.locate()))
+        if path.is_file():
+            found.append((inner.as_posix(), path.read_text(encoding="utf-8", errors="replace")))
+    return found
 
 
 def write_build_json(

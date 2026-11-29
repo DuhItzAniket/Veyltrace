@@ -20,10 +20,10 @@ in `src-tauri/gen/android/`.
 
 | Step | What happens |
 |---|---|
-| Config | On first launch, and after an update, the bundled `config/` is copied byte for byte to `<app data>/config` (the old one is kept as `config.previous`). Core writes runs next to the config directory, so runs go to `<app data>/runs`, never into the install folder. Config hashes stay identical to a checkout's. |
+| Config | On first launch, and after an update, the bundled `config/` is copied byte for byte to `<app data>/config`. The old copy, with any edits, is moved to `config.previous-<old version>-<old commit>`, and no later update overwrites it. Core writes runs next to the config directory, so runs go to `<app data>/runs`, never into the install folder. Config hashes stay identical to a checkout's. |
 | Data root | `$VEYLTRACE_DATA` if you set it. Otherwise an existing `~/veyltrace-data`, shared with a checkout's CLI. Otherwise `<app data>/veyltrace-data`. |
 | Process | `python -I -X utf8 -B -m veyltrace_gateway --port P --console-dist <bundle>/console`, with `VEYLTRACE_CONFIG_DIR`, `VEYLTRACE_DATA`, `VEYLTRACE_CODE_COMMIT` (the build stamp) and `OMP/OPENBLAS/MKL/VECLIB_*_THREADS=1`, the same pins as the CLI. `-I` keeps a user's `PYTHONPATH` and site-packages out. |
-| Port | Free loopback port. The last one is reused when it is still free, so the console keeps its origin, and with it its saved theme and connection, from one launch to the next. |
+| Port | Free loopback port. The last one is reused when it is still free, so the console keeps its origin, and with it its saved theme and connection, from one launch to the next. With Listen on the local network on, the port is fixed: paired phones saved it, so if another program holds it the error window says so instead of moving to a new port. The port is tested on the address the engine binds (`0.0.0.0` on the network). |
 | Start | A splash window shows progress while the shell polls `/api/v1/health` (timeout 180 s). If the engine exits or never answers, an error window shows the reason, the last 120 lines of `logs/engine.log`, and buttons to try again, open the logs or quit. |
 | Lifetime | The engine runs in a Windows job object, or a Unix process group with a parent-death signal on Linux, so it dies with the app even if the app crashes. If it exits while the app is open, the error window says so. |
 | Windows | Single instance (a second launch focuses the first). The main window's size and position are remembered. Links to other sites open in the system browser. |
@@ -48,6 +48,17 @@ every API request needs the token. The app gives the token to its own console th
 console's connection key in localStorage. The token stays in memory and is never logged. Plain
 HTTP on a LAN can be sniffed: off a trusted network, use `tailscale serve` or a reverse proxy
 with TLS (docs/06 §3.6).
+
+On Windows, the first network bind makes Windows Firewall ask whether `python.exe` (in the
+install's `py\python\` folder) may accept connections. Allow it on private networks. If the
+prompt is dismissed or denied, the engine still starts but no phone gets an answer: allow
+`python.exe` under Windows Security > Firewall & network protection > Allow an app through
+firewall. The pairing window says the same.
+
+The phone app cannot scan the QR code itself yet (no camera permission, no barcode-scanner
+plugin; APP-06 phone scanning is not built). Scan it with the phone's camera app, copy the text,
+and paste it into the pairing field of the app's Connection screen, or type the address and
+token.
 
 ### AI
 
@@ -80,6 +91,11 @@ following:
   `unchecked-hash` pycs, so the app can run with `-B` and never writes into its install folder.
 - Copies `config/` and writes `BUILD.json` (commit, CPython archive and sha256, every installed
   version) and core's `_build_commit` stamp.
+- Writes `THIRD_PARTY_NOTICES.txt`: the repository LICENSE, CPython's `LICENSE.txt` (which
+  carries the notices of the libraries CPython links), and for every third-party wheel its name,
+  version, declared licence and each licence file in its dist-info. The build fails if a wheel
+  ships no licence file. It is installed as `py/THIRD_PARTY_NOTICES.txt`. Notices for the Rust
+  crates compiled into the shell executable are not collected yet.
 - Smoke-tests the result: imports, 10 engine entry points, no bench package.
 
 It also writes `src-tauri/tauri.bundle.json`, the `--config` overlay that maps the runtime to `py/`
@@ -92,10 +108,10 @@ target's own interpreter.
 | Platform | Where | Output | Status |
 |---|---|---|---|
 | Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. | built and tested here |
-| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL, CI) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg |
-| macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both, see [Building in CI](#building-in-ci) |
+| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg |
+| macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built or tested (no Mac here, and no CI job builds it) |
 | Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | built here; installed and tested on a phone (Android 15), see [Phone app](#phone-app) |
-| iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built here (no Mac); the `apps` workflow builds both |
+| iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built or tested (no Mac here, and no CI job builds it) |
 
 The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
 an unsigned, un-notarized app until it is opened with right-click > Open.
@@ -118,8 +134,12 @@ cargo test
 uv run python apps/veyltrace/scripts/smoke_bundle.py [--runtime <runtime folder or installed py/>]
 ```
 
-The script runs synth-01 with AI off through the bundled CLI, starts the bundled gateway and
-replays the run through the API (exit code 0 expected). It then runs the same case from the
+The script runs synth-01 with AI off through the bundled CLI, starts the bundled gateway with
+`--console-dist`, as the app does, checks that it serves the console at `/` and at a deep link,
+and replays the run through the API (exit code 0 expected). It runs `pair --json --host 0.0.0.0
+--port P`, as Engine > Pair a phone does, and checks the `url`, `token` and `pair` keys the app
+reads. These are the two gateway interfaces the Rust shell depends on, so a change to either
+fails here. It then runs the same case from the
 checkout and compares run ids and every output's sha256. The run ids, and `verdict.json`, which
 carries the run id, match only when the runtime reports the checkout's commit. Inside the
 checkout, git gives it that commit. An installed copy needs core to read the build stamp
@@ -139,7 +159,8 @@ CORS.
    `uv run python -m veyltrace_gateway pair` and then
    `uv run python -m veyltrace_gateway --host 0.0.0.0 --allow-lan`.
 2. On the phone: open Veyltrace, enter the engine address (`http://<computer's LAN IP>:<port>`)
-   and the token, or paste the pairing QR code's text into the pairing field, which fills in both.
+   and the token, or scan the pairing QR code with the phone's camera app and paste its text
+   into the pairing field, which fills in both. The app has no scanner of its own.
 
 The console stores the address and token under its connection key (`veyltrace.connection`) in the
 webview's localStorage, on that phone only. The token goes in an `Authorization` header, never in
@@ -153,12 +174,15 @@ a URL.
 - If the console build has its own Connection screen (its scripts contain the connection key), the
   console build is used as is. This is the normal case once the console's Connection screen is
   merged.
-- Otherwise it bundles the stand-in Connection screen in `shell/mobile/`. That page checks
-  `/api/v1/health`, then checks the token against `/api/v1/runs`, saves the connection under the
-  same key, and opens the console the gateway serves. It explains each failure in plain words
-  (no answer, wrong token, not a Veyltrace engine). It is a stopgap: a console served from the
-  gateway's own origin does not see the token saved in the app, so an older console there
-  answers 401. Build the app with a console that has its Connection screen.
+- Otherwise the script stops with exit code 1, because such a phone app cannot show runs.
+- Only with `--allow-fallback` (or `VEYLTRACE_MOBILE_ALLOW_FALLBACK=1`) does it bundle the
+  stand-in Connection screen in `shell/mobile/`, and it prints a warning. It is for test builds.
+  That page checks `/api/v1/health`, then checks the token against `/api/v1/runs`, and saves the
+  connection under the same key. It explains each failure in plain words (no answer, wrong token,
+  not a Veyltrace engine). It does not open the console the gateway serves, because that console
+  runs on the gateway's own origin, never sees the token saved in the app, and would answer
+  every request with 401. It says so and asks for an app built with the Connection screen. That
+  app runs on the same app origin, so it picks up the saved connection.
 
 `VEYLTRACE_MOBILE_CONSOLE=<dist>` (or `node scripts/mobile_web.mjs --console <dist>`) bundles
 another console build, for example one from a branch. `.mobile-web/MOBILE_WEB.json` records which
@@ -246,29 +270,15 @@ pnpm tauri ios build        # device; needs an Apple development team for signin
 ```
 
 Installing on a device needs an Apple team. TestFlight and the App Store need the paid Apple
-Developer Program and App Review. The `apps` workflow builds the simulator app and an unsigned
-archive, which proves the project compiles. To install it, sign it in Xcode (Organizer).
+Developer Program and App Review. The iOS project has not been built yet. To install a build,
+sign it in Xcode (Organizer).
 
-## Building in CI
+## No CI build
 
-`.github/workflows/apps.yml` builds every app on GitHub-hosted runners and uploads them as
-workflow artifacts (kept 30 days). It runs on manual dispatch (Actions > apps > Run workflow) and
-on a pushed `v*` tag. It never creates or publishes a release and needs no secrets.
-
-| Job | Runner | Artifacts |
-|---|---|---|
-| desktop (windows-x64) | windows-2025 | NSIS installer, `BUILD.json` |
-| desktop (linux-x64) | ubuntu-22.04 (glibc 2.35, the widest base a hosted runner gives) | `.deb`, `.AppImage`, `BUILD.json` |
-| desktop (macos-arm64) | macos-15 | `.dmg` (unsigned), `BUILD.json` |
-| desktop (macos-x64) | macos-15-intel | `.dmg` (unsigned), `BUILD.json` |
-| ios | macos-15 | simulator `.app` and unsigned `.xcarchive`, zipped |
-| android | ubuntu-24.04 | debug and unsigned release APKs, arm64 and x86_64 |
-
-Each desktop job builds the embedded engine on its own OS, bundles it, and runs
-`smoke_bundle.py`: synth-01 through the bundled CLI and gateway, checked output for output
-against the checkout. The workflow has not run yet, so the Mac, iOS and hosted-Linux jobs are
-untested. The `macos-15-intel` label is GitHub's last Intel image; if it is retired, drop that matrix
-row, since an Intel `.dmg` cannot be built on Apple silicon (pyarrow has no universal2 wheel).
+No GitHub Actions workflow builds the apps: the lead decided against Actions for the new parts
+of v1.0.0. Every installer is built by hand on its own platform with the commands above, and
+`smoke_bundle.py` is run on each one before it is attached to a release. The macOS and iOS
+builds therefore need a Mac and have not been made yet.
 
 ## Sizes (measured 2026-11-29, Windows x64, commit b3a36855)
 
@@ -289,7 +299,7 @@ Linux x64 (measured 2026-11-29 in WSL2 Ubuntu 24.04, commit 068fec8c):
 | Runtime folder (`runtime-x86_64-unknown-linux-gnu`) | 527.4 MB, 8,719 files (the Linux numpy, scipy and pyarrow wheels bundle their own BLAS and Arrow libraries); `build_runtime.py` 16 s with the uv cache warm |
 | `.deb` | 175.2 MiB; installed size 522,939 KiB |
 | `.AppImage` | 199.5 MiB |
-| Shell executable | 4.7 MB; needs glibc 2.39, the glibc of the build host. The CI job builds on Ubuntu 22.04 (glibc 2.35) so that the artifacts run on older systems. |
+| Shell executable | 4.7 MB; needs glibc 2.39, the glibc of the build host. Build release artifacts on Ubuntu 22.04 (glibc 2.35) so that they run on older systems. |
 
 Android arm64 (measured 2026-11-29 on Windows, Tauri CLI 2.12.6):
 
