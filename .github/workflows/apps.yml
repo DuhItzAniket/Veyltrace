@@ -1,0 +1,224 @@
+# Veyltrace apps (apps/veyltrace/README.md, "Building in CI"; #679). Builds every app the
+# repository can make without a signing identity and uploads them as workflow artifacts. It never
+# creates or publishes a release, signs nothing and needs no secrets.
+#
+#   desktop   Windows NSIS, Linux .deb + AppImage, macOS .app + .dmg for arm64 and x86_64. Two Mac
+#             builds, not one universal one: pyarrow ships no universal2 wheel (README, "Building").
+#             Each job builds the embedded engine on its own OS (build_runtime.py needs the target's
+#             interpreter), bundles it, then runs smoke_bundle.py: synth-01 through the bundled CLI
+#             and gateway, compared output for output with the checkout.
+#   ios       generates the Xcode project (gen/apple is not committed: it can only be generated on a
+#             Mac), builds the simulator app and an unsigned device archive (.xcarchive).
+#   android   debug APK (installable) and unsigned release APK for arm64 and x86_64 (emulator).
+#
+# The macOS and iOS builds are unsigned and not notarized: Gatekeeper blocks the .dmg until it is
+# opened with right-click > Open, and the archive installs nowhere until it is signed with an Apple
+# team. Manual dispatch, or a pushed v* tag; never on a PR, because the matrix takes about an hour.
+
+name: apps
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.12"
+  CI_UV_VERSION: "0.13.0" # as ci.yml: the uv that wrote uv.lock
+  NODE_VERSION: "24"
+  # linuxdeploy (AppImage) is itself an AppImage; runners have no FUSE.
+  APPIMAGE_EXTRACT_AND_RUN: "1"
+
+jobs:
+  desktop:
+    name: desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: linux-x64
+            # 22.04, not 24.04: the shell binary links the runner's glibc, so the older image
+            # gives the wider install base (glibc 2.35+; the engine wheels need only 2.28).
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+          - name: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - name: macos-x64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          enable-cache: true
+      - run: uv python install 3.12
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/veyltrace/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Rust (stable, preinstalled rustup)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "${{ matrix.target }}"
+      - name: Linux system libraries (Tauri 2 prerequisites)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            build-essential file patchelf libxdo-dev libssl-dev
+      - name: Workspace
+        run: uv sync --all-packages --frozen
+      - name: App dependencies
+        working-directory: apps/veyltrace
+        run: pnpm install --frozen-lockfile
+      - name: Embedded engine (build_runtime.py)
+        working-directory: apps/veyltrace
+        run: pnpm build-runtime --target "${{ matrix.target }}"
+      - name: Bundle
+        working-directory: apps/veyltrace
+        run: pnpm bundle --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+      - name: Smoke test (bundled CLI and gateway against the checkout)
+        run: uv run python apps/veyltrace/scripts/smoke_bundle.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyltrace-${{ matrix.name }}
+          path: |
+            apps/veyltrace/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            apps/veyltrace/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            apps/veyltrace/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            apps/veyltrace/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            apps/veyltrace/src-tauri/resources/runtime-${{ matrix.target }}/BUILD.json
+          if-no-files-found: error
+          retention-days: 30
+
+  ios:
+    name: ios (simulator + unsigned archive)
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/veyltrace
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/veyltrace/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Rust (stable, iOS targets)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - name: App dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate the Xcode project (merges src-tauri/Info.ios.plist)
+        run: pnpm tauri ios init --ci
+      - name: Web content (console build, or the stand-in Connection screen)
+        run: pnpm run console && pnpm run mobile-web
+      - name: Find the Xcode project and scheme
+        run: |
+          project=$(ls -d src-tauri/gen/apple/*.xcodeproj | head -n 1)
+          scheme=$(xcodebuild -list -json -project "$project" | python3 -c \
+            'import json,sys; print(next(s for s in json.load(sys.stdin)["project"]["schemes"] if s.endswith("_iOS")))')
+          echo "project $project, scheme $scheme"
+          echo "XC_PROJECT=$project" >> "$GITHUB_ENV"
+          echo "XC_SCHEME=$scheme" >> "$GITHUB_ENV"
+      # xcodebuild directly, with signing off: `tauri ios build` exports an .ipa, which needs a team.
+      # The project's build phase runs `tauri ios xcode-script`, which compiles the Rust library.
+      - name: Simulator app (no signing)
+        run: |
+          xcodebuild build -project "$XC_PROJECT" -scheme "$XC_SCHEME" -configuration debug \
+            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO ARCHS=arm64
+      - name: Unsigned device archive
+        run: |
+          xcodebuild archive -project "$XC_PROJECT" -scheme "$XC_SCHEME" -configuration release \
+            -sdk iphoneos -destination "generic/platform=iOS" -archivePath build/Veyltrace.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64
+      - name: Collect
+        run: |
+          mkdir -p out
+          app=$(find build/sim/Build/Products -path '*iphonesimulator*' -name '*.app' -type d | head -n 1)
+          test -n "$app" || { echo "no simulator .app found"; exit 1; }
+          ditto -c -k --keepParent "$app" out/Veyltrace-simulator.app.zip
+          ditto -c -k --keepParent build/Veyltrace.xcarchive out/Veyltrace-unsigned.xcarchive.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyltrace-ios
+          path: apps/veyltrace/out/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  android:
+    name: android (debug + unsigned release APK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/veyltrace
+    env:
+      NDK_VERSION: "28.2.13676358" # the NDK the committed gen/android was built with
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/veyltrace/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: JDK 21 and NDK (preinstalled SDK)
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Rust (stable, Android targets)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: App dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Debug APK
+        run: pnpm android --target aarch64,x86_64
+      - name: Release APK (unsigned)
+        run: pnpm android --release --target aarch64,x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyltrace-android
+          path: apps/veyltrace/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
