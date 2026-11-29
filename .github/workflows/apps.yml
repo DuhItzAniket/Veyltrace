@@ -123,7 +123,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate the Xcode project (merges src-tauri/Info.ios.plist)
         run: pnpm tauri ios init --ci
-      - name: Web content (console build, or the stand-in Connection screen)
+      - name: Web content (the console build, which has the Connection screen)
         run: pnpm run console && pnpm run mobile-web
       - name: Find the Xcode project and scheme
         run: |
