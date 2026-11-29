@@ -109,9 +109,9 @@ target's own interpreter.
 |---|---|---|---|
 | Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. | built and tested here |
 | Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg |
-| macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built or tested (no Mac here, and no CI job builds it) |
+| macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
 | Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | built here; installed and tested on a phone (Android 15), see [Phone app](#phone-app) |
-| iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built or tested (no Mac here, and no CI job builds it) |
+| iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built here (no Mac); the `apps` workflow builds both; not yet run or tested |
 
 The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
 an unsigned, un-notarized app until it is opened with right-click > Open.
@@ -273,12 +273,24 @@ Installing on a device needs an Apple team. TestFlight and the App Store need th
 Developer Program and App Review. The iOS project has not been built yet. To install a build,
 sign it in Xcode (Organizer).
 
-## No CI build
+## Building in CI
 
-No GitHub Actions workflow builds the apps: the lead decided against Actions for the new parts
-of v1.0.0. Every installer is built by hand on its own platform with the commands above, and
-`smoke_bundle.py` is run on each one before it is attached to a release. The macOS and iOS
-builds therefore need a Mac and have not been made yet.
+`.github/workflows/apps.yml` builds the Mac and iOS apps on GitHub's free macOS runners, as the
+user decided: Actions is used for builds only, and only for the apps that need a Mac. Windows,
+Linux and Android are built by hand on their own platform with the commands above. The workflow
+runs on manual dispatch (Actions > apps > Run workflow) and on a pushed `v*` tag, never on a pull
+request or a branch push. It uploads the builds as workflow artifacts (kept 30 days). It never
+creates or publishes a release, signs nothing and needs no secrets.
+
+| Job | Runner | Artifacts |
+|---|---|---|
+| macos (macos-arm64) | macos-15 | `.dmg` (unsigned), `BUILD.json` |
+| macos (macos-x64) | macos-15-intel | `.dmg` (unsigned), `BUILD.json` |
+| ios | macos-15 | simulator `.app` and unsigned `.xcarchive`, zipped |
+
+Each macos job builds the embedded engine on its runner, bundles it and runs `smoke_bundle.py`
+before it uploads. The workflow has not been run yet, so the macOS and iOS builds are untested.
+Attaching any build to a release is a separate, manual step.
 
 ## Sizes (measured 2026-11-29, Windows x64, commit b3a36855)
 
