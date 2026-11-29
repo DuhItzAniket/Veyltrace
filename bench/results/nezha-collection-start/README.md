@@ -12,7 +12,13 @@ Runs: the `veyltrace:off` run of each of the 101 cases of the committed `nezha-o
 manifest (oracle protocol, AI off). The experiment's run directories were no longer on disk, so
 the script ran steps infralume to anomara again from `${VEYLTRACE_DATA}` with the experiment's own
 overrides; every case read the same raw files as the frozen run (its `case_manifest.inputs` hash
-equals the manifest's `inputs_sha256`), and the engines are frozen at `results-v1`. Outcomes match
+equals the manifest's `inputs_sha256`), and the engines are frozen at `results-v1`. The config
+those steps read is checked too: `--regenerate` now first resolves `config/` as committed at the
+manifest's `code.commit` (it hashes to the manifest's `veyltrace:off` `config_sha256` for both
+datasets) and stops with exit 1 unless the `core`, `infralume`, `signalyth`, `anomara` and
+`causalith` sections of the current `config/` hash the same. The recorded rows were written before
+this check existed; it passes on the v1.0.0 work tree that added it, whose config differs from the
+frozen one only in the `causivra` section, which these steps do not read. Outcomes match
 `per_case.csv`: 96 `ok`, 5 `rejected` (`empty_window`, #514 finding 2). This is not bench output:
 no experiment YAML, no `summary.json`.
 

@@ -18,9 +18,12 @@ oracle protocol, AI off; the counted steps are the same for every method of the 
   anomara only, with the experiment's own overrides (`veyltrace_bench.runner.overrides_for`), from
   the data under `${VEYLTRACE_DATA}` (default `~/veyltrace-data`) into `--work` (a temporary
   directory by default). The engines are frozen at `results-v1` (code paths added since are off
-  by default), so these steps write what the frozen runs wrote. Each regenerated case must have
-  the manifest's `inputs_sha256`, so the same raw files were read; a case that does not is a
-  failure (exit 1).
+  by default), so these steps write what the frozen runs wrote. Two checks make that claim
+  checkable, and either failing is exit 1: before any run, `config/` at the manifest's
+  `code.commit` (read with `git archive`) must resolve to the manifest's `configs[].config_sha256`
+  for `veyltrace:off` per dataset, and the sections these steps read (`STEP_SECTIONS`) must hash
+  the same in the current `config/`; and each regenerated case must have the manifest's
+  `inputs_sha256`, so the same raw files were read.
 
 Columns (one row per case, sorted by dataset and case id): `run_outcome` and `reason`; `source`
 (`runs` or `regenerated`); counts of `robust_z` rows above threshold for log series
@@ -45,7 +48,9 @@ import csv
 import io as stdio
 import json
 import statistics
+import subprocess
 import sys
+import tarfile
 import tempfile
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -67,6 +72,9 @@ COLUMNS: Final = (
 #: Count columns summed per dataset in the JSON summary.
 COUNTS: Final = (*COLUMNS[5:12], "onset_fallback")
 TEMPLATE_PREFIX: Final = "tmpl:"  # Signalyth's template-count signals (02-signalyth §3)
+#: Config sections steps infralume..anomara read: their own, core's (the alert protocol) and
+#: causalith's (Anomara's entry-service rule, 03-anomara §3.8).
+STEP_SECTIONS: Final = ("anomara", "causalith", "core", "infralume", "signalyth")
 
 
 def repo_root() -> Path:
@@ -114,6 +122,54 @@ def manifest_cases(folder: Path) -> list[Case]:
         for r in runs
     ]
     return sorted(cases, key=lambda c: (c.dataset, c.case_id))
+
+
+def _frozen_config_dir(commit: str, into: Path) -> Path:
+    """`config/` as committed at `commit`, extracted under `into` (git archive, no checkout)."""
+    done = subprocess.run(
+        ["git", "-C", str(repo_root()), "archive", "--format=tar", commit, "config"],
+        capture_output=True, check=False,
+    )  # fmt: skip
+    if done.returncode != 0:
+        msg = f"git archive {commit} config failed: {done.stderr.decode(errors='replace').strip()}"
+        raise RuntimeError(msg)
+    with tarfile.open(fileobj=stdio.BytesIO(done.stdout)) as tar:
+        tar.extractall(into, filter="data")
+    return into / "config"
+
+
+def check_frozen_config(datasets: Sequence[str], into: Path) -> dict[str, object]:
+    """Check that regenerating uses the frozen run's config for the steps it re-runs.
+
+    Per dataset: `config/` at the manifest's commit, with the experiment's overrides, must hash to
+    the manifest's `veyltrace:off` config_sha256 (so the export is the locked config), and every
+    STEP_SECTIONS section must hash the same in the current config. Raises RuntimeError otherwise;
+    returns what was checked for the JSON summary.
+    """
+    from veyltrace_bench.experiment import load_experiment
+    from veyltrace_bench.runner import overrides_for
+    from veyltrace_core.config import config_sha256, resolve_config, section_sha256
+
+    manifest = json.loads((results_dir() / "manifest.json").read_text(encoding="utf-8"))
+    commit = str(manifest["code"]["commit"])
+    locked = {c["dataset"]: c["config_sha256"] for c in manifest["configs"] if c["method"] == METHOD}
+    exp = load_experiment(repo_root() / "bench" / "experiments" / f"{EXPERIMENT_ID}.yaml")
+    overrides = overrides_for(exp, next(m for m in exp.methods if m.id == METHOD))
+    frozen_dir = _frozen_config_dir(commit, into)
+    for dataset in sorted(set(datasets)):
+        frozen = resolve_config(overrides, config_dir=frozen_dir, dataset=dataset, ai_mode="off")
+        if config_sha256(frozen) != locked.get(dataset):
+            msg = f"{dataset}: config/ at {commit} does not hash to the manifest's config_sha256"
+            raise RuntimeError(msg)
+        current = resolve_config(overrides, dataset=dataset, ai_mode="off")
+        differ = [s for s in STEP_SECTIONS if section_sha256(frozen, s) != section_sha256(current, s)]
+        if differ:
+            msg = (
+                f"{dataset}: config sections {differ} differ from the frozen run's ({commit}); the "
+                "regenerated counts would not be the frozen run's"
+            )
+            raise RuntimeError(msg)
+    return {"commit": commit, "sections": list(STEP_SECTIONS), "config_sha256": dict(sorted(locked.items()))}
 
 
 def _seconds(t_ns: int | None, t_alert_ns: int) -> str:
@@ -275,10 +331,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ABSENT
     cases = manifest_cases(results_dir())
     out = args.out if args.out is not None else default_out()
+    frozen_config: dict[str, object] | None = None
     with tempfile.TemporaryDirectory(prefix="vt-nezha-") as tmp:
         work = args.work if args.work is not None else Path(tmp)
         jobs = [(c, args.runs_root, args.regenerate, work) for c in cases]
         try:
+            if args.regenerate:
+                frozen_config = check_frozen_config([c.dataset for c in cases], Path(tmp) / "frozen")
             if args.workers == 1:
                 rows = [_one(job) for job in jobs]
             else:
@@ -296,6 +355,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "method": METHOD,
         "code": code_state(repo_root()),
         "regenerated": sum(r["source"] == "regenerated" for r in rows),
+        "frozen_config_checked": frozen_config,
         "from_run_dirs": sum(r["source"] == "runs" for r in rows),
         "per_dataset": summarise(rows),
         "script": "bench/stats/veyltrace_stats/nezha_collection.py",

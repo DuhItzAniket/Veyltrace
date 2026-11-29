@@ -1,12 +1,17 @@
 """veyltrace_stats.nezha_collection (#514): the counts of one run directory, the CSV and summary
-shape, the committed manifest's case list, and the message when data is absent. Synthetic run
-directories only (the synth-01 fixtures); the real counts need the Nezha data."""
+shape, the committed manifest's case list, the message when data is absent, and the check that
+regeneration uses the frozen run's config. Synthetic run directories only (the synth-01 fixtures);
+the real counts need the Nezha data."""
 
 from __future__ import annotations
 
 import csv
 import io
+import json
+import shutil
+import subprocess
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -63,3 +68,34 @@ def test_absent_data_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert nc.main(["--runs-root", str(tmp_path)]) == nc.EXIT_ABSENT
     assert "no Nezha run directories" in capsys.readouterr().err
     assert not (tmp_path / "x.csv").exists()
+
+
+def _frozen_commit_or_skip() -> None:
+    commit = json.loads((nc.results_dir() / "manifest.json").read_text(encoding="utf-8"))["code"]["commit"]
+    known = subprocess.run(
+        ["git", "-C", str(nc.repo_root()), "cat-file", "-e", f"{commit}^{{commit}}"], check=False
+    )
+    if known.returncode != 0:
+        pytest.skip(f"the frozen commit {commit} is not in this clone (shallow?)")
+
+
+def test_the_frozen_config_check_passes_for_the_current_step_sections(tmp_path: Path) -> None:
+    _frozen_commit_or_skip()
+    checked = nc.check_frozen_config(["nezha-ob", "nezha-tt"], tmp_path)
+    assert checked["sections"] == list(nc.STEP_SECTIONS)
+    assert set(cast("dict[str, Any]", checked["config_sha256"])) == {"nezha-ob", "nezha-tt"}
+
+
+def test_a_changed_step_section_fails_the_frozen_config_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _frozen_commit_or_skip()
+    config = tmp_path / "config"
+    shutil.copytree(nc.repo_root() / "config", config)
+    path = config / "anomara.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "  bucket_s: 10\n" in text
+    path.write_bytes(text.replace("  bucket_s: 10\n", "  bucket_s: 20\n", 1).encode())
+    monkeypatch.setenv("VEYLTRACE_CONFIG_DIR", str(config))
+    with pytest.raises(RuntimeError, match=r"\['anomara'\] differ"):
+        nc.check_frozen_config(["nezha-ob"], tmp_path / "frozen")
