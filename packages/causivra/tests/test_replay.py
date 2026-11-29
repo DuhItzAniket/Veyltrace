@@ -294,6 +294,17 @@ def test_a_bad_signature_is_exit_3_and_a_bad_key_exit_4(copy: Path, tmp_path: Pa
     assert replay(copy / "receipt.json", public_key=tmp_path / "missing.pub").exit_code == ReplayExit.CONFIG
 
 
+def test_a_missing_signature_fails_when_a_public_key_is_given(copy: Path, tmp_path: Path) -> None:
+    """Final review of #679: deleting receipt.json.minisig must not pass `--public-key`."""
+    public = _sign_copy(copy, tmp_path)
+    (copy / "receipt.json.minisig").unlink()
+    report = replay(copy / "receipt.json", public_key=public)
+    assert report.exit_code == ReplayExit.INPUTS_CHANGED and report.checks[-1]["id"] == "R2"
+    assert "asks for a signed receipt" in report.checks[-1]["detail"]
+    assert main([str(copy / "receipt.json"), "--public-key", str(public)]) == ReplayExit.INPUTS_CHANGED
+    assert replay(copy / "receipt.json").exit_code == ReplayExit.OK  # no key asked for: "unsigned"
+
+
 def test_the_public_key_comes_from_the_verifiers_config(tmp_path: Path) -> None:
     config = tmp_path / "config"
     shutil.copytree(CONFIG, config)

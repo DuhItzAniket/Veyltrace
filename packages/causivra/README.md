@@ -36,7 +36,7 @@ Both sub-steps of step 10, and the replay command, belong to this package.
   - Create a key pair with `uv run python scripts/explain/receipt_keygen.py <dir>` or `minisign -G -W`.
 - **Replay** (`replay.py`, 10 §3.9):
   - R1–R9 with the fixed exit codes.
-  - R2 verifies a signature with `--public-key` or `causivra.signing.public_key_path`: a bad signature is 3, an unreadable key 4.
+  - R2 verifies a signature with `--public-key` or `causivra.signing.public_key_path`: a bad signature is 3, an unreadable key 4, and a missing signature is 3 when `--public-key` is given.
   - `--full` re-runs steps 0–4 with Infralume's convert cache bypassed. It compares `case_manifest.inputs` and every regenerated step 0–4 output with the record: a difference is 3, or environment drift when R5 found drift. Steps 5–10a then run on the regenerated files.
   - On exit 6 the R8 detail lists the differing card fields, narrative (`summary`, `narrator`) apart from deterministic.
 - **Config:** `config/causivra.yaml`:

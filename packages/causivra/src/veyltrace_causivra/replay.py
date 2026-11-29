@@ -133,11 +133,16 @@ def configured_public_key(config_dir: Path | None = None) -> Path | None:
 
 def _signature(receipt_path: Path, public_key: Path | None, report: Report) -> None:
     """R2: a present signature is verified when a public key is configured; a bad one is exit 3,
-    an unreadable public key or a malformed `causivra.signing` exit 4. Without a signature, or
+    an unreadable public key or a malformed `causivra.signing` exit 4. An explicit `public_key`
+    (`--public-key`) asks for a signed receipt, so a missing signature is exit 3 too: deleting the
+    `.minisig` must not pass a check the verifier asked for. Otherwise, without a signature or
     without a key, R2 only reports. The verifier's config is read only when a signature exists, so
     an unsigned receipt replays exactly as before signing existed (never reads config/)."""
     signature = receipt_path.with_name(receipt_path.name + MINISIG)
     if not signature.is_file():
+        if public_key is not None:
+            report.check("R2", False, f"no {signature.name}, but --public-key asks for a signed receipt")
+            raise _Stop(ReplayExit.INPUTS_CHANGED)
         report.check("R2", True, "unsigned")
         return
     if public_key is None:

@@ -64,7 +64,8 @@ Core's `env_keys("causivra")` now returns `("fetch", "signing")`. The subtree re
 |---|---|
 | A `.minisig` and a public key are present | Verify the key id, the signature and the trusted-comment signature. A bad signature is exit 3; an unreadable public key is exit 4. |
 | Signature present, no key configured | Report it and pass, as in v1.0. |
-| No signature | Report "unsigned" and pass. |
+| No signature, key given with `--public-key` | Fail R2 with exit 3: the verifier asked for a signed receipt (final review of #679). |
+| No signature otherwise | Report "unsigned" and pass. |
 
 - The key comes from `--public-key PATH`. Otherwise it is the verifying machine's `causivra.signing.public_key_path`, read from `$VEYLTRACE_CONFIG_DIR` or `config/` above the current directory; a relative path is resolved against the directory that holds `config/`.
 - This is the only key replay reads from `config/`. The analysis config always comes from the run's `config.lock.json`, which does not hold the signing subtree.
