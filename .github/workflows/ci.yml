@@ -203,7 +203,7 @@ jobs:
     needs: detect
     if: ${{ !cancelled() && needs.detect.outputs.python_jobs != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35  # v1.0.0 (#679) added about 300 tests; the job ran past 20 min on the PR
     steps:
       - uses: actions/checkout@v7
         with:
