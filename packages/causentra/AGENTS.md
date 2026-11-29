@@ -12,7 +12,7 @@ In: `slate`, `evidence` (incl. `claim_check` and `intervention` atoms), `proposa
 
 ## Package rules
 - The decision function, trial factors, margins and α are exactly [02 §6.9](../../docs/02-architecture.md); any change is an ADR on 02 first.
-- Calibration (q̂, τ_nf) arrives only through `ctx.config` from `config/calibration/<family>.json`; never open files yourself.
+- Calibration (q̂, τ_nf) arrives only through `ctx.config` from `config/calibration/<family>.json`; never open files yourself. No family file is committed: bench fits write them locally (REPRODUCE.md §2), and without one a run is uncalibrated.
 - Trials are registered under entry point group `veyltrace.trials`.
 - Proposals are data: decisions use only `claim_check` atoms and validation results, never `rationale`, `asks`, `cites` or the proposal's `fault_class`.
 - Verdict must be invariant to proposal and claim order (property test).

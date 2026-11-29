@@ -59,7 +59,14 @@ JSON_ARTIFACTS: Final[Mapping[str, str]] = {
     "receipt": "receipt",
     "run-manifest": "run_manifest",
     "onsets": "onsets",
+    # The run's locked config (03 §12.2), for display only: the console reads causentra.mandatory
+    # and trials.disabled to say "k of n mandatory trials passed" (06 §5.3 rule 3).
+    "config-lock": "config_lock",
 }
+#: Artifacts listed in OpenAPI without a response schema: config_lock's schema is the recursive
+#: JsonValue, which the API TypeScript renderer cannot name (gen_contracts.py). The console types it
+#: with the contract's own `ConfigLock` from contracts/generated/ts instead.
+_UNTYPED: Final = frozenset({"config_lock"})
 #: The rendered card (02 §4.1); Markdown, not a contract.
 CARD_MD: Final = "card.md"
 _JSON: Final = "application/json"
@@ -165,12 +172,13 @@ def run_router(settings: GatewaySettings, runs_root: Path, runner: JobRunner | N
     router = APIRouter()
     for segment, name in JSON_ARTIFACTS.items():
         model = cast(type[BaseModel], CONTRACTS[name].model)
+        content: dict[str, Any] = {"content": {_JSON: {}}}
         router.add_api_route(
             f"/runs/{{run_id}}/{segment}",
             _json_route(runs_root, name),
             methods=["GET"],
             response_class=Response,
-            responses={200: {"model": model, "content": {_JSON: {}}}},
+            responses={200: content if name in _UNTYPED else {"model": model, **content}},
             name=f"get_{name}",
         )
 

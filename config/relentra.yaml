@@ -60,3 +60,59 @@ sampler:
   max_tokens:
     # Output limit of a brief-mode call (08-relentra §4; a priori).
     brief: 1024
+
+# investigate: every key only investigate mode reads (08-relentra §3.3, §4). Core puts this subtree
+# into config.lock.json only when `mode` is investigate (config.py _MODE_GATED), so with the default
+# brief mode the lock, config_sha256 and run ids stay those of results-v1 (ADR 20261129-ak-v1-complete-scope).
+investigate:
+  # Tool calls per hypothesis before code forces the emit turn (08-relentra §3.3 N; a priori).
+  max_tool_calls_per_hypothesis: 3
+  # Output limit of one investigate turn (08-relentra §3.8; a priori).
+  max_tokens: 384
+  budget:
+    # LLM calls per run, every turn counted (02 §6.8).
+    max_turns: 12
+    # Prompt estimate plus the turn's max_tokens must fit (02 §6.8).
+    max_context_tokens: 16384
+    # Provider-reported tokens in + out per run (08-relentra §4; a priori).
+    max_tokens_total: 60000
+    # Sum of recorded call latency in ms, so replay decides alike (02 §6.8, §9 target).
+    max_wall_ms: 180000
+  tools:
+    # Rendered characters of one non-sql tool result; rows are cut from the end (08-relentra §3.3; a priori).
+    max_result_chars: 1200
+    # Characters of a log template shown by top_templates (08-relentra §3.3; a priori).
+    template_chars: 160
+    compare_windows:
+      # Series rows per call; "*" keeps the top ones by |z| (08-relentra §3.3; a priori).
+      max_rows: 8
+      # Normal consistency constant for MAD, as anomara.robust_z.mad_factor (03-anomara §3.2).
+      mad_factor: 1.4826
+      # Floor of the baseline scale so a flat baseline gives a finite z (a priori).
+      min_scale: 1.0e-9
+    neighbors:
+      # Callers and callees per call (08-relentra §3.3; a priori).
+      max_rows: 20
+    timeline:
+      # Changes, onsets and new templates per call (08-relentra §3.3; a priori).
+      max_rows: 20
+    top_templates:
+      # Templates per call, by incident minus baseline count (08-relentra §3.3; a priori).
+      k: 10
+    trace_paths:
+      # Paths per entity and nodes per path (08-relentra §3.3; a priori).
+      k: 3
+      max_nodes: 8
+    evidence:
+      # refs shown of one atom (08-relentra §3.3; a priori).
+      max_refs: 5
+    sql:
+      # Result caps of the read-only DuckDB tool (08-relentra §3.7; a priori).
+      max_rows: 50
+      max_cols: 16
+      max_cell_chars: 120
+      max_result_chars: 4000
+      # DuckDB memory limit of the tool connection (08-relentra §3.7, §8; a priori).
+      memory_limit: "512MB"
+      # Wall-clock safety net per query; a timeout is a recorded tool error (08-relentra §3.7; a priori).
+      timeout_ms: 5000

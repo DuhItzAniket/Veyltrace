@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ from veyltrace_contracts import models
 from veyltrace_core import io
 from veyltrace_core.adapters import TELEMETRY_CONTRACTS
 from veyltrace_core.config import data_root
-from veyltrace_core.errors import ConfigError
+from veyltrace_core.errors import CaseRejected, ConfigError
 from veyltrace_core.ids import case_id as make_case_id
 from veyltrace_core.testing import SYNTH_CASES, VARIANTS, assert_golden, golden_path, make_context
 from veyltrace_infralume import cache
@@ -91,6 +92,21 @@ def test_rcaeval_runs_through_the_cache(tmp_path: Path, hf_case: Path) -> None:
         "metrics/metrics.parquet",
         "traces/traces.parquet",
     ]
+
+
+def test_convert_cache_false_reads_the_raw_files_again(tmp_path: Path, hf_case: Path) -> None:
+    """`replay --full` (10 §3.9) re-hashes the raw inputs: the cache is neither read nor written."""
+    first = _rcaeval(tmp_path / "a")
+    entries = sorted((data_root() / CACHE_DIR / "re2-ob" / make_case_id(KEY)).iterdir())
+    cached = {p: p.read_bytes() for p in sorted(entries[0].iterdir())}
+    ctx = make_context("infralume", tmp_path / "b", case_id=make_case_id(KEY), dataset="re2-ob")
+    assert run(dataclasses.replace(ctx, convert_cache=False)).status == "ok"
+    assert {c: io.path_of(c, tmp_path / "b").read_bytes() for c in CONTRACTS} == first
+    assert {p: p.read_bytes() for p in sorted(entries[0].iterdir())} == cached
+    (hf_case / "metrics.parquet").unlink()  # the cache would still serve the case; the raw path cannot
+    with pytest.raises(CaseRejected, match="metrics file"):  # replay exit 3 (inputs missing)
+        run(dataclasses.replace(ctx, run_dir=tmp_path / "c", convert_cache=False))
+    assert _rcaeval(tmp_path / "d") == first
 
 
 def test_a_new_contract_minor_is_a_cache_miss(

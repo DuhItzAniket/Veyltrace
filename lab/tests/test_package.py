@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from vlab import package
 from vlab.package import Context, package_capture, service_of
 
 T0 = 1_800_000_000_000_000_000  # capture start, ns
@@ -128,6 +129,20 @@ def _write_capture(tmp: Path, extra_span_attrs: dict[str, str] | None = None) ->
             "".join(json.dumps(r) + "\n" for r in reqs), encoding="utf-8"
         )
     return cap
+
+
+def test_a_replica_change_alone_is_a_scale_event() -> None:
+    """kubectl scale (the F16 load spike) is `scale` in 03 §1, the label the answer key uses too."""
+    replicas = {"f:spec": {"f:replicas": {}}}
+    both = {"f:spec": {"f:replicas": {}, "f:template": {"f:spec": {"f:containers": {"f:env": {}}}}}}
+    kinds = [
+        (e or {}).get("kind")
+        for e in (
+            package._deployment_event(_deployment("loadgenerator", "veyllab-app", 3, 2, f), T0, CTX)  # pyright: ignore[reportPrivateUsage]  # the rule under test
+            for f in (replicas, both)
+        )
+    ]
+    assert kinds == ["scale", "config"]
 
 
 def test_scrubs_moves_change_records_and_writes_the_layout(tmp_path: Path) -> None:

@@ -1,0 +1,62 @@
+{
+ "code": {
+  "bench_dirty": false,
+  "commit": "7bc264e166cf413020aa02f3432b115e1a437d09",
+  "dirty": false
+ },
+ "experiment_id": "nezha-oracle-rq1-v1",
+ "from_run_dirs": 0,
+ "method": "veyltrace:off",
+ "per_dataset": {
+  "nezha-ob": {
+   "cases": 56,
+   "cases_with_silence": 4,
+   "cases_without_metric_anomaly": 51,
+   "median_per_case": {
+    "rz_logs": 53,
+    "rz_logs_log_rate": 10,
+    "rz_logs_tmpl": 43,
+    "rz_metrics": 0,
+    "rz_traces": 8,
+    "rz_traces_rps": 8
+   },
+   "ok": 55,
+   "totals": {
+    "onset_fallback": 47,
+    "rz_logs": 2827,
+    "rz_logs_log_rate": 539,
+    "rz_logs_tmpl": 2275,
+    "rz_metrics": 30,
+    "rz_traces": 449,
+    "rz_traces_rps": 449,
+    "silence_rows": 27
+   }
+  },
+  "nezha-tt": {
+   "cases": 45,
+   "cases_with_silence": 21,
+   "cases_without_metric_anomaly": 33,
+   "median_per_case": {
+    "rz_logs": 59,
+    "rz_logs_log_rate": 16,
+    "rz_logs_tmpl": 42,
+    "rz_metrics": 0,
+    "rz_traces": 11,
+    "rz_traces_rps": 11
+   },
+   "ok": 41,
+   "totals": {
+    "onset_fallback": 16,
+    "rz_logs": 2146,
+    "rz_logs_log_rate": 590,
+    "rz_logs_tmpl": 1554,
+    "rz_metrics": 227,
+    "rz_traces": 377,
+    "rz_traces_rps": 377,
+    "silence_rows": 98
+   }
+  }
+ },
+ "regenerated": 101,
+ "script": "bench/stats/veyltrace_stats/nezha_collection.py"
+}

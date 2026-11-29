@@ -1,0 +1,16 @@
+# F03's IOChaos (Chaos Mesh toda) moves the volume's original mount to a hidden folder next to it
+# before it mounts its FUSE layer there, so `/` must be writable; with upstream's
+# readOnlyRootFilesystem the injection fails with "Read-only file system (os error 30)" (live check,
+# 2026-11-29, 05 §14.1). Set in every case, not only F03's, so the pod spec gives the fault away
+# nowhere (05 §11). The other upstream securityContext fields are kept.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-cart
+spec:
+  template:
+    spec:
+      containers:
+        - name: redis
+          securityContext:
+            readOnlyRootFilesystem: false

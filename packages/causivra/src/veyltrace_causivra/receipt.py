@@ -8,28 +8,45 @@ in the run directory, written as canonical JSON, so two runs give the same bytes
 Refusals (10 §6): core's manifest must list `verdict.json`, `card.json`, `card.md` and, when the
 run has one, `agent_trace.jsonl` (its head goes into the receipt) with the hashes those files
 have now; the card must belong to this verdict; and the agent-trace chain must verify. Any
-failure stops the run before a receipt exists. Optional minisign signing is X-09.
+failure stops the run before a receipt exists.
+
+Signing (10 §3.8 step 6) is optional and off by default: with `causivra.signing.enabled`, the
+receipt bytes are signed with the minisign secret key named by `VEYLTRACE_MINISIGN_SECRET_KEY` into
+`receipt.json.minisig`. The `signing` subtree is environment, not lock config, and the signature is
+written after `receipt.json`, so a signed and an unsigned run have byte-identical artefacts. A
+missing or unusable key leaves the receipt unsigned with a warning (10 §6): signing never blocks a
+diagnosis.
 """
 
 from __future__ import annotations
 
-from typing import Any, Final
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final, cast
 
+from veyltrace_causivra.signing import SECRET_KEY_ENV, SIGNATURE_SUFFIX, SigningError, load_secret_key, sign
 from veyltrace_contracts import models
 from veyltrace_contracts.registry import CONTRACTS
-from veyltrace_core import io
+from veyltrace_core import io, textio
 from veyltrace_core.context import EngineResult, RunContext
-from veyltrace_core.errors import ContractValidationError
+from veyltrace_core.errors import ConfigError, ContractValidationError
 from veyltrace_core.hashing import sha256_file, verify_chain
+from veyltrace_core.log import get_logger
 
 __all__ = [
     "PREDICATE_TYPE",
     "REQUIRED_OUTPUTS",
+    "SIGNING_ENV_KEY",
     "STATEMENT_TYPE",
+    "SigningSettings",
     "build_receipt",
     "run_receipt",
     "trace_head",
 ]
+
+_log = get_logger(__name__)
 
 ENGINE: Final = "causivra"
 STATEMENT_TYPE: Final = "https://in-toto.io/Statement/v1"
@@ -38,6 +55,35 @@ CARD_MD: Final = "card.md"
 #: Outputs the manifest must list before the receipt may be written (10 §3.8 step 1).
 REQUIRED_OUTPUTS: Final = tuple(sorted((CONTRACTS["verdict"].path, CONTRACTS["card"].path, CARD_MD)))
 AGENT_TRACE: Final = CONTRACTS["agent_trace"].path
+#: ResolvedConfig.environment key of the `causivra.signing` subtree (kept out of the lock by core).
+SIGNING_ENV_KEY: Final = "causivra.signing"
+SIGNATURE_FILE: Final = CONTRACTS["receipt"].path + SIGNATURE_SUFFIX
+UNTRUSTED_COMMENT: Final = "veyltrace receipt signature"
+
+
+@dataclass(frozen=True)
+class SigningSettings:
+    """`causivra.signing` (10 §4): whether 10b signs, and the public key replay's R2 trusts."""
+
+    enabled: bool = False
+    public_key_path: str | None = None
+
+    @classmethod
+    def from_mapping(cls, raw: object, where: str = "causivra.signing") -> SigningSettings:
+        """Parse the subtree; absent means off. ConfigError on a wrong type or an unknown key."""
+        if raw is None:
+            return cls()
+        if not isinstance(raw, Mapping):
+            raise ConfigError(f"{where} must be a mapping, got {type(raw).__name__}")
+        body = cast("Mapping[str, object]", raw)
+        if unknown := sorted(set(body) - {"enabled", "public_key_path"}):
+            raise ConfigError(f"{where} has unknown keys {unknown}")
+        enabled, key_path = body.get("enabled", False), body.get("public_key_path")
+        if not isinstance(enabled, bool):
+            raise ConfigError(f"{where}.enabled must be true or false, got {enabled!r}")
+        if key_path is not None and (not isinstance(key_path, str) or not key_path):
+            raise ConfigError(f"{where}.public_key_path must be null or a non-empty path, got {key_path!r}")
+        return cls(enabled=enabled, public_key_path=key_path)
 
 
 def trace_head(ctx: RunContext) -> str | None:
@@ -86,8 +132,30 @@ def build_receipt(
     }
 
 
+def _sign(ctx: RunContext, receipt_path: Path) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """10 §3.8 step 6: (outputs, notes). Off unless `causivra.signing.enabled`."""
+    raw: object = ctx.resolved.environment.get(SIGNING_ENV_KEY) if ctx.resolved is not None else None
+    if not SigningSettings.from_mapping(raw).enabled:
+        return (), ()
+    key_file = os.environ.get(SECRET_KEY_ENV, "")
+    if not key_file:
+        note = f"receipt unsigned: signing is enabled but {SECRET_KEY_ENV} is not set"
+        _log.warning("causivra.signing.no_key", run_id=ctx.run_id, env=SECRET_KEY_ENV)
+        return (), (note,)
+    try:
+        key = load_secret_key(Path(key_file))
+    except (OSError, SigningError) as exc:
+        _log.warning("causivra.signing.bad_key", run_id=ctx.run_id, error=str(exc))
+        return (), (f"receipt unsigned: the key named by {SECRET_KEY_ENV} is unusable: {exc}",)
+    comment = f"file:{receipt_path.name}\thashed\trun_id:{ctx.run_id}"
+    text = sign(receipt_path.read_bytes(), key, trusted_comment=comment, untrusted_comment=UNTRUSTED_COMMENT)
+    target = ctx.run_dir / SIGNATURE_FILE
+    textio.write_bytes(target, text.encode("ascii"))
+    return ((SIGNATURE_FILE, sha256_file(target)),), (f"receipt signed with minisign key {key.key_id_hex}",)
+
+
 def run_receipt(ctx: RunContext) -> EngineResult:
-    """Write `receipt.json` (10 §3.8 steps 1–5)."""
+    """Write `receipt.json` (10 §3.8 steps 1–5) and, when enabled, its signature (step 6)."""
     manifest = ctx.read_model("run_manifest", models.RunManifest)
     _check_manifest(ctx, manifest)
     verdict = ctx.read_model("verdict", models.Verdict)
@@ -104,4 +172,6 @@ def run_receipt(ctx: RunContext) -> EngineResult:
         card.card_hash,
         trace_head(ctx),
     )
-    return EngineResult(engine=ENGINE, status="ok", outputs=(("receipt", ctx.write("receipt", receipt)),))
+    digest = ctx.write("receipt", receipt)
+    signed, notes = _sign(ctx, ctx.path("receipt"))
+    return EngineResult(engine=ENGINE, status="ok", outputs=(("receipt", digest), *signed), notes=notes)

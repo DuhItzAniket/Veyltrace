@@ -20,7 +20,7 @@ import pytest
 
 from veyltrace_contracts.models import CaseManifest, RunManifest
 from veyltrace_contracts.registry import CONTRACTS
-from veyltrace_core import plugins, textio
+from veyltrace_core import pipeline, plugins, textio
 from veyltrace_core.adapters import AlertDetection, TelemetryTables
 from veyltrace_core.canonical import canonical_json
 from veyltrace_core.context import AIManifest, EngineResult, RunContext, RunPlan
@@ -28,8 +28,10 @@ from veyltrace_core.errors import ConfigError, InputChanged, StepFailed, UsageEr
 from veyltrace_core.hashing import sha256_bytes, sha256_file
 from veyltrace_core.ids import case_id, is_code_commit
 from veyltrace_core.pipeline import (
+    BUILD_COMMIT_ENV,
     PARTIAL_SEPARATOR,
     StepEvent,
+    build_stamp,
     code_commit,
     env_info,
     execute,
@@ -464,8 +466,17 @@ def _git(repo: Path, *args: str) -> None:
     )
 
 
+@pytest.fixture
+def no_stamp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No build stamp: the env var unset and the stamp file pointed at a path that does not exist."""
+    monkeypatch.delenv(BUILD_COMMIT_ENV, raising=False)
+    missing = tmp_path / "no-stamp" / "_build_commit"
+    monkeypatch.setattr(pipeline, "BUILD_COMMIT_FILE", missing)
+    return missing
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
-def test_dirty_digest_rules(tmp_path: Path) -> None:
+def test_dirty_digest_rules(tmp_path: Path, no_stamp: Path) -> None:
     """Lead decision §2.9: which edits make a tree dirty, and that different edits differ."""
     repo = tmp_path / "repo"
     files = {
@@ -505,3 +516,76 @@ def test_dirty_digest_rules(tmp_path: Path) -> None:
     outside.mkdir()
     if not any((d / ".git").exists() for d in (outside, *outside.parents)):
         assert code_commit(outside) == ("unknown", True)
+
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (SHA, (SHA, False)),
+        (f"  {SHA}\n", (SHA, False)),
+        ("ab" * 32, ("ab" * 32, False)),  # SHA-256 object format
+        (f"{SHA}+dirty.0123456789ab", (f"{SHA}+dirty.0123456789ab", True)),
+        ("unknown", ("unknown", True)),
+        ("fixture", ("unknown", True)),  # golden-fixture placeholder, never a build
+        ("fixture+dirty.0123456789ab", ("unknown", True)),
+        ("main", ("unknown", True)),
+        (SHA.upper(), ("unknown", True)),
+        ("", ("unknown", True)),
+    ],
+)
+def test_build_stamp_from_env(
+    no_stamp: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected: tuple[str, bool]
+) -> None:
+    """APP-04: a bundled install reports its stamped commit; clean only if the stamp is clean."""
+    monkeypatch.setenv(BUILD_COMMIT_ENV, value)
+    assert build_stamp() == expected
+
+
+def test_build_stamp_from_file(no_stamp: Path) -> None:
+    assert build_stamp() == ("unknown", True)  # no env var, no file
+    no_stamp.parent.mkdir(parents=True)
+    no_stamp.write_bytes(f"{SHA}\n".encode())
+    assert build_stamp() == (SHA, False)
+    no_stamp.write_bytes(bytes([0xFF, 0xFE]))  # not ASCII
+    assert build_stamp() == ("unknown", True)
+
+
+def test_build_stamp_env_wins_over_file(no_stamp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    no_stamp.parent.mkdir(parents=True)
+    no_stamp.write_bytes(f"{SHA}\n".encode())
+    other = "f" * 40
+    monkeypatch.setenv(BUILD_COMMIT_ENV, other)
+    assert build_stamp() == (other, False)
+
+
+def test_code_commit_uses_the_stamp_only_outside_git(
+    tmp_path: Path, no_stamp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "plain"
+    outside.mkdir()
+    if any((d / ".git").exists() for d in (outside, *outside.parents)):
+        pytest.skip("tmp_path is inside a git work tree")
+    monkeypatch.setenv(BUILD_COMMIT_ENV, SHA)
+    assert code_commit(outside) == (SHA, False)
+    assert code_commit(outside, stamp=False) == ("unknown", True)  # what the stamp script reads
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_stamp_never_changes_a_git_checkout(
+    tmp_path: Path, no_stamp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside a checkout git wins: results-v1 runs keep their commit whatever the environment says."""
+    repo = tmp_path / "repo"
+    (repo / "packages").mkdir(parents=True)
+    (repo / "packages" / "a.py").write_bytes(b"a = 1\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    before = code_commit(repo)
+    monkeypatch.setenv(BUILD_COMMIT_ENV, SHA)
+    no_stamp.parent.mkdir(parents=True)
+    no_stamp.write_bytes(f"{SHA}\n".encode())
+    assert code_commit(repo) == before and before[0] != SHA and before[1] is False

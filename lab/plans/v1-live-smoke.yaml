@@ -1,0 +1,10 @@
+# v1.0 live smoke plan (05 §14 "Live validation"): one entry each for the new faults F03 and F09
+# and one F16 load spike on a 10-user F01 case, the shortest live check of the catalog completion.
+# F03 runs at L2 and may still fail validation (redis writes /data only on snapshots, 05 §14.1).
+profile: ob
+dataset: veyllab-ob
+seed: 20261129
+entries:
+  - {fault: F03, target: redis-cart, severity: L2}                      # IOChaos 500 ms on /data
+  - {fault: F09, target: frontend, severity: L1}                        # HTTP abort on /cart*
+  - {fault: F01, target: productcatalogservice, severity: L1, noise: true}  # F16: 30-user spike in the baseline

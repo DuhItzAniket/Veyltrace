@@ -1,0 +1,23 @@
+# Pinned versions of the `otel` profile (05 §2.3, §4; ADR docs/adr/20261129-ak-lab-otel-profile.md).
+# Image digests are pinned in compose.veyllab.yaml (`image:` lines); every capture records the
+# digests that actually ran.
+project: opentelemetry-demo   # Compose project name, passed with --project-name on every call
+collector_container: otel-collector   # container_name in the demo's compose.yaml
+frontend_url: http://127.0.0.1:8080/   # frontend-proxy (Envoy), published on loopback only
+demo:
+  version: 3.1.0
+  # Tag 3.1.0 resolves to this commit (GitHub refs API, 2026-11-29); `--vendor` refuses an
+  # archive whose git-archive comment names another commit.
+  commit: dedc0178918e260823323b8d95005a8cb924b007
+  archive_url: https://codeload.github.com/open-telemetry/opentelemetry-demo/tar.gz/refs/tags/3.1.0
+  # Only the files compose.yaml reads at run time (prebuilt images, nothing is built).
+  files:
+    - LICENSE
+    - .env
+    - compose.yaml
+    - otel-config.yml
+    - src/flagd/demo.flagd.json
+    - src/otel-collector/otelcol-config.yml
+    - src/postgresql/init.sql
+  rename:
+    .env: demo.env   # AGENTS.md §4.6: no `.env` in git; passed with --env-file

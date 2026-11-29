@@ -2,8 +2,8 @@
 
 AI-on runs need a `proposals.json` and an `agent_trace.jsonl` that are honest about what happened.
 No model was called, so `model` is null (03 §9.1) and no state machine ran, so the trace has no lines
-and the receipt's `agent_trace_head` is null. The reasons: `relentra.enabled = false`, an empty slate
-(08 §3.1 step 4), or `investigate` mode, which X-08 adds.
+and the receipt's `agent_trace_head` is null. The reasons: `relentra.enabled = false` or an empty
+slate (08 §3.1 step 4).
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ STUB_NOTE: Final = "stub: Relentra called no model"
 MODES: Final = ("brief", "investigate")
 REASON_DISABLED: Final = "relentra.enabled is false"
 REASON_EMPTY_SLATE: Final = "slate has no candidates (08 §3.1 step 4)"
-REASON_NOT_BUILT: Final = "investigate mode is not built yet (X-08)"
 
 
 @dataclass(frozen=True)
@@ -66,7 +65,8 @@ def skip_reason(settings: Settings, slate: models.Slate) -> str:
         return REASON_DISABLED
     if not slate.candidates:
         return REASON_EMPTY_SLATE
-    return REASON_NOT_BUILT
+    msg = "a run with Relentra enabled and a non-empty slate calls the model (api.run)"
+    raise ValueError(msg)
 
 
 def build_proposals(case_id: str, settings: Settings) -> dict[str, Any]:

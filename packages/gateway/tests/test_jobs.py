@@ -15,6 +15,7 @@ from veyltrace_core.errors import ConfigError
 from veyltrace_core.ids import case_id
 from veyltrace_core.testing import FIXTURE_CODE_COMMIT, repo_root
 from veyltrace_gateway import jobs
+from veyltrace_gateway.api_models import ReplayCardDiff
 from veyltrace_gateway.app import create_app
 from veyltrace_gateway.jobs import JobRunner
 from veyltrace_gateway.settings import settings_from
@@ -198,6 +199,10 @@ def test_job_settings_are_checked(dotted: str, value: object) -> None:
         settings_from(body)
 
 
+def _card(summary: str, title: str = "T") -> dict[str, object]:
+    return {"title": title, "summary": [{"text": summary, "cites": []}], "card_hash": f"{summary}{title}"}
+
+
 def test_replay_runs_the_causivra_command_on_the_receipt(
     setup: tuple[Any, JobRunner, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -208,14 +213,24 @@ def test_replay_runs_the_causivra_command_on_the_receipt(
     status, body = _call(app, "POST", f"/api/v1/runs/{rid}/replay")
     assert (status, json.loads(body)["error"]["code"]) == (404, "run_not_found")  # no receipt yet
     (run_dir / "receipt.json").write_text("{}\n", encoding="utf-8")  # finished: only the file counts
+    (run_dir / "card.json").write_bytes(json.dumps(_card("recorded")).encode())
     assert _call(app, "GET", f"/api/v1/runs/{rid}/replay")[0] == 404  # nothing requested yet
     monkeypatch.setattr(plugins, "names", lambda group: ())
     status, body = _call(app, "POST", f"/api/v1/runs/{rid}/replay")
     assert (status, json.loads(body)["error"]["code"]) == (503, "replay_unavailable")
     seen: list[list[str]] = []
+    hashes = {k: {"expected": "a", "actual": "a"} for k in ("verdict_hash", "agent_trace_head")}
+    written = {
+        "exit_code": 6, "checks": [{"id": "R8", "ok": False, "detail": "card_hash reproduced"}],
+        "env_drift": [], "first_divergence": None, "card_hash": {"expected": "a", "actual": "b"}, **hashes,
+    }  # fmt: skip
 
-    def fake_replay(argv: list[str]) -> int:
+    def fake_replay(argv: list[str]) -> int:  # Causivra's main: receipt --report FILE --keep DIR
         seen.append(argv)
+        assert argv[1::2] == ["--report", "--keep"]
+        Path(argv[2]).write_bytes(json.dumps(written).encode())
+        Path(argv[4]).mkdir()
+        (Path(argv[4]) / "card.json").write_bytes(json.dumps(_card("replayed")).encode())
         return 6  # only the card narrative differs (10 §3.9)
 
     monkeypatch.setattr(plugins, "names", lambda group: ("replay",))
@@ -231,6 +246,113 @@ def test_replay_runs_the_causivra_command_on_the_receipt(
         "exit_code": 6,
         "meaning": "narrative_mismatch",
         "error": None,
+        "checks": written["checks"],
+        "env_drift": [],
+        "first_divergence": None,
+        "verdict_hash": hashes["verdict_hash"],
+        "card_hash": {"expected": "a", "actual": "b"},
+        "agent_trace_head": hashes["agent_trace_head"],
+        "card_diff": {"narrative": ["summary"], "deterministic": []},
     }
-    assert seen == [[str(root / "synth" / CASE / rid / "receipt.json")]]
+    (receipt,) = {a[0] for a in seen}
+    assert receipt == str(root / "synth" / CASE / rid / "receipt.json")
+    assert not Path(seen[0][2]).parent.exists()  # the report and the kept re-run are deleted
     assert _call(app, "POST", "/api/v1/runs/fedcba9876543210/replay")[0] == 404
+
+
+def test_a_replay_without_a_readable_report_still_reports_its_exit_code(
+    setup: tuple[Any, JobRunner, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runner, root = setup
+    rid = "0123456789abcdef"
+    (root / "synth" / CASE / rid).mkdir(parents=True)
+    (root / "synth" / CASE / rid / "receipt.json").write_text("{}\n", encoding="utf-8")
+
+    def broken_report(argv: list[str]) -> int:
+        Path(argv[2]).write_bytes(b'{"checks": "no"}')
+        return 1
+
+    monkeypatch.setattr(plugins, "names", lambda group: ("replay",))
+    monkeypatch.setattr(plugins, "load_one", lambda group, name: broken_report)
+    _call(app, "POST", f"/api/v1/runs/{rid}/replay")
+    job = runner.replay(rid)
+    assert job is not None and job.finished.wait(WAIT_S)
+    report = json.loads(_call(app, "GET", f"/api/v1/runs/{rid}/replay")[1])
+    assert (report["exit_code"], report["meaning"], report["checks"], report["card_diff"]) == (
+        1,
+        "error",
+        [],
+        None,
+    )
+    assert report["error"] is not None and report["error"].startswith("unreadable replay report")
+
+
+def test_card_diff_splits_narrative_from_deterministic_fields(tmp_path: Path) -> None:
+    recorded, replayed = tmp_path / "a.json", tmp_path / "b.json"
+    recorded.write_bytes(json.dumps(_card("x")).encode())
+    replayed.write_bytes(json.dumps({**_card("y", title="U"), "narrator": {"path": "template"}}).encode())
+    assert jobs.card_diff(recorded, replayed) == ReplayCardDiff(
+        narrative=["narrator", "summary"], deterministic=["title"]
+    )
+    assert jobs.card_diff(recorded, recorded) is None  # same card_hash
+    assert jobs.card_diff(recorded, tmp_path / "missing.json") is None
+    with pytest.raises(ValueError, match="not a replay report"):
+        jobs.report_detail({"checks": []})
+
+
+def test_a_real_replay_of_a_finished_run_reports_every_check(setup: tuple[Any, JobRunner, Path]) -> None:
+    """End to end with Causivra's replay command (10 §3.9): a fresh AI-off synth run replays to 0."""
+    app, runner, _ = setup
+    rid = json.loads(
+        _call(app, "POST", "/api/v1/runs", {"dataset": "synth", "case_id": CASE, "ai_mode": "off"})[1]
+    )["run_id"]
+    job = runner.get(rid)
+    assert job is not None and job.finished.wait(WAIT_S) and job.state == "done", job and job.error
+    assert _call(app, "POST", f"/api/v1/runs/{rid}/replay")[0] == 202
+    replay = runner.replay(rid)
+    assert replay is not None and replay.finished.wait(WAIT_S)
+    report = json.loads(_call(app, "GET", f"/api/v1/runs/{rid}/replay")[1])
+    assert (report["exit_code"], report["meaning"], report["error"]) == (0, "ok", None), report
+    assert [c["id"] for c in report["checks"]][:2] == ["R1", "R2"] and all(c["ok"] for c in report["checks"])
+    assert report["first_divergence"] is None and report["card_diff"] is None
+    card = report["card_hash"]
+    assert card["expected"] == card["actual"] and card["expected"] is not None
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        '{"checks": [{"id": "R1", "ok": tr',  # truncated
+        "[1, 2]",  # not an object
+        json.dumps({"checks": [{"id": "R1"}], "env_drift": "x", "first_divergence": 3}),  # bad fields
+    ],
+)
+def test_a_malformed_replay_report_still_finishes_the_job(
+    setup: tuple[Any, JobRunner, Path], monkeypatch: pytest.MonkeyPatch, written: str
+) -> None:
+    """A report Causivra could not finish never strands the job in "running" (#679 s7 review)."""
+    app, runner, root = setup
+    rid = "0123456789abcded"
+    run_dir = root / "synth" / CASE / rid
+    run_dir.mkdir(parents=True)
+    (run_dir / "receipt.json").write_text("{}\n", encoding="utf-8")
+
+    def broken_replay(argv: list[str]) -> int:
+        Path(argv[argv.index("--report") + 1]).write_text(written, encoding="utf-8")
+        return 2
+
+    monkeypatch.setattr(plugins, "names", lambda group: ("replay",))
+    monkeypatch.setattr(plugins, "load_one", lambda group, name: broken_replay)
+    assert _call(app, "POST", f"/api/v1/runs/{rid}/replay")[0] == 202
+    job = runner.replay(rid)
+    assert job is not None and job.finished.wait(WAIT_S)
+    status, body = _call(app, "GET", f"/api/v1/runs/{rid}/replay")
+    report = json.loads(body)
+    assert (status, report["state"], report["exit_code"], report["meaning"]) == (
+        200,
+        "done",
+        2,
+        "hash_mismatch",
+    )
+    assert (report["checks"], report["env_drift"], report["first_divergence"]) == ([], [], None)
+    assert report["error"] is not None and report["error"].startswith("unreadable replay report")

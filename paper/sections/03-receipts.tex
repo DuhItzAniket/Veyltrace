@@ -14,7 +14,8 @@ In replay mode the proposer reads the cassette and fails on any call that was no
 
 \paragraph{The receipt}
 At the end of a run, a \emph{receipt} binds the run manifest (hashes of the inputs, the configuration, the code commit, the lock file of the Python environment, the model weights, the prompts and schemas, and the calibration file) to the head hash of the trace and to \code{verdict_hash}.
-It is wrapped as an in-toto Statement~\cite{intoto}, whose subjects are matched by digest; we found no precedent for using this supply-chain format for inference receipts, and the receipt can be signed locally.
+It is wrapped as an in-toto Statement~\cite{intoto}, whose subjects are matched by digest; we found no precedent for using this supply-chain format for inference receipts.
+Release v1.0.0 can also sign the receipt locally in the minisign format, off by default and outside every hash; no receipt of the results runs is signed.
 
 \paragraph{Replay tiers}
 \emph{Tier~1} replay re-hashes the stored outputs of the deterministic steps up to the graph, the resolved configuration, the calibration file and the cassette, then re-runs evidence, slate, proposer (from the cassette), claim pass, verdict and card, and compares every hash; a full mode re-runs the whole pipeline from the raw inputs.

@@ -64,7 +64,7 @@ def test_health_envelope() -> None:
     assert status == 200
     health = json.loads(body)
     assert set(health) == {"status", "version", "code_commit", "ai", "live"}
-    assert health["status"] == "ok" and health["version"] == "0.1.0"
+    assert health["status"] == "ok" and health["version"] == "1.0.0"
     llm = load_section_file("llm", config_dir=CONFIG)  # so a model change in config needs no test edit
     assert health["ai"] == {
         "default_mode": "off",

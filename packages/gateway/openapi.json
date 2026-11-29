@@ -1640,7 +1640,7 @@
       },
       "Health": {
         "additionalProperties": false,
-        "description": "`GET /api/v1/health` (06 §3.2).",
+        "description": "`GET /api/v1/health` (06 §3.2). `degraded` when the LLM runtime is unreachable: AI-off runs\nand replays still work, AI-on (`record`) runs would not.",
         "properties": {
           "ai": {
             "$ref": "#/components/schemas/HealthAI"
@@ -1677,7 +1677,7 @@
       },
       "HealthAI": {
         "additionalProperties": false,
-        "description": "AI defaults the console shows. `reachable` is null until the provider probe exists (X-04).",
+        "description": "AI defaults the console shows. `reachable`: the LLM runtime answered the health probe\n(`veyltrace_gateway.probe`); null before its first answer, with `api.health_probe: false` and\nfor the `fake` provider.",
         "properties": {
           "default_mode": {
             "enum": [
@@ -1827,6 +1827,88 @@
         "title": "LiveRequest",
         "type": "object"
       },
+      "LiveSeries": {
+        "additionalProperties": false,
+        "description": "`GET /live/series` (06 §3.4): recent RED series of the buffer, display only. `latency` and\n`errors` are Anomara's entry-service SLIs, the series the watcher's `detect_alert` judges;\n`span_rate` is a plain count of the service's spans per bucket, per second. `entry_services`\nare the services the shared entry rule picks.",
+        "properties": {
+          "bucket_s": {
+            "title": "Bucket S",
+            "type": "integer"
+          },
+          "entry_services": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entry Services",
+            "type": "array"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/LiveSeriesLine"
+            },
+            "title": "Series",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bucket_s",
+          "entry_services",
+          "series"
+        ],
+        "title": "LiveSeries",
+        "type": "object"
+      },
+      "LiveSeriesLine": {
+        "additionalProperties": false,
+        "description": "One display series of `GET /live/series` (06 §3.4): bucket starts (ns, data time) and\nvalues, at most `api.series_max_points` of them. `signal` is the RED letter (`latency`,\n`errors`, `span_rate`); `sli` names the series behind it (`latency_p99`, `error_rate`, a\nmetric name when the buffer has no spans, or `span_rate`).",
+        "properties": {
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "signal": {
+            "enum": [
+              "latency",
+              "errors",
+              "span_rate"
+            ],
+            "title": "Signal",
+            "type": "string"
+          },
+          "sli": {
+            "title": "Sli",
+            "type": "string"
+          },
+          "t_ns": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "T Ns",
+            "type": "array"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Value",
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "signal",
+          "sli",
+          "unit",
+          "t_ns",
+          "value"
+        ],
+        "title": "LiveSeriesLine",
+        "type": "object"
+      },
       "LiveSnapshot": {
         "additionalProperties": false,
         "description": "`POST /live/snapshot` (06 §3.4): the content-derived id of the snapshot written.",
@@ -1844,7 +1926,7 @@
       },
       "LiveStatus": {
         "additionalProperties": false,
-        "description": "`live_status` (06 §3.4) without the watcher fields: the alert watcher is cut to v1.1\n(#227), so its state and last alert time arrive with it. Rows and bytes are per source;\ndata times are ns; `requests` counts the receiver's accepted, duplicate and rejected bodies,\n`dropped` the batches the buffer refused by reason, and `scrub` the converter's counters.",
+        "description": "`live_status` (06 §3.4). Rows and bytes are per source; data times are ns; `requests`\ncounts the receiver's accepted, duplicate and rejected bodies, `dropped` the batches the buffer\nrefused by reason, `scrub` the converter's counters, and `watcher` the alert watcher's state.",
         "properties": {
           "bytes": {
             "additionalProperties": {
@@ -1931,6 +2013,9 @@
             },
             "title": "Snapshots",
             "type": "array"
+          },
+          "watcher": {
+            "$ref": "#/components/schemas/LiveWatcher"
           }
         },
         "required": [
@@ -1944,9 +2029,103 @@
           "dropped",
           "scrub",
           "snapshots",
-          "run_ids"
+          "run_ids",
+          "watcher"
         ],
         "title": "LiveStatus",
+        "type": "object"
+      },
+      "LiveWatcher": {
+        "additionalProperties": false,
+        "description": "The alert watcher's state in `live_status` (06 §3.4). `off`: not running (`live.enabled`\nfalse, or an app built without it); `watching`: calling `detect_alert` every `interval_s`;\n`settling`: an alert fired at `pending_trigger_ns` (the breach start, data time) and the\nsnapshot waits for `settle_s` of data after it. `last_alert_ns` is the breach start of the\nlast alert fired, `alerts` how many fired and `checks` how many `detect_alert` calls ran since\nstart; `last_check_ms` is the last call's wall time (06 OQ-5) and `last_error` the last\nfailure (a detector exception, a snapshot conflict, a missing adapter), else null.",
+        "properties": {
+          "alerts": {
+            "title": "Alerts",
+            "type": "integer"
+          },
+          "checks": {
+            "title": "Checks",
+            "type": "integer"
+          },
+          "cooldown_s": {
+            "title": "Cooldown S",
+            "type": "integer"
+          },
+          "interval_s": {
+            "title": "Interval S",
+            "type": "integer"
+          },
+          "last_alert_ns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Alert Ns"
+          },
+          "last_check_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check Ms"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "pending_trigger_ns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Trigger Ns"
+          },
+          "settle_s": {
+            "title": "Settle S",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "off",
+              "watching",
+              "settling"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "interval_s",
+          "cooldown_s",
+          "settle_s",
+          "last_alert_ns",
+          "pending_trigger_ns",
+          "alerts",
+          "checks",
+          "last_check_ms",
+          "last_error"
+        ],
+        "title": "LiveWatcher",
         "type": "object"
       },
       "Onsets": {
@@ -2417,10 +2596,139 @@
         "title": "ReceiptSubject",
         "type": "object"
       },
+      "ReplayCardDiff": {
+        "additionalProperties": false,
+        "description": "Top-level card fields (03 §11.1) whose replayed value differs from the run's card, sorted\nand split: `narrative` is the prose and how it was made (`summary`, `narrator`), which a\nmodel may change; `deterministic` is everything else, and a change there means template or\nplaybook code changed (10 §3.9 \"Narrative-only mismatch\"). `card_hash` is not listed.",
+        "properties": {
+          "deterministic": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deterministic",
+            "type": "array"
+          },
+          "narrative": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Narrative",
+            "type": "array"
+          }
+        },
+        "required": [
+          "narrative",
+          "deterministic"
+        ],
+        "title": "ReplayCardDiff",
+        "type": "object"
+      },
+      "ReplayCheck": {
+        "additionalProperties": false,
+        "description": "One replay check of Causivra's report (10 §3.9 R1-R9), in the order it ran.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ok",
+          "detail"
+        ],
+        "title": "ReplayCheck",
+        "type": "object"
+      },
+      "ReplayHash": {
+        "additionalProperties": false,
+        "description": "A hash the receipt records (`expected`) and the replay recomputed (`actual`); null when the\nreplay stopped before it, or the run has no such hash (no agent trace with AI off).",
+        "properties": {
+          "actual": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected"
+          }
+        },
+        "required": [
+          "expected",
+          "actual"
+        ],
+        "title": "ReplayHash",
+        "type": "object"
+      },
       "ReplayReport": {
         "additionalProperties": false,
-        "description": "`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning\n(`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch).",
+        "description": "`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning\n(`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch), and\nthe detail of Causivra's report once it finished: the checks, environment drift, the first\ndivergent artifact and the three hashes. The lists are empty and the rest null until then,\nor when the command wrote no report. `card_diff` is the gateway's comparison of the replayed\ncard with the run's card, present when both cards exist and their hashes differ.",
         "properties": {
+          "agent_trace_head": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayHash"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "card_diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayCardDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "card_hash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayHash"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "env_drift": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Env Drift",
+            "type": "array"
+          },
           "error": {
             "anyOf": [
               {
@@ -2442,6 +2750,17 @@
               }
             ],
             "title": "Exit Code"
+          },
+          "first_divergence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Divergence"
           },
           "meaning": {
             "anyOf": [
@@ -2467,6 +2786,16 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "verdict_hash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayHash"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2474,7 +2803,14 @@
           "state",
           "exit_code",
           "meaning",
-          "error"
+          "error",
+          "checks",
+          "env_drift",
+          "first_divergence",
+          "verdict_hash",
+          "card_hash",
+          "agent_trace_head",
+          "card_diff"
         ],
         "title": "ReplayReport",
         "type": "object"
@@ -3825,7 +4161,7 @@
   },
   "info": {
     "title": "Veyltrace gateway",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3876,6 +4212,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -3955,6 +4301,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4016,6 +4372,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -4110,6 +4476,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4154,6 +4530,181 @@
         "summary": "Post Diagnose"
       }
     },
+    "/api/v1/live/events": {
+      "get": {
+        "operationId": "get_events_api_v1_live_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "alert_fired, snapshot_written and run_progress events with increasing ids"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Events"
+      }
+    },
+    "/api/v1/live/series": {
+      "get": {
+        "operationId": "get_series_api_v1_live_series_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Service"
+            }
+          },
+          {
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "latency",
+                    "errors",
+                    "span_rate"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Signal"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveSeries"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Series"
+      }
+    },
     "/api/v1/live/snapshot": {
       "post": {
         "operationId": "post_snapshot_api_v1_live_snapshot_post",
@@ -4184,6 +4735,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -4242,6 +4803,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -4339,6 +4910,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4396,15 +4977,34 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                }
+              }
+            },
             "description": "the run already exists"
           },
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "queued, or already queued or running"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -4475,6 +5075,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4543,6 +5153,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -4613,6 +5233,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4682,6 +5312,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4746,6 +5386,16 @@
               "text/markdown": {}
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -4820,6 +5470,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4864,6 +5524,81 @@
         "summary": "Get Changes"
       }
     },
+    "/api/v1/runs/{run_id}/config-lock": {
+      "get": {
+        "operationId": "get_config_lock_api_v1_runs__run_id__config_lock_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Config Lock"
+      }
+    },
     "/api/v1/runs/{run_id}/events": {
       "get": {
         "operationId": "run_events_api_v1_runs__run_id__events_get",
@@ -4880,7 +5615,24 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response"
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "step events"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -5022,6 +5774,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5100,6 +5862,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5168,6 +5940,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -5238,6 +6020,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5306,6 +6098,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -5376,6 +6178,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5445,6 +6257,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5511,6 +6333,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -5580,6 +6412,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {
@@ -5686,6 +6528,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5755,6 +6607,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5823,6 +6685,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "404": {
             "content": {

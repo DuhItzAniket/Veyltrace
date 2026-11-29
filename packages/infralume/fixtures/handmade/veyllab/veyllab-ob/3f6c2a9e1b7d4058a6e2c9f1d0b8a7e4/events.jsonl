@@ -1,0 +1,2 @@
+{"actor":null,"detail_json":"{\"fields\":[\"image\"],\"generation\":3,\"manager\":\"kubectl\"}","entity":"cartservice","kind":"deploy","source_system":"k8s","t_ns":1764000000001000000}
+{"actor":null,"detail_json":"{\"message\":\"PodChaos applied\",\"reason\":\"Applied\"}","entity":"cartservice","kind":"k8s_event","source_system":"k8s","t_ns":1764000000002000000}

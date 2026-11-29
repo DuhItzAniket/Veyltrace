@@ -277,6 +277,15 @@ def sync_project(number: int, owner: str, tasks: list[Task], open_prs: set[int])
     return changed
 
 
+def write_stdout(text: str) -> None:
+    """Write the report to stdout as UTF-8 bytes. The report has emoji and arrows, which a
+    Windows console's code page (cp1252) cannot encode, so `sys.stdout.write` would raise
+    UnicodeEncodeError unless PYTHONUTF8=1 is set."""
+    sys.stdout.flush()
+    sys.stdout.buffer.write(text.encode("utf-8"))
+    sys.stdout.buffer.flush()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Write the Veyltrace status report (roadmap, issues, PR stacks)."
@@ -296,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     main_sha = gh("api", "repos/{owner}/{repo}/commits/main", "-q", ".sha").strip()
     report = render(tasks, prs, main_sha, worked)
     if args.out == "-":
-        sys.stdout.write(report)
+        write_stdout(report)
     elif args.out:
         Path(args.out).write_text(report, encoding="utf-8")
     if args.issue:

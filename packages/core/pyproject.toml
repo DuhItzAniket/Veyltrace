@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veyltrace-core"
-version = "0.1.0"
+version = "1.0.0"
 description = "Veyltrace core: hashing, IDs, rng, config, contract I/O, run context, pipeline and CLI."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -39,6 +39,9 @@ veyltrace-contracts = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/veyltrace_core"]
+# The build stamp `scripts/stamp_build_commit.py` writes for a bundled app is git-ignored (it must not
+# dirty the tree), so hatch would leave it out; `artifacts` ships it when present (pipeline.build_stamp).
+artifacts = ["src/veyltrace_core/_build_commit"]
 
 # Extra third-party imports core may use beyond the global rules, checked by tests/test_isolation.py
 # (M0 lead decision 2026-11-06). The lead's global deny-list always wins.

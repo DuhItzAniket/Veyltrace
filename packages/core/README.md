@@ -104,7 +104,7 @@ find_config_dir(start=None) -> Path                  # $VEYLTRACE_CONFIG_DIR, el
   - The value keeps the base type (an int may widen to a float) and replaces the old value whole.
 - **`ResolvedConfig`** offers `.sections`, `.calibration`, `.environment`, `.lock_bytes()`, `.engine(name)`, `.with_overrides(...)`, `ResolvedConfig.from_lock(path)` and `.from_lock_bytes(data)`.
   - The lock is lossless: it rejects NaN, ±inf and floats that are not exact at 9 decimals.
-  - The lock is machine-independent: it excludes `core.paths` and every `fetch` subtree at any depth. Any lock-bound string that is an absolute path (`/x`, `~/x`, `C:/x`, UNC) or a URL with credentials is a `ConfigError`.
+  - The lock is machine-independent: it excludes `core.paths`, `causivra.signing` (receipt signing, 10 §3.8) and every `fetch` subtree at any depth. Any lock-bound string that is an absolute path (`/x`, `~/x`, `C:/x`, UNC) or a URL with credentials is a `ConfigError`.
   - Path-valued keys (`*_path`, `*_dir`) must be relative POSIX paths.
   - `ai_mode` is a run parameter, not a config key (D-3).
 - **`EngineConfig`** (`ctx.config`) is a read-only `Mapping` over the engine's own section, e.g. `cfg["duckdb"]["threads"]`. It also has:
@@ -174,6 +174,7 @@ class RunContext:
     force_record: bool = False
     resolved: ResolvedConfig | None = None
     unredacted_hint: bool = False  # set by the pipeline for infralume and alert only (D-15)
+    convert_cache: bool = True     # False: Infralume converts from the raw files (replay --full)
     def read(name, *, columns=None, validate=False); def write(name, data) -> str
     def read_model(name, Model) -> Model; def read_table(name, *, columns=None) -> pa.Table   # typed, redacted too
     def write_text(relpath, text) -> str; def exists(name) -> bool; def path(name) -> Path
@@ -252,6 +253,7 @@ class EngineResult:
 | `veyltrace.alert_detectors` | `default` → `detect_alert` | Anomara |
 | `veyltrace.commands` | `replay`, `bench` → `main(argv) -> int` | Causivra, bench |
 | `veyltrace.rankers` / `.trials` / `.predicates` | ranker / `T1`…`T10` / predicate | Causatrix / Causentra / FaultLoom |
+| `veyltrace.tsfm_models` | `tsfm.model` name → `TsfmModel` (optional, off by default) | Anomara (03-anomara §3.9) |
 
 ### Pipeline — `steps`, `pipeline`, `alert`
 
@@ -278,7 +280,7 @@ plan_run_id(dataset, case, ai_mode="off", overrides=None, **plan_fields) -> str 
 RunPlan(dataset, case, ai_mode="off", overrides={}, config=None, run_id=None, out_dir=None,
         from_step="infralume", to_step="causivra.receipt", reuse_dir=None, cassette_dir=None,
         external_proposals=None, write_manifest=True, write_receipt=True, force_record=False,
-        runs_root=None, config_dir=None, code_commit=None, env=None)
+        runs_root=None, config_dir=None, code_commit=None, env=None, convert_cache=True)
 RunSummary(dataset, case_id, run_id, run_dir, outcome, reason, failed_step, results, outputs,
            wall_ms, steps, cached, exit_code, error)       # outcome: ok | failed | no_alert | rejected
 code_commit(repo=None) -> (commit, dirty);  env_info();  uv_lock_sha256()
@@ -316,7 +318,7 @@ summary_dict(summary) / write_summary(summary, path)   # diagnose --summary-json
 | Command | Does |
 |---|---|
 | `veyltrace diagnose --dataset D --case C [options]` | Runs one case and prints `outcome`, `run_id`, `run_dir`, plus `reason` and `failed_step` when set. Exit codes: `DiagnoseExit` (0, 1, 2, 3, 4, 7). Options are listed below. |
-| `veyltrace replay <receipt.json> [--full] […]` | Delegates to `veyltrace.commands:replay` (Causivra); exit codes 0–6. `--full` is not built in v1.0 and exits 1. |
+| `veyltrace replay <receipt.json> [--full] […]` | Delegates to `veyltrace.commands:replay` (Causivra); exit codes 0–6. `--full` also re-hashes the raw inputs and re-runs steps 0–4 from the raw data (`RunPlan.convert_cache=False`, 10 §3.9). |
 | `veyltrace bench run <experiment.yaml> […]` | Delegates to `veyltrace.commands:bench`. |
 | `veyltrace bench tables [--check] [--results D] [--experiments D]` | Delegates to `veyltrace.commands:bench` (R-17): regenerates `bench/results/tables/` and `figures/`; `--check` writes nothing and exits 2 when a file differs. |
 | `veyltrace bench replay --role R […]` | Delegates to `veyltrace.commands:bench` (RQ6 replay, REPRODUCE §3). |

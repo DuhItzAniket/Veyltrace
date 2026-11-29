@@ -1,6 +1,6 @@
 # 01 · Infralume — ingest any source into one canonical telemetry store and scrub leakage
 
-> Status: built (O-01, O-07 converter, O-08, O-09), checked against the code at `results-code-v1` · Lane: Observe · Master: [docs/02-architecture.md §6.1](../02-architecture.md), §4 (step 0), §5.1 · Contracts: [docs/03-contracts.md §2.1–2.5](../03-contracts.md) · Last updated: 2026-11-24
+> Status: built (O-01, O-07 converter, `otlp_live` and `veyllab`, O-08, O-09), checked against the code at `results-code-v1`; the `veyllab` adapter was added for v1.0.0 (#679) · Lane: Observe · Master: [docs/02-architecture.md §6.1](../02-architecture.md), §4 (step 0), §5.1 · Contracts: [docs/03-contracts.md §2.1–2.5](../03-contracts.md) · Last updated: 2026-11-29
 
 ## 1. Purpose and scope
 
@@ -8,13 +8,13 @@ Infralume is the only engine that touches raw data. It reads one case from a ben
 
 **In scope**
 
-- Adapters: `rcaeval` (RE1, RE2, RE3) and `nezha` are built. `otlp_live` is built (#508, O-07), for the live demo. `veyllab` is not built: moved to v1.1 (lead decision, 23 Nov 2026). `fse26_tt` is cut (07 §1.1 cut item 2): no module, adapter or fetcher.
+- Adapters: `rcaeval` (RE1, RE2, RE3) and `nezha` are built. `otlp_live` is built (#508, O-07), for the live demo. `veyllab` is built (#679, for v1.0.0; it had been moved to v1.1 on 23 Nov 2026), so packaged VeylLab captures ingest; no committed result uses one (the VeylLab experiments stay "not run" at `results-v1`). `fse26_tt` is cut (07 §1.1 cut item 2): no module, adapter or fetcher.
 - The dataset fetchers behind `veyltrace data fetch <name>` (`rcaeval`, `nezha`).
 - Canonical table construction, service-name normalisation, the span error-status rule.
 - Leakage scrubbing, the opaque `case_id`, the `sources` map.
 - The alert hint: `t_alert_hint_ns` (null under the detected protocol) and `hint_source` in `case_manifest`.
 - Robustness hooks (O-09): `sources.drop`, the change-event overlay used by RCAEval-C (§3.10), and the config key `alert.shift_s`, which core's alert step applies.
-- The OTLP → canonical converter library for the gateway and, later, `veyllab` (§3.9), built under O-07 (#24).
+- The OTLP → canonical converter library for the gateway and `veyllab` (§3.9), built under O-07 (#24).
 
 **Out of scope**
 
@@ -30,7 +30,7 @@ Infralume is the only engine that touches raw data. It reads one case from a ben
 
 | Input | Read by | Notes |
 |---|---|---|
-| Raw case folder or capture under `${VEYLTRACE_DATA}` | adapter only | located through the private index `${VEYLTRACE_DATA}/index/<dataset>.json` (`case_id → relative path`; one file per dataset id, e.g. `re2-ob`, `nezha-tt`), written by the fetcher, or by the gateway for `live` (#24); never copied into a run directory |
+| Raw case folder or capture under `${VEYLTRACE_DATA}` | adapter only | located through the private index `${VEYLTRACE_DATA}/index/<dataset>.json` (`case_id → relative path`; one file per dataset id, e.g. `re2-ob`, `nezha-tt`), written by the fetcher, or by the gateway for `live` (#24); `veyllab` needs none, as its folder names are opaque capture ids (§3.3); never copied into a run directory |
 | `config/infralume.yaml` | all steps | §4 |
 | Optional events overlay file under `${VEYLTRACE_DATA}/overlays/` | §3.10 | written by the RCAEval-C generator (O-13); path given through `events.overlay_path` |
 
@@ -55,7 +55,7 @@ A source that is absent or dropped is written as a schema-valid table with zero 
 
 **Cache key.** `<key>` is the first 16 hex of the hash of: the adapter name and version, the convert config sections (`normalise`, `rcaeval`, `scrub`, `status`; `scrub.rules_version` is covered through `scrub`) and the `<major>.<minor>` of the four telemetry contracts, so a contract minor bump is a cache miss (#349). A changed key forces re-conversion. `sources` and `events` act at materialise and are not in the key; neither is `duckdb`, which ingest does not use at all (§5). The key does not cover the raw files' bytes: after a re-fetch that changes a case, delete its cache directory or bump the adapter version.
 
-**Cache entry.** The four tables after normalisation and scrubbing, plus `case.json` (system, sources, inputs, adapter, scrub counts), written last: an entry without it, or one that cannot be read, is converted again. The hint is never cached. An adapter with `cacheable = false` (`synth`) is converted on every run.
+**Cache entry.** The four tables after normalisation and scrubbing, plus `case.json` (system, sources, inputs, adapter, scrub counts), written last: an entry without it, or one that cannot be read, is converted again. The hint is never cached. An adapter with `cacheable = false` (`synth`) is converted on every run, and so is every case of a run with `RunContext.convert_cache = False` (`veyltrace replay --full`, which re-hashes the raw inputs; the cache is then neither read nor written, [10 §3.9](10-causivra.md)).
 
 ### 3.2 Opaque `case_id`
 
@@ -65,14 +65,14 @@ A source that is absent or dropped is written as a schema-valid table with zero 
 |---|---|
 | `rcaeval` | Hugging Face case name `{release}{system}_{service}_{fault}_{rep}`, lowercase, e.g. `re2ob_checkoutservice_cpu_1` (the HF directory name). A Zenodo path `RE2/RE2-OB/<svc>_<fault>/<rep>` is converted to the same string. One mislabelled Zenodo folder (RE3-TT `ts-route-service_f6`, really F3) is relabelled first, so both mirrors give one id. |
 | `nezha` | `nezha-{system}-{date}-{index}` (index = 0-based order of the fault in the day's fault list, by `inject_time`), e.g. `nezha-ob-2022-08-22-0` |
-| `veyllab` (not built, §3.3) | the capture id (already opaque, set by the lab packager) |
+| `veyllab` | the capture id (32 random hex characters set by the lab packager, already opaque) |
 | `otlp_live` | the snapshot id written by the gateway |
 
 The canonical key encodes ground truth for RCAEval (the folder name is the label, [rcaeval_facts §Dataset layout][rf-layout]). It exists only inside the adapter and the private index. `case_id` hides it from engines; it is not a secret against a deliberate brute-force over 735 names, and it is not meant to be.
 
 ### 3.3 Adapters
 
-Each adapter is a class in a module under `veyltrace_infralume.adapters`, registered under the entry-point group `veyltrace.adapters`, and implements core's `Adapter` protocol: `name`, `version`, `datasets` (patterns of the dataset ids it reads), `cacheable`, `resolve(dataset, case, data_root) -> CaseRef` (`case` is a `case_id` or a canonical key), `list_cases(dataset, data_root)`, `convert(ref, cfg) -> CanonicalCase` and `alert_hint(ref) -> tuple[int | None, str]` (`t_alert_hint_ns`, `hint_source`). Registered: `rcaeval` (`re1-*`, `re2-*`, `re3-*`) and `nezha` (`nezha-*`). `veyltrace_core.synth` registers the `synth` adapter in the same group (§1).
+Each adapter is a class in a module under `veyltrace_infralume.adapters`, registered under the entry-point group `veyltrace.adapters`, and implements core's `Adapter` protocol: `name`, `version`, `datasets` (patterns of the dataset ids it reads), `cacheable`, `resolve(dataset, case, data_root) -> CaseRef` (`case` is a `case_id` or a canonical key), `list_cases(dataset, data_root)`, `convert(ref, cfg) -> CanonicalCase` and `alert_hint(ref) -> tuple[int | None, str]` (`t_alert_hint_ns`, `hint_source`). Registered: `rcaeval` (`re1-*`, `re2-*`, `re3-*`), `nezha` (`nezha-*`), `otlp_live` (`live`) and `veyllab` (`veyllab-*`). `veyltrace_core.synth` registers the `synth` adapter in the same group (§1).
 
 **`rcaeval`** — layouts from [rcaeval_facts §Dataset layout][rf-layout]. Detect layout by its metrics file: HF Parquet (`metrics.parquet`), tried first, or Zenodo CSV (`simple_metrics.csv`, else `data.csv` for RE1); `rcaeval.layout` can force one. A case directory with no metrics file of the wanted layout is rejected (`unsupported_format`). The figshare JSON layout is not supported.
 
@@ -104,7 +104,14 @@ Hint sanity: if the hint lies outside `[data_start_ns, data_end_ns]` (two RE1-OB
 
 **`fse26_tt`** — cut ([07 §1.1](../07-roadmap.md) cut item 2): no module, adapter or fetcher. The dataset (Zenodo DOI 10.5281/zenodo.17105974, 1,430 cases) was never verified for size, file format, injection tool or licence ([benchmarks_and_testbed §Q1][bt]).
 
-**`veyllab`** — not built: moved to v1.1 (lead decision, 23 Nov 2026; ADR 20261124-as-observe-cuts-v1-1). The plan: it reads a packaged capture from `${VEYLTRACE_DATA}/veyllab/<dataset>/<capture_id>/`, the layout in [05 §9](../05-fault-lab-and-dataset.md): `otlp/{traces,metrics,logs}.jsonl` (protobuf-JSON mapping, already scrubbed by the packager), `events.jsonl` in `telemetry.events` shape, `oracle_alert.json` (`{"t_alert_ns": …}` → hint, `hint_source = oracle`), `capture.json` (`capture_id`, `system`). Raw captures and answer keys stay under `lab/captures/`, which Infralume never reads. Conversion uses the OTLP converter (§3.9); scrubbing is re-applied (idempotent).
+**`veyllab`** — built (#679, v1.0.0; it had been moved to v1.1 on 23 Nov 2026, ADR 20261124-as-observe-cuts-v1-1). It reads a packaged capture from `${VEYLTRACE_DATA}/veyllab/<dataset>/<capture_id>/`, the layout `lab/package.py` writes ([05 §9](../05-fault-lab-and-dataset.md)): `otlp/{traces,metrics,logs}.jsonl` (one export request per line in the protobuf-JSON mapping, already scrubbed by the packager), `events.jsonl` (rows in `telemetry.events` shape), `oracle_alert.json` (`{"t_alert_ns": …}`) and `capture.json` (`capture_id`, `system`). Those four names are its allow-list; raw captures and answer keys stay under `lab/captures/`, which Infralume never reads. Datasets `veyllab-ob`, `veyllab-otel` (pattern `veyllab-*`).
+
+- **Case key and lookup.** The capture id is the canonical key and the folder name. It is random and carries no label, so the dataset folder is its own index: no `index/<dataset>.json` is needed, and none is written (the packager writes none). `resolve` takes a case id or a capture id; `list_cases` lists every folder with a 32-hex name and a `capture.json`.
+- **Conversion.** Every request goes through the OTLP converter (§3.9), then the name rules of the capture's system (`capture.json`; the converter applies no alias because one request does not name its system) and the scrub rules with the capture id as folder token are applied again over the whole case (both idempotent, as for `otlp_live`). Requests of one file can overlap, so exact repeats of a metric point are dropped, a remaining repeat of a metric key (also one an alias makes) is combined by the converter's rule (counters summed, gauges averaged, §3.9), and repeated span ids keep the first in key order (§6). `events.jsonl` rows keep their `source_system` (`k8s` for the `ob` profile) and pass the event scrub rules.
+- **Hint.** `oracle_alert.json` → `t_alert_hint_ns`, `hint_source = oracle`; no file → null, `none` (only the detected protocol can run); a value that is not an integer rejects the case (`no_hint`). Infralume blanks it under the detected protocol (§3.7).
+- **Rejections.** A `capture.json` that names another capture or a system outside 03 §2.1, a line that is not JSON, a request of the wrong signal, or an `events.jsonl` row of another shape rejects the case as `invalid_capture`, naming the file and line (§6).
+- **Cache.** Cacheable like `rcaeval`: after re-packaging a capture, delete its cache directory (§3.1).
+- **OQ-3 of 05.** The layout is the one 05 §9 states, so no `veyllab_capture` contract is proposed (05 OQ-3 default); the adapter's tests and its handmade fixture (`fixtures/handmade/veyllab/`) pin it.
 
 **`otlp_live`** — built (#508, O-07), for the live demo. It reads a gateway snapshot: canonical-shape Parquet for the four sources plus `snapshot.json` (`snapshot_id`, trigger time). It re-applies normalisation and scrubbing (both idempotent) and writes `t_alert_hint_ns` = trigger time, `hint_source = live`, `dataset = live`. The snapshot id is the canonical case key, found through `index/live.json`; `system` is `other` and no per-system alias applies, because a snapshot does not name its system; a missing, unreadable or foreign `snapshot.json`, or a Parquet file that fails its contract, rejects the case as `invalid_capture`. `synth` cases do not go through this reader: `veyltrace_core.synth` registers its own adapter (§1).
 
@@ -162,7 +169,7 @@ Infralume reads the run's protocol (shared key `alert.protocol` in `config/core.
 |---|---|---|
 | `rcaeval` | `inject_time.txt` × 10⁹ | `oracle` |
 | `nezha` | fault-list `inject_time` (UTC) of the case | `oracle` |
-| `veyllab` (not built, §3.3) | `oracle_alert.json` | `oracle` |
+| `veyllab` | `oracle_alert.json` | `oracle` |
 | `otlp_live` | watcher breach time or "Diagnose now" time | `live` |
 | `synth` | as written by the generator | as written |
 | no published time | null | `none` |
@@ -308,6 +315,8 @@ The Zenodo record (14590730) has no key or constant: `--source zenodo` is not bu
 | No published alert time | `t_alert_hint_ns = null`, `hint_source = none` (only the detected protocol can run) |
 | `alert.protocol = detected` | `t_alert_hint_ns = null`, `hint_source = none`, whatever the dataset publishes |
 | Malformed OTLP payload (§3.9) | rejected (`invalid_capture`) naming the file; no partial output |
+| VeylLab capture: `capture.json` foreign or with an unknown system; a line that is not JSON or not a request of its signal; an `events.jsonl` row of another shape | rejected (`invalid_capture`) naming the file and line |
+| VeylLab `oracle_alert.json` without an integer `t_alert_ns` | `CaseRejected("no_hint")` |
 | Unknown columns | metrics: every column not named `time*` is read as a metric; logs: stored in `attrs_json`; spans: not read |
 
 ## 7. Tests
@@ -315,6 +324,8 @@ The Zenodo record (14590730) has no key or constant: `--source zenodo` is not bu
 **Unit**: layout detection; wide→long unpivot and first-`_` split; unit mapping; severity map; error-status rule table (every row of §3.5, including the micro-examples); pod-suffix regexes on real-looking names (and non-matches such as `frontend-proxy`, `ts-ui-dashboard`); alias and `-db` folding; `_`→`-`; canonical case key from HF and Zenodo paths gives one `case_id`; allow-list refuses `cases.parquet`/`root_cause.txt`; hint and `hint_source` per adapter, and both blanked under `alert.protocol = detected`; overlay rewrite of `source_system`/`actor`; flag-key hashing leaves already-hashed keys alone; no Observe package source mentions `t_alert_hint_ns` outside Infralume, or a `bench/`/`lab/` path literal.
 
 **Scrub test**: §3.6.
+
+**`veyllab`** (`tests/test_veyllab_adapter.py`, on the handmade capture `fixtures/handmade/veyllab/`): the canonical rows, inputs, scrub counts and hint equal the reviewed `expected.json`; resolve by case id and capture id; only the allow-listed files are opened (an extra file beside them is never read); reversing the request order gives byte-identical tables; an engine run writes the hint under `oracle` and blanks it under `detected`, and no run file holds the capture id; every rejection of §6.
 
 **Golden (synth-01…05)** through the `synth` adapter: manifest equals the reviewed fixture; `sources` matches what the generator declares; tables are byte-identical to fixtures. FR-4: for each single-source variant of `synth-01` (built with `sources.drop`), the manifest flags are correct and the run completes.
 
@@ -342,7 +353,7 @@ Per RE2 case: materialise ≤ 2 s and ≤ 0.5 GB peak RSS (*estimate*, allocatio
 |---|---|---|---|
 | O-00 | done (planned by M0, Tue 3 Nov) | stub `run(ctx)` (runs the `synth` adapter from `veyltrace_core.synth`); fixtures | e2e on `synth-01` through Observe |
 | O-01 | done (planned Phase 1, by M1 Sun 8 Nov) | fetcher for `rcaeval`; `rcaeval` adapter (RE1 metrics; RE2/RE3 metrics, logs, traces); scrub + test; manifest with alert hint; error rule | all RE2 cases ingest; scrub test passes; ≤ 10 s/case |
-| O-07 | converter (#500, #501) and `otlp_live` (#508) done (planned Phase 2, by M2 Sun 15 Nov) | OTLP converter and `otlp_live`, for the live demo. The `veyllab` adapter ([05 §9](../05-fault-lab-and-dataset.md) layout) is moved to v1.1 | live snapshots ingest |
+| O-07 | converter (#500, #501), `otlp_live` (#508) and `veyllab` (#679) done (planned Phase 2, by M2 Sun 15 Nov) | OTLP converter and `otlp_live`, for the live demo; the `veyllab` adapter ([05 §9](../05-fault-lab-and-dataset.md) layout), moved to v1.1 on 23 Nov and built for v1.0.0 | live snapshots and packaged captures ingest |
 | O-08 | done (planned Phase 3, by M3 Sun 22 Nov) | `nezha` adapter and fetcher. `fse26_tt` is cut | Nezha cases ingest |
 | O-09 | done (planned Phase 3) | `sources.drop`; `alert.shift_s` wiring (applied by core); `events.overlay_path` (for O-13) | bench can drive all hooks |
 | O-13 | Phase 3 (Observe-owned, in `bench/decoys/`) | RCAEval-C generator writing overlays; see [04-causync §3.6](04-causync.md) | decoys reproducible from seed |

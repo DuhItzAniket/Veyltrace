@@ -1,8 +1,13 @@
-"""Collection grid for overnight campaigns (05 §6 "Targets", §8.3; X-11).
+"""Collection grids for overnight campaigns (05 §6 "Targets", §8.3; X-11).
 
-The grid is every (target, fault) pair repeated ``reps`` times plus about 10% no-fault controls,
+A grid is every (fault, target) pair repeated ``reps`` times plus about 10% no-fault controls,
 shuffled once from the seed and dealt round-robin to laptops, then cut into nights. The same seed
-gives the same plan on every laptop, so the three laptops never run the same case twice.
+gives the same plan on every laptop, so the laptops never run the same case twice.
+
+Two grids exist. ``x11`` is the grid the X-11 nights were dealt from and stays exactly as it was,
+so nights still to run from an existing seed remain disjoint from those already run. ``full``
+(v1.1 collection) adds every later catalog fault and variant, up to 20 F15 multi-fault cases, an
+F16 load spike on ≈ 10% of the 10-user cases and a decoy change on each case with probability 0.5.
 """
 
 from __future__ import annotations
@@ -10,9 +15,10 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Sequence
+from itertools import combinations
 from typing import Any
 
-from vlab.faults import CATALOG, DATASTORES, NO_FAULT
+from vlab.faults import CATALOG, FAULTS, MULTI_FAULT, MULTI_ROOT_FAULTS, NO_FAULT, Fault
 
 #: Default targets: five OB services on the main request paths (05 §6 "5 target services", a priori).
 DEFAULT_SERVICES = ("cartservice", "checkoutservice", "currencyservice", "frontend", "productcatalogservice")
@@ -26,29 +32,76 @@ USERS_BY_REP = (10, 10, 30)
 NO_FAULT_FRAC = 0.10  # 05 §6: ≈ 10% no-fault cases
 #: ≈ 24 cases per 10-hour night at ≈ 25 min each (05 §8.3).
 PER_NIGHT = 24
+#: The X-11 grid's faults (default variants), as dealt from 16 Nov on.
+X11_FAULTS = ("F01", "F02", "F04", "F05", "F06", "F07", "F08", "F11", "F13")
+GRIDS = ("x11", "full")
+#: `full` only (05 §6 "Targets", from the notes, a priori): up to 20 multi-fault cases, ≈ 10% of
+#: cases with benign noise, a decoy with probability p_decoy = 0.5 (05 §7).
+MULTI_CASES = 20
+MULTI_OFFSET_S = 60  # the second root starts 1 min after the first, so the two onsets differ
+NOISE_FRAC = 0.10
+P_DECOY = 0.5
 
 
-def grid(seed: int, services: Sequence[str] = DEFAULT_SERVICES, reps: int = REPS) -> list[dict[str, Any]]:
-    """Every entry of the campaign, shuffled from ``seed``."""
+def _targets(fault: Fault, services: Sequence[str]) -> tuple[str, ...]:
+    """The grid's services that the fault may target, or all its targets (e.g. the datastore)."""
+    return tuple(s for s in services if s in fault.targets) or fault.targets
+
+
+def _singles(faults: Sequence[Fault], services: Sequence[str], reps: int) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    for fault in sorted(CATALOG.values(), key=lambda f: f.fault_id):
-        targets = DATASTORES if fault.targets == DATASTORES else tuple(services)
-        for target in targets:
+    for fault in faults:
+        for target in _targets(fault, services):
             for rep in range(reps):
                 severity = (
                     "L2" if fault.fault_id in ALWAYS_L2 else SEVERITY_BY_REP[rep % len(SEVERITY_BY_REP)]
                 )
-                entries.append(
-                    {
-                        "fault": fault.fault_id,
-                        "target": target,
-                        "severity": severity,
-                        "users": USERS_BY_REP[rep % len(USERS_BY_REP)],
-                    }
-                )
+                entry: dict[str, Any] = {
+                    "fault": fault.fault_id,
+                    "target": target,
+                    "severity": severity if severity in fault.levels else "L1",
+                    "users": USERS_BY_REP[rep % len(USERS_BY_REP)],
+                }
+                if fault is not CATALOG[fault.fault_id]:  # plans name only non-default variants
+                    entry["variant"] = fault.variant
+                entries.append(entry)
+    return entries
+
+
+def _multi(services: Sequence[str], rng: random.Random) -> list[dict[str, Any]]:
+    """MULTI_CASES F15 entries: two of MULTI_ROOT_FAULTS at L1 on two different services."""
+    pairs = [(a, b) for a, b in combinations([(f, s) for f in MULTI_ROOT_FAULTS for s in services], 2)
+             if a[1] != b[1]]  # fmt: skip
+    chosen = rng.sample(pairs, min(MULTI_CASES, len(pairs)))
+    return [{"fault": MULTI_FAULT, "roots": [{"fault": fa, "target": sa},
+                                             {"fault": fb, "target": sb, "offset_s": MULTI_OFFSET_S}]}
+            for (fa, sa), (fb, sb) in chosen]  # fmt: skip
+
+
+def grid(
+    seed: int, services: Sequence[str] = DEFAULT_SERVICES, reps: int = REPS, *, name: str = "x11"
+) -> list[dict[str, Any]]:
+    """Every entry of the campaign grid ``name``, shuffled from ``seed``."""
+    if name not in GRIDS:
+        raise ValueError(f"grid must be one of {list(GRIDS)}")
+    if name == "x11":
+        faults = [CATALOG[f] for f in X11_FAULTS]
+    else:
+        faults = sorted(FAULTS, key=lambda f: (f.fault_id, f.variant))
+    entries = _singles(faults, services, reps)
+    rng = random.Random(seed)  # lab code: seeded randomness is fine and reproducible
+    if name == "full":
+        entries += _multi(services, rng)
     controls = math.ceil(len(entries) * NO_FAULT_FRAC)
     entries += [{"fault": NO_FAULT, "users": USERS_BY_REP[i % len(USERS_BY_REP)]} for i in range(controls)]
-    random.Random(seed).shuffle(entries)  # lab code: seeded randomness is fine and reproducible
+    if name == "full":
+        quiet = [e for e in entries if e.get("users", 10) == USERS_BY_REP[0]]
+        for e in rng.sample(quiet, math.ceil(len(entries) * NOISE_FRAC)):
+            e["noise"] = True
+        for e in entries:
+            if rng.random() < P_DECOY:
+                e["decoy"] = True
+    rng.shuffle(entries)
     return entries
 
 

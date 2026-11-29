@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veyltrace-infralume"
-version = "0.1.0"
+version = "1.0.0"
 description = "Veyltrace engine 1 (Infralume): turns one case into canonical telemetry and its case manifest."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -21,6 +21,7 @@ infralume = "veyltrace_infralume.api:run"
 rcaeval = "veyltrace_infralume.adapters.rcaeval:RcaevalAdapter"
 nezha = "veyltrace_infralume.adapters.nezha:NezhaAdapter"
 otlp_live = "veyltrace_infralume.adapters.otlp_live:OtlpLiveAdapter"
+veyllab = "veyltrace_infralume.adapters.veyllab:VeyllabAdapter"
 
 # `veyltrace data fetch rcaeval` (01 §3.11): the single network exemption, never imported by api.py.
 [project.entry-points."veyltrace.fetchers"]

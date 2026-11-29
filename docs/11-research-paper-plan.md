@@ -1,6 +1,6 @@
 # 11 · Research paper plan
 
-> **Status:** v1.0-draft · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-10-30
+> **Status:** v1.0-draft · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-11-29
 > Architecture: [02](02-architecture.md). Evaluation protocol, splits and the experiment matrix: [04-evaluation-protocol](04-evaluation-protocol.md) (04 wins on protocol details; 02 wins on architecture). Requirements and v1.0 targets: [01 §9](01-vision-and-requirements.md).
 > Until `bench/results/` exists, every claim below is a **hypothesis** or a **target**. No number in the paper may come from anywhere except `bench/results/` produced by a committed config ([AGENTS.md §4.8](../AGENTS.md)). Literature numbers are quoted with their source and are context, not comparisons, unless we re-ran the method ourselves.
 
@@ -235,7 +235,7 @@ Built from day one, not at the end ([multi_agent_dev §Q5][md]).
 | Hardware spec | CPU, RAM, OS, WSL2 settings per laptop | `docs/team/<initials>.md` | all | M0 |
 | Data licences | RCAEval MIT; Nezha MIT; FSE'26 TT licence unknown; VeylLab CC BY 4.0 (*target*) | `data/LICENSE` or release notes | AS, CL | M5 |
 | NeurIPS E&D (C5 only) | Croissant metadata with mandatory Responsible-AI fields; hosting on Dataverse, Kaggle, Hugging Face or OpenML; public by camera-ready ([benchmarks_and_testbed §Q2][bt]) | VeylLab release | CL | 2027 |
-| Datasheet | Includes laptop-collection threats (host contention, Docker Desktop VM, single-node kind) | VeylLab release | CL | v1.0 or v1.1 |
+| Datasheet | Includes laptop-collection threats (host contention, Docker Desktop VM, single-node kind) | VeylLab release; `lab/release.py` writes it (v1.0.0) | CL | when VeylLab is published |
 
 ## 9. Authorship and contribution statement
 

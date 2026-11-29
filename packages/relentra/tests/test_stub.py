@@ -16,7 +16,6 @@ from veyltrace_relentra import api
 from veyltrace_relentra.stub import (
     REASON_DISABLED,
     REASON_EMPTY_SLATE,
-    REASON_NOT_BUILT,
     STUB_NOTE,
     Settings,
     settings_from,
@@ -62,6 +61,8 @@ def test_skip_reason_order() -> None:
     )
     assert skip_reason(Settings(enabled=False, mode="brief"), empty) == REASON_DISABLED
     assert skip_reason(Settings(enabled=True, mode="brief"), empty) == REASON_EMPTY_SLATE
+    with pytest.raises(ValueError, match="calls the model"):
+        skip_reason(Settings(enabled=True, mode="brief"), empty.model_copy(update={"candidates": [None]}))
 
 
 def test_fake_variant_matches_golden(tmp_path: Path) -> None:
@@ -73,11 +74,11 @@ def test_fake_variant_matches_golden(tmp_path: Path) -> None:
     assert proposals.status == "failed" and proposals.model is not None and proposals.proposals == []
 
 
-def test_investigate_mode_is_skipped_until_it_exists(tmp_path: Path) -> None:
+def test_investigate_mode_calls_the_model(tmp_path: Path) -> None:
     run_dir = _fake_dir(tmp_path)
     result = api.run(_fake_ctx(run_dir, **{"relentra.mode": "investigate"}))
-    assert result.status == "ok" and STUB_NOTE in result.notes and REASON_NOT_BUILT in result.notes
-    assert io.path_of("agent_trace", run_dir).read_bytes() == b""
+    assert STUB_NOTE not in result.notes and result.notes == ("investigate mode: failed",)
+    assert io.path_of("agent_trace", run_dir).read_bytes() != b""
 
 
 def test_disabled_and_mode_come_from_config(tmp_path: Path) -> None:
