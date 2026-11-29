@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Veyltrace phone app (apps/veyltrace/README.md, "Phone app network policy").
+
+     The app talks to one gateway the person paired: a computer on their own LAN, a Tailscale
+     address, or an https reverse proxy. Android's network security config can only scope
+     cleartext by exact domain name, not by IP range, so "cleartext only for 10/8, 172.16/12,
+     192.168/16 and 100.64/10" cannot be written here, and the paired address is only known at
+     run time. Cleartext is therefore allowed for every host, on these grounds:
+     - the app contacts no host except the one the person typed or scanned;
+     - every API request carries the gateway's per-install bearer token, which a LAN bind requires
+       (the gateway refuses a LAN bind without one, exit 4), and the Connection screen warns that plain
+       http sends that token unencrypted;
+     - https works for any gateway with a publicly trusted certificate (tailscale serve, a reverse
+       proxy), and for the gateway's own api.tls_cert once its CA is installed on the phone as a
+       user certificate, which the user trust anchor below accepts. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

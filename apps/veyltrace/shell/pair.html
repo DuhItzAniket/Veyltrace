@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Veyltrace: pair a phone</title>
+    <link rel="stylesheet" href="shell.css" />
+    <script src="shell.js" defer></script>
+  </head>
+  <body data-page="pair">
+    <main class="page">
+      <div class="brand"><img src="mark.svg" alt="" /><b>Pair a phone</b></div>
+      <div id="failed" class="notice bad" role="alert" hidden>
+        <strong>No pairing code</strong>
+        <span id="failed-message"></span>
+      </div>
+      <pre id="output" class="log" tabindex="0" hidden></pre>
+      <section id="paired" hidden>
+        <p class="muted">
+          The Veyltrace phone app cannot scan codes yet. Scan this code with the phone's camera
+          app, copy the text it shows, and paste it into the pairing field of the app's Connection
+          screen, or type the address and token there. Anyone with the token can read your runs and
+          start new ones, so pair only devices you own, on a network you trust. Phones paired
+          before must pair again.
+        </p>
+        <div class="pairing">
+          <img id="qr" class="qr" alt="QR code holding the address and token" />
+          <dl>
+            <dt>Address</dt>
+            <dd id="url" class="mono"></dd>
+            <dt>Token</dt>
+            <dd id="token" class="mono"></dd>
+          </dl>
+        </div>
+        <div id="lan-off" class="notice warn" hidden>
+          <strong>The engine listens only on this computer</strong>
+          A phone can reach it once you turn on Listen on the local network. The engine restarts,
+          and from then on every request needs the token.
+          <div class="actions"><button data-action="lan-on">Listen on the local network</button></div>
+        </div>
+        <p id="lan-on" class="muted" hidden>
+          The engine listens on the local network and restarted with this token. On Windows, the
+          first time it does, Windows Firewall asks whether python.exe may accept connections:
+          allow it on private networks, or the phone gets no answer. If the prompt was dismissed,
+          allow python.exe from the Veyltrace install folder in Windows Security, Firewall, Allow
+          an app through firewall. Over plain HTTP
+          the token can be read by others on the network: prefer Tailscale or a reverse proxy with
+          TLS when you leave a trusted network.
+        </p>
+      </section>
+      <div class="actions">
+        <button class="primary" data-action="close">Done</button>
+      </div>
+    </main>
+  </body>
+</html>

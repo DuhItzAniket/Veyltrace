@@ -1,0 +1,25 @@
+{
+  "name": "veyltrace-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Veyltrace desktop and mobile shells (Tauri 2). The UI is the console build; desktop runs the engine locally.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.11.2",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "tauri": "tauri",
+    "console": "pnpm -C ../../console install --frozen-lockfile && pnpm -C ../../console build",
+    "build-runtime": "uv run --project ../.. python scripts/build_runtime.py",
+    "icons": "tauri icon shell/mark.svg -o src-tauri/icons",
+    "bundle": "tauri build --config src-tauri/tauri.bundle.json",
+    "mobile-web": "node scripts/mobile_web.mjs",
+    "android": "node scripts/android_build.mjs",
+    "test": "node --test scripts/mobile_web.test.mjs scripts/android_build.test.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6"
+  }
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Veyltrace: the engine did not start</title>
+    <link rel="stylesheet" href="shell.css" />
+    <script src="shell.js" defer></script>
+  </head>
+  <body data-page="error">
+    <main class="page">
+      <div class="brand"><img src="mark.svg" alt="" /><b>Veyltrace</b></div>
+      <div class="notice bad" role="alert">
+        <strong id="title">The engine did not start</strong>
+        <span id="message"></span>
+      </div>
+      <dl>
+        <dt>Engine log</dt>
+        <dd id="log-path" class="mono"></dd>
+        <dt>App version</dt>
+        <dd id="version" class="mono"></dd>
+        <dt>Engine build</dt>
+        <dd id="commit" class="mono"></dd>
+      </dl>
+      <div>
+        <p class="muted">Last lines of the engine log:</p>
+        <pre id="log" class="log" tabindex="0"></pre>
+      </div>
+      <div class="actions">
+        <button class="primary" data-action="retry">Try again</button>
+        <button data-action="open-logs">Open logs folder</button>
+        <button data-copy="details">Copy details</button>
+        <button data-action="quit">Quit</button>
+      </div>
+    </main>
+  </body>
+</html>
