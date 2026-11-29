@@ -8,7 +8,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import { ApiError, api, connection, gatewayOrigin, setConnection } from "../api";
-import { type Connection as Saved, normaliseOrigin, saveConnection } from "../connection";
+import { type Connection as Saved, normaliseOrigin, parsePairing, saveConnection } from "../connection";
 
 type TestResult =
   { kind: "ok"; health: Health } | { kind: "unauthorized" } | { kind: "error"; message: string };
@@ -35,6 +35,8 @@ export function Connection() {
   const [show, setShow] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
   const [testing, setTesting] = useState(false);
+  const [pairing, setPairing] = useState("");
+  const [pairingBad, setPairingBad] = useState(false);
   const normalised = normaliseOrigin(origin);
   const invalid = normalised === null;
 
@@ -66,6 +68,16 @@ export function Connection() {
     client.clear();
   };
 
+  const onPairing = () => {
+    const parsed = parsePairing(pairing);
+    setPairingBad(parsed === null);
+    if (parsed === null) return;
+    setOrigin(parsed.origin);
+    setToken(parsed.token);
+    setPairing("");
+    setResult(null);
+  };
+
   const target = gatewayOrigin(candidate());
   return (
     <section aria-labelledby="connection-heading" className="connect">
@@ -87,6 +99,33 @@ export function Connection() {
         </div>
       )}
       <form className="card" onSubmit={onSave}>
+        <div className="field">
+          <label htmlFor="pairing">Pairing text</label>
+          <textarea
+            id="pairing"
+            rows={2}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder='{"token":"…","url":"http://…","veyltrace_pair":1}'
+            value={pairing}
+            aria-invalid={pairingBad}
+            aria-describedby="pairing-help"
+            onChange={(e) => {
+              setPairing(e.target.value);
+              setPairingBad(false);
+            }}
+          />
+          <small id="pairing-help">
+            {pairingBad
+              ? "This is not the pairing text: paste what the QR code of python -m veyltrace_gateway pair (or the desktop app's Pair a phone window) holds."
+              : "Optional: paste the text of the pairing QR code (scan it with the camera app) to fill in the URL and token below."}
+          </small>
+          <div className="actions">
+            <button type="button" className="btn" disabled={pairing.trim() === ""} onClick={onPairing}>
+              Use pairing text
+            </button>
+          </div>
+        </div>
         <div className="field">
           <label htmlFor="origin">Gateway URL</label>
           <input

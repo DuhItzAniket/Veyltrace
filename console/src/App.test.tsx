@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import { setConnection } from "./api";
-import { loadConnection, normaliseOrigin } from "./connection";
+import { loadConnection, normaliseOrigin, parsePairing } from "./connection";
 import { CONFIRMED, Raw, renderAt, stubGateway } from "./test/gateway";
 import { applyTheme, loadTheme } from "./theme";
 
@@ -119,6 +119,25 @@ describe("connection", () => {
     renderAt("/");
     expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
     expect((await screen.findByRole("alert")).textContent).toContain("401");
+  });
+
+  it("reads the pairing QR text and refuses anything else", () => {
+    const text = '{"token":"t0k","url":"http://192.168.1.5:8107/","veyltrace_pair":1}';
+    expect(parsePairing(text)).toEqual({ origin: "http://192.168.1.5:8107", token: "t0k" });
+    expect(parsePairing('{"token":"t","url":"http://x","veyltrace_pair":2}')).toBeNull();
+    expect(parsePairing('{"token":"t","url":"ftp://x","veyltrace_pair":1}')).toBeNull();
+    expect(parsePairing("not json")).toBeNull();
+  });
+
+  it("fills the URL and token from pasted pairing text", async () => {
+    stubGateway();
+    renderAt("/connection");
+    fireEvent.change(await screen.findByLabelText("Pairing text"), {
+      target: { value: '{"token":"t0k","url":"https://box.example.ts.net","veyltrace_pair":1}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Use pairing text" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Gateway URL").value).toBe("https://box.example.ts.net");
+    expect(screen.getByLabelText<HTMLInputElement>("Access token").value).toBe("t0k");
   });
 
   it("disables saving an origin that is not an http(s) URL", async () => {

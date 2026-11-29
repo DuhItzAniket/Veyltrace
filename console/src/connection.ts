@@ -52,3 +52,26 @@ export function normaliseOrigin(text: string): string | null {
     return null;
   }
 }
+
+/** The `veyltrace_pair` version `python -m veyltrace_gateway pair` writes into its QR code (06 §3.6). */
+const PAIR_VERSION = 1;
+
+/**
+ * `{origin, token}` from the pairing text (the QR code's compact JSON
+ * `{"token": ..., "url": ..., "veyltrace_pair": 1}`), or null when the text is not a pairing payload.
+ */
+export function parsePairing(text: string): Connection | null {
+  let body: unknown;
+  try {
+    body = JSON.parse(text.trim());
+  } catch {
+    return null;
+  }
+  if (typeof body !== "object" || body === null) return null;
+  if (!("veyltrace_pair" in body) || body.veyltrace_pair !== PAIR_VERSION) return null;
+  if (!("url" in body) || typeof body.url !== "string") return null;
+  if (!("token" in body) || typeof body.token !== "string") return null;
+  const origin = normaliseOrigin(body.url);
+  if (origin === null || origin === "") return null;
+  return { origin, token: body.token };
+}
