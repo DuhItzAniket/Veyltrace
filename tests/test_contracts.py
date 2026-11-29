@@ -110,3 +110,80 @@ def test_a_sibling_reference_stays_in_the_referring_series(
 ) -> None:
     code, out = _run(_contracts_copy(tmp_path, id_series="1.1", refs=COMMON_REL), capsys)
     assert code != EXIT_OK and "no schema has that $id" in out  # 1.1/common.schema.json does not exist
+
+
+# The `paths` map of ts/api/index.ts (C-17; 06 §3.5): openapi-typescript's layout, which
+# openapi-fetch's createClient<paths>() reads; the console types every route with it.
+MINI_OPENAPI = {
+    "components": {
+        "schemas": {"Item": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}
+    },
+    "paths": {
+        "/api/v1/items/{item_id}": {
+            "get": {
+                "operationId": "get_item",
+                "parameters": [
+                    {"name": "item_id", "in": "path", "required": True, "schema": {"type": "string"}},
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": False,
+                        "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    },
+                ],
+                "responses": {
+                    "200": {
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Item"}}
+                            }
+                        }
+                    },
+                },
+            },
+            "post": {
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}},
+                },
+                "responses": {"200": {"content": {"text/markdown": {}}}, "204": {"description": "empty"}},
+            },
+        }
+    },
+}
+
+
+def test_the_api_module_has_a_paths_map_for_openapi_fetch() -> None:
+    text = _gen_contracts().render_api(MINI_OPENAPI)
+    assert "export interface Item {\n  id: string;\n}" in text
+    paths = text[text.index("export interface paths {") :]
+    for line in (
+        '  "/api/v1/items/{item_id}": {',
+        "        query?: { q?: string | null };",
+        "        path: { item_id: string };",
+        "        header?: never;",
+        "      requestBody?: never;",
+        '        200: { headers: { [name: string]: unknown }; content: { "application/json": Item } };',
+        '        404: { headers: { [name: string]: unknown }; content: { "application/json": Item[] } };',
+        '      requestBody: { content: { "application/json": Item } };',
+        '        200: { headers: { [name: string]: unknown }; content: { "text/markdown": string } };',
+        "        204: { headers: { [name: string]: unknown }; content?: never };",
+    ):
+        assert line + "\n" in paths, line
+
+
+def test_the_committed_api_module_types_every_gateway_route() -> None:
+    text = (ROOT / "contracts" / "generated" / "ts" / "api" / "index.ts").read_text(encoding="utf-8")
+    assert '"/api/v1/runs": {' in text and "export interface paths {" in text
+    post = text[text.index('"/api/v1/runs": {') :]
+    start = post.index("    post: {")
+    post = post[start : post.index("\n    };\n", start)]
+    assert (
+        '200: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };' in post
+    )
+    assert (
+        '202: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };' in post
+    )

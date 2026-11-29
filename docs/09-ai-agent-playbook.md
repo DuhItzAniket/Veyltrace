@@ -1,6 +1,6 @@
 # 09 · AI agent playbook
 
-> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-10-30
+> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-11-08
 > Goal: three people, each possibly on a different AI coding agent, work from the same rules and produce PRs that look the same. This doc says how to set up each tool so it loads [AGENTS.md](../AGENTS.md), how to run a session, what to paste into the agent, and how to recover when the agent goes wrong.
 > The binding rules are in [AGENTS.md](../AGENTS.md); this doc explains and applies them. If the two disagree, AGENTS.md wins and the lead fixes this doc. Tool-behaviour claims come from [multi_agent_dev_and_sdlc][q1] (official vendor docs fetched 29–30 Oct 2026) unless marked **verify**.
 

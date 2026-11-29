@@ -127,7 +127,8 @@ def _event(t_ns: int, entity: str, kind: str, detail: Mapping[str, Any]) -> dict
 
 
 def _deployment_event(obj: Mapping[str, Any], t_ns: int, ctx: Context) -> dict[str, Any] | None:
-    """A spec change (generation ahead of observedGeneration) as a deploy / config / restart row."""
+    """A spec change (generation ahead of observedGeneration) as a deploy / restart / scale / config
+    row (03 §1 event_kind); a change of the replica count alone is a scale."""
     meta = obj.get("metadata", {})
     if meta.get("namespace") != ctx.app_namespace:
         return None
@@ -137,8 +138,13 @@ def _deployment_event(obj: Mapping[str, Any], t_ns: int, ctx: Context) -> dict[s
     entries = [e for e in meta.get("managedFields", []) or [] if e.get("operation") == "Update"]
     latest = max(entries, key=lambda e: str(e.get("time", "")), default={})
     fields = json.dumps(latest.get("fieldsV1", {}))
-    kind = "deploy" if '"f:image"' in fields else "restart" if "restartedAt" in fields else "config"
     changed = sorted({k for k in ("image", "env", "resources", "replicas") if f'"f:{k}"' in fields})
+    kind = (
+        "deploy" if '"f:image"' in fields
+        else "restart" if "restartedAt" in fields
+        else "scale" if changed == ["replicas"]
+        else "config"
+    )  # fmt: skip
     detail = {"generation": generation, "manager": latest.get("manager"), "fields": changed}
     return _event(t_ns, str(meta.get("name")), kind, detail)
 

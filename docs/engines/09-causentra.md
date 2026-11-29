@@ -1,6 +1,6 @@
 # 09 · Causentra — verify hypotheses with fixed trials and decide the verdict
 
-> Status: v0.1-draft · Lane: Reason · Master: [docs/02-architecture.md §6.9](../02-architecture.md) · Contracts: [docs/03-contracts.md §10](../03-contracts.md) (output), §7, §8, §9.1, §6, §4.2, §5.1, §2.1, §12.1 (inputs) · Last updated: 2026-11-26
+> Status: built (R-10, R-12), checked against the code at `results-code-v1` (#583) · Lane: Reason · Master: [docs/02-architecture.md §6.9](../02-architecture.md) · Contracts: [docs/03-contracts.md §10](../03-contracts.md) (output), §7, §8, §9.1, §6, §4.2, §5.1, §2.1, §12.1 (inputs) · Last updated: 2026-11-26
 
 ## 1. Purpose and scope
 

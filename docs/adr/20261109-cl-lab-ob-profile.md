@@ -1,6 +1,6 @@
 # The `ob` lab profile records image digests per capture and copies the spool out with `docker cp`
 
-- **Status:** Proposed
+- **Status:** Accepted (lead, 29 Nov 2026, #679: the code in `lab/` matches the decision)
 - **Date:** 2026-11-09
 - **Author:** C Lakshanaa (cl)
 - **Deciders:** the lead

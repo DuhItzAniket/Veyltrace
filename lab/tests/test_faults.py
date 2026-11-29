@@ -1,6 +1,6 @@
 import pytest
 from vlab import answer_key
-from vlab.faults import CATALOG, CONTAINER, OB_SERVICES, get_fault, injection
+from vlab.faults import CATALOG, CHAOS_DELETE_TIMEOUT, CONTAINER, FAULTS, OB_SERVICES, get_fault, injection
 
 from veyltrace_contracts.models import AnswerKeyRow
 
@@ -21,6 +21,8 @@ FAULT_CLASSES = {
 }
 INDICATORS = {"cpu", "mem", "diskio", "socket", "latency", "error", "logs", "workload", "unknown"}
 MODES = {"resource", "network", "code", "change", "dependency", "unknown", None}
+#: A vendored-looking image reference for F12 (name@digest).
+IMAGE = "registry.example/productcatalogservice@sha256:" + "0" * 64
 
 
 def _target(fault_id: str) -> str:
@@ -29,16 +31,20 @@ def _target(fault_id: str) -> str:
 
 def test_catalog_has_at_least_eight_fault_types_with_contract_vocabularies() -> None:
     assert len(CATALOG) >= 8  # X-06 acceptance
-    for fault in CATALOG.values():
+    for fault in FAULTS:
         assert fault.fault_class in FAULT_CLASSES
         assert fault.indicator in INDICATORS
         assert fault.mode in MODES
 
 
-@pytest.mark.parametrize("fault_id", sorted(CATALOG))
-@pytest.mark.parametrize("severity", ["L1", "L2"])
-def test_every_entry_builds_an_injection_and_a_valid_answer_key(fault_id: str, severity: str) -> None:
-    fault = get_fault(fault_id, _target(fault_id), severity)
+@pytest.mark.parametrize(
+    ("fault_id", "variant", "severity"),
+    [(f.fault_id, f.variant, level) for f in FAULTS for level in sorted(f.levels)],
+)
+def test_every_entry_builds_an_injection_and_a_valid_answer_key(
+    fault_id: str, variant: str, severity: str
+) -> None:
+    fault = get_fault(fault_id, _target(fault_id), severity, variant)
     inj = injection(
         fault,
         target=_target(fault_id),
@@ -47,6 +53,8 @@ def test_every_entry_builds_an_injection_and_a_valid_answer_key(fault_id: str, s
         namespace="ns",
         duration_s=600,
         cpu_limit="200m",
+        target_port=3550,
+        image=IMAGE,
     )
     assert inj.revert_args, "every fault can be removed"
     assert bool(inj.manifests) != bool(inj.apply_args)
@@ -141,8 +149,8 @@ def test_kills_are_one_shot_at_l1_and_scheduled_at_l2() -> None:
     assert repeat["spec"]["podChaos"] == first["spec"]
     assert first["spec"]["containerNames"] == ["server"]
     assert rep.revert_args == (
-        ("-n", "ns", "delete", "schedules.chaos-mesh.org", "n-r", "--ignore-not-found"),
-        ("-n", "ns", "delete", "podchaos", "n", "--ignore-not-found"),
+        ("-n", "ns", "delete", "schedules.chaos-mesh.org", "n-r", "--ignore-not-found", CHAOS_DELETE_TIMEOUT),
+        ("-n", "ns", "delete", "podchaos", "n", "--ignore-not-found", CHAOS_DELETE_TIMEOUT),
     )
 
 

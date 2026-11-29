@@ -1,6 +1,6 @@
 # 07 · Causatrix — rank candidates with six deterministic rankers and fuse them into a hypothesis slate
 
-> Status: v0.1-draft · Lane: Reason · Master: [docs/02-architecture.md §6.7](../02-architecture.md) · Contracts: [docs/03-contracts.md §8](../03-contracts.md) (output), §7, §6, §2.1 (inputs) · Last updated: 2026-11-26
+> Status: built (R-09), checked against the code at `results-code-v1` (#583) · Lane: Reason · Master: [docs/02-architecture.md §6.7](../02-architecture.md) · Contracts: [docs/03-contracts.md §8](../03-contracts.md) (output), §7, §6, §2.1 (inputs) · Last updated: 2026-11-26
 
 ## 1. Purpose and scope
 
@@ -301,4 +301,3 @@ Bench reads `slate.json` to compute Retrieval@K and Rerank@1 ([04 §7](../04-eva
 [rf-baselines]: ../../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/rcaeval_facts.md#published-baseline-numbers
 [rf-onset]: ../../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/rcaeval_facts.md#onset-and-precedence
 [rf-traces]: ../../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/rcaeval_facts.md#traces-spectrum-and-timing
-

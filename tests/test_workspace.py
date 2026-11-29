@@ -38,7 +38,7 @@ ENGINES = (
 )
 PACKAGES = ("core", *ENGINES, "llm", "gateway")
 CONFIG_SECTIONS = ("core", *ENGINES, "llm", "gateway")
-VERSION = "1.0.0"
+VERSION = "1.0.0"  # the release version, one for every workspace package
 # Engine-to-engine dependencies a spec allows, beyond core + contracts (at most these).
 SPEC_ENGINE_DEPS: dict[str, tuple[str, ...]] = {
     "anomara": ("veyltrace-causalith",),  # 03-anomara §5: the shared entry rule veyltrace_causalith.entry
@@ -99,7 +99,17 @@ SPEC_ENGINE_DEPS["causivra"] = ("veyltrace-llm",)
 SPEC_ENGINE_DEPS["bench"] = ("veyltrace-causentra", "veyltrace-infralume")
 # 06 §3.3: the live receiver decodes OTLP through Infralume's converter veyltrace_infralume.otlp (O-07, #24);
 # the gateway passes it to create_otlp_app instead of the test stub (X-10, #43; G2 in docs/06-live-demo.md).
-SPEC_ENGINE_DEPS["gateway"] = ("veyltrace-infralume",)
+# 06 §3.2, §7: the /health probe uses veyltrace_llm's settings, localhost guard and transport (no
+# prompt). 06 §3.4: the alert watcher calls Anomara's public detect_alert on the buffer, and
+# /live/series shows Anomara's entry SLIs with Causalith's shared entry rule (#679). 06 §4: the MCP
+# verify_hypothesis tool checks a caller's claims with FaultLoom's public validate (X-12, #679).
+SPEC_ENGINE_DEPS["gateway"] = (
+    "veyltrace-anomara",
+    "veyltrace-causalith",
+    "veyltrace-faultloom",
+    "veyltrace-infralume",
+    "veyltrace-llm",
+)
 WHEEL_EXTRA = {"bench": ["decoys/veyltrace_decoys", "stats/veyltrace_stats"]}  # Observe's (#326, #357)
 
 

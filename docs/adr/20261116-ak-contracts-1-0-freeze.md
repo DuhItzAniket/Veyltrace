@@ -1,6 +1,6 @@
 # Contracts freeze at 1.0 after the open engine stacks merge, after prereg-v1 and before R-11
 
-- **Status:** Proposed
+- **Status:** Accepted (lead, 29 Nov 2026, #679: contracts were frozen at tag `contracts-1.0` as decided, 03 §1)
 - **Date:** 2026-11-16
 - **Author:** Aniket Kumar (AK)
 - **Deciders:** the lead; all three lanes (the freeze binds every producer and consumer, [03 §1](../03-contracts.md))

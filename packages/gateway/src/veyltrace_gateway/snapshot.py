@@ -37,7 +37,7 @@ from veyltrace_core.ids import case_id, snapshot_id
 from veyltrace_core.io import TELEMETRY, arrow_schema, contract_info, empty_table, encode
 from veyltrace_gateway.buffer import TIME_COLUMN, LiveBuffer
 
-__all__ = ["LIVE_DATASET", "SNAPSHOT_DIR", "Snapshot", "write_snapshot"]
+__all__ = ["LIVE_DATASET", "SNAPSHOT_DIR", "Snapshot", "Trigger", "window", "write_snapshot"]
 
 LIVE_DATASET: Final = "live"
 #: Snapshot folders under the data root (06 §3.4); also the dataset's index name (01 §2).
@@ -57,9 +57,10 @@ class Snapshot:
     rows: dict[str, int]
 
 
-def _window(buffer: LiveBuffer, source: str, start_ns: int, end_ns: int) -> pa.Table:
+def window(buffer: LiveBuffer, source: str, start_ns: int, end_ns: int) -> pa.Table:
     """Rows of `source` with data time in [start, end]; exact repeats dropped for unique-key
-    contracts (a point the Collector sent in two requests is one row, 03 §2.2-2.4 keys)."""
+    contracts (a point the Collector sent in two requests is one row, 03 §2.2-2.4 keys). The alert
+    watcher reads the buffer through this too, so it judges the rows a snapshot would hold."""
     name = TELEMETRY[source]
     tables = buffer.tables(source) if source != "events" else []
     if not tables:
@@ -76,18 +77,26 @@ def _window(buffer: LiveBuffer, source: str, start_ns: int, end_ns: int) -> pa.T
 
 
 def write_snapshot(
-    buffer: LiveBuffer, data_root: Path, at_ns: int, before_min: int, trigger: Trigger
+    buffer: LiveBuffer,
+    data_root: Path,
+    at_ns: int,
+    before_min: int,
+    trigger: Trigger,
+    settle_ns: int = 0,
 ) -> Snapshot | None:
-    """Write the window [t_trigger − before_min, t_trigger], where t_trigger = min(at_ns, newest
-    buffered data time) (the manual settle is 0, 06 §6), and return it, or None when the window
-    holds no rows. Raises ContractValidationError when two different rows share a unique key (the
-    converter's combine rule did not cover them)."""
+    """Write the window [t_trigger − before_min, t_trigger + settle_ns], where t_trigger =
+    min(at_ns, newest buffered data time), and return it, or None when the window holds no rows.
+    "Diagnose now" has no settle (06 §6 `live.manual_settle_s` = 0); the alert watcher passes
+    `live.settle_s`, so the incident window has post-alert data (06 §3.4 step 1). Raises
+    ContractValidationError when two different rows share a unique key (the converter's combine
+    rule did not cover them)."""
     newest = buffer.stats().newest_ns
     if newest is None:
         return None
     t_trigger_ns = min(at_ns, newest)
     start = t_trigger_ns - before_min * _NS_PER_MIN
-    tables = {source: _window(buffer, source, start, t_trigger_ns) for source in TELEMETRY}
+    end = t_trigger_ns + settle_ns
+    tables = {source: window(buffer, source, start, end) for source in TELEMETRY}
     if not any(t.num_rows for t in tables.values()):
         return None
     payloads = {source: encode(TELEMETRY[source], table) for source, table in tables.items()}

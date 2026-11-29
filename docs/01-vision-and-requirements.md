@@ -1,6 +1,6 @@
 # 01 · Vision and requirements
 
-> **Status:** v1.0-draft · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-10-30
+> **Status:** v1.0 · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-11-29 (v1.0.0 scope, #679)
 > Master spec: [02-architecture](02-architecture.md). If this doc disagrees with 02, 02 wins and this doc is fixed.
 > Every number here is cited (`[note §Q]` links to the research notes), is a default stated in 02, or is labelled *target* or *estimate*. Targets are goals for v1.0, not results. Results exist only in `bench/results/` ([AGENTS.md §4.8](../AGENTS.md)).
 > Terms are defined in [13-glossary](13-glossary.md).
@@ -72,7 +72,7 @@ From [02 §11](02-architecture.md) (binding):
 - A chat interface over raw logs.
 - GNN trace models, full causal discovery over all series, LLM-prior causal discovery.
 - LLM-as-judge anywhere in the decision path.
-- Multi-tenant auth, RBAC, hosted SaaS.
+- Multi-tenant auth, RBAC, hosted SaaS. The gateway's single-user bearer token, which lets a user's own phone reach their own computer, is in scope ([06 §3.6](06-gateway-and-console.md#36-binding-auth-cors-and-the-served-console)).
 - Training or fine-tuning LLMs (a fine-tuned small verifier is a post-v1.0 research idea).
 
 Also out of scope for v1.0, per other binding docs and the research:
@@ -151,10 +151,13 @@ Each requirement has an acceptance test. "Task" is the roadmap issue in [07-road
 | FR-28 | Serve an HTTP API with OpenAPI-generated TypeScript types. | Contract tests pass; CI fails on type drift. | gateway | X-04 |
 | FR-29 | Show case list, verdict, candidate set, evidence table, propagation graph, timeline and receipt in the console. | Renders synthetic and RE2 runs. | console | X-05, X-10 |
 | FR-30 | Live mode: receive OTLP, buffer, snapshot the window on an SLO breach or "Diagnose now", and run the offline pipeline on the snapshot. | Injected fault on Online Boutique → AI-off verdict on screen in ≤ 5 min; the live verdict replays. | gateway, console, lab | X-10 |
-| FR-31 | Expose `diagnose`, `verify_hypothesis` and `get_receipt` over MCP. | Callable from Claude Code and Codex. | gateway | X-12 (cut 4th) |
+| FR-31 | Expose `diagnose`, `verify_hypothesis` and `get_receipt` over MCP. | Callable from Claude Code and Codex. | gateway | X-12 (cut 4th on 23 Nov; built for v1.0.0, not evaluated) |
 | FR-32 | Run a laptop fault lab: Online Boutique on kind with Chaos Mesh, at least 8 fault types, load generator, capture packager with separate answer keys and a validation rule. | 8 fault types captured once each; validated-case count posted daily. | lab | X-02, X-06, X-11 |
-| FR-33 | Package VeylLab as Parquet plus answer keys plus a Croissant metadata draft. | Ships in v1.0 if ≥ 120 validated cases, else v1.1. | lab | X-14 |
+| FR-33 | Package VeylLab as Parquet plus answer keys plus a Croissant metadata draft. | `lab/release.py` builds the layout; the dataset is published only with ≥ 120 validated cases, when the lead decides. | lab | X-14 |
 | FR-34 | Generate synthetic cases `synth-01…05` (CPU hog, delay, error injection, change-induced regression, no fault) with answer keys. | Two runs give identical hashes. | core | R-03 |
+| FR-35 | Ship desktop apps for Windows, macOS and Linux that run the engine and gateway on the computer and show the console. | The installed app starts the bundled engine and shows a verdict for a synth case; `apps/veyltrace/scripts/smoke_bundle.py` gives the checkout's output hashes. | apps | #679 |
+| FR-36 | Ship phone apps for Android and iOS as clients of a gateway the user pairs. | The phone app pairs with a LAN gateway (address and token, never a token in a URL) and shows that gateway's runs. | apps, gateway, console | #679 |
+| FR-37 | Give the console a light (white and green) and a dark theme, following the system, with a switch. | Every text pair is at least 4.5:1 in both themes; status is never shown by colour alone. | console | #679 |
 
 ## 8. Non-functional requirements
 
@@ -169,8 +172,8 @@ Each requirement has an acceptance test. "Task" is the roadmap issue in [07-road
 | NFR-7 | **No ground-truth leakage.** | Engines see only opaque `case_id`s; answer keys are read only in `bench/` and `lab/`; deny-list scrub test passes. | [02 §2 P7](02-architecture.md) | FR-3 test; isolation scan |
 | NFR-8 | **Missing telemetry degrades honestly.** | A missing source makes rankers abstain and trials `untestable`, pushing the status toward `INCONCLUSIVE` with an ask; never a crash. | [02 §9](02-architecture.md) | Telemetry-ablation experiment (O-09, R-16) |
 | NFR-9 | **Licence.** Code is Apache-2.0. Dependencies must allow redistribution under Apache-2.0. | Do not vendor RCAEval's bundled CausalRCA or RUN (no licence). Do not use non-commercial weights (Moirai 2.0, TimesFM 3.0) in any default path. VeylLab data released as CC BY 4.0 (*target*). Avoid redistributing k6 (AGPL-3.0). | [sota_methods §Q5][sota]; [novel_building_blocks §Q1][nb]; [benchmarks_and_testbed §Q4][bt] | Dependency review in `chore(deps)` PRs |
-| NFR-10 | **Accessible console.** | *Target:* WCAG 2.1 AA for the verdict, candidate-set, evidence and receipt views: fully keyboard-operable; status always shown as text, never by colour alone; text contrast meets AA; every chart and graph has a table or list equivalent (evidence table, timeline list); motion respects reduced-motion settings. | a priori | Checklist in the console PR template; details owned by [06-gateway-and-console](06-gateway-and-console.md) |
-| NFR-11 | **Portability.** | Python 3.12; Windows 11 laptops for development and the lab; CI on the pinned `ubuntu-24.04` image ([10 §5.3](10-sdlc-and-quality.md)); LF line endings. | [02 §8](02-architecture.md); `.gitattributes` | CI; weekly determinism run on one Windows laptop (see [12-risks](12-risks.md) RK-15) |
+| NFR-10 | **Accessible console.** | *Target:* WCAG 2.1 AA for the verdict, candidate-set, evidence and receipt views: fully keyboard-operable; status always shown as text, never by colour alone; text contrast meets AA; every chart and graph has a table or list equivalent (evidence table, timeline list); motion respects reduced-motion settings. The same target holds in the dark theme and in the desktop and phone apps, which show the same console. | a priori | Checklist in the console PR template; details owned by [06-gateway-and-console](06-gateway-and-console.md) |
+| NFR-11 | **Portability.** | Python 3.12; Windows 11 laptops for development and the lab; CI on the pinned `ubuntu-24.04` image ([10 §5.3](10-sdlc-and-quality.md)); LF line endings. The apps target Windows, macOS, Linux, Android and iOS ([apps/veyltrace](../apps/veyltrace/README.md) lists which are built and tested). | [02 §8](02-architecture.md); `.gitattributes` | CI; weekly determinism run on one Windows laptop (see [12-risks](12-risks.md) RK-15) |
 | NFR-12 | **Maintainability.** | Types everywhere (pyright strict in engines); unit, golden and property tests; PRs ≤ 400 changed lines excluding fixtures and generated code. | [AGENTS.md §3, §5](../AGENTS.md) | CI `lint`, `types`, `tests` |
 | NFR-13 | **Result provenance.** | Every reported number comes from `bench/results/` produced by a committed config at a clean commit; dirty runs are never used for paper tables. | [AGENTS.md §4.8](../AGENTS.md); [03 §12](03-contracts.md) | `run_manifest.code.dirty`; R-17 |
 | NFR-14 | **Safe public repository.** | No secrets, datasets, `.parquet`/`.duckdb` files, model weights or `runs/` output committed; LLM tools are read-only; no write actions on the cluster. | [AGENTS.md §4.6](../AGENTS.md); [02 §6.8, §11](02-architecture.md) | `.gitignore`; review; see [12-risks](12-risks.md) RK-17 |
@@ -198,8 +201,8 @@ Each criterion is tied to a milestone in [07 §1](07-roadmap.md) and to a resear
 | SC-8 | M4 | **Cost.** p50 and p95 wall time, peak RSS and LLM tokens per case reported for the deterministic and AI paths, with each laptop's hardware spec. | RQ5 |
 | SC-9 | M3 (22 Nov) | **Demo.** A fault injected into Online Boutique on a team laptop produces a verdict on screen in ≤ 5 min with `--ai off`, and that live verdict replays. The AI-on result follows on the split or cassette demo ([02 §10](02-architecture.md)). | — |
 | SC-10 | M4 (29 Nov) | Every table and figure in the paper plan regenerates from committed experiment configs; paper draft v1 complete; no open P0/P1 bugs. | all |
-| SC-11 | M5 (1 Dec) | `v1.0.0` tagged; Zenodo DOI minted; `CITATION.cff` updated with the DOI; `REPRODUCE.md` verified on a clean clone by a teammate who did not write it; demo video in release assets. | — |
-| SC-12 | M5 (conditional) | VeylLab ships in v1.0 if ≥ 120 validated cases exist, otherwise in v1.1 ([02 §12](02-architecture.md); [07 §6](07-roadmap.md)). | — |
+| SC-11 | M5 (planned 1 Dec; moved past it on 29 Nov, [07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)) | `v1.0.0` tagged; Zenodo DOI minted; `CITATION.cff` updated with the DOI; `REPRODUCE.md` verified on a clean clone by a teammate who did not write it; demo video in release assets. | — |
+| SC-12 | M5 (conditional) | VeylLab is published only once ≥ 120 validated cases exist. v1.0.0 has the release build (`lab/release.py`) but not the cases, so the dataset is not part of v1.0.0; when to publish is the lead's decision ([02 §12](02-architecture.md); [07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)). | — |
 
 The "never cut" list in [07 §1.1](07-roadmap.md) defines the minimum v1.0: RE2 AI-off pipeline, trials T1–T4, conformal set and abstention, replay, Relentra `brief`, console verdict view, live demo on Online Boutique. SC-1, SC-3(a), SC-4, SC-6 and SC-9 cover it.
 
@@ -209,10 +212,10 @@ The "never cut" list in [07 §1.1](07-roadmap.md) defines the minimum v1.0: RE2 
 
 | Constraint | Detail |
 |---|---|
-| Time | One month: Sat 31 Oct – Tue 1 Dec 2026 ([07](07-roadmap.md)). |
+| Time | One month planned: Sat 31 Oct – Tue 1 Dec 2026 ([07](07-roadmap.md)). Results were frozen on Sun 29 Nov (`results-v1`); the same day the lead moved v1.0.0 past 1 Dec to build the full product ([07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)). |
 | People | Three students (RV University, Bengaluru), one lane each, each with a different AI coding agent ([08 §2](08-collaboration-and-git.md)). |
 | Hardware | 16 GB Windows laptops. WSL2 gives its VM 50% of Windows RAM by default ([benchmarks_and_testbed §Q3][bt]). No GPU assumed. |
-| No cloud (for now) | No cloud services in the build or demo; any remote LLM is opt-in. Cloud is post-v1.0 ([02 §10](02-architecture.md)). |
+| No cloud (for now) | No cloud services in the build or demo; any remote LLM is opt-in. Cloud is post-v1.0 ([02 §10](02-architecture.md)). The phone app talks to the user's own computer, not to a cloud service. |
 | Public repository | `github.com/DuhItzAniket/Veyltrace` is public: standard Actions runners are free, Zenodo can archive it, and merge queue is unavailable on a personal-account repo ([multi_agent_dev §Q3–Q5][md]). |
 | Licence | Apache-2.0 for code ([LICENSE](../LICENSE)). |
 | Determinism and isolation | No AI or network in the decision path; frozen contracts after M1 ([AGENTS.md](../AGENTS.md)). |

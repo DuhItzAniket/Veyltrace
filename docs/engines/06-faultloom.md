@@ -1,6 +1,6 @@
 # 06 · FaultLoom — weave observations into per-candidate evidence atoms
 
-> Status: v0.1-draft · Lane: Reason · Master: [docs/02-architecture.md §6.6](../02-architecture.md) · Contracts: [docs/03-contracts.md §7](../03-contracts.md) (output), §2.1, §2.6, §3–§6, §8, §9.1 (inputs) · Last updated: 2026-10-30
+> Status: built (R-08), checked against the code at `results-code-v1` (#536) · Lane: Reason · Master: [docs/02-architecture.md §6.6](../02-architecture.md) · Contracts: [docs/03-contracts.md §7](../03-contracts.md) (output), §2.1, §2.6, §3–§6, §8, §9.1 (inputs) · Last updated: 2026-11-25
 
 ## 1. Purpose and scope
 
