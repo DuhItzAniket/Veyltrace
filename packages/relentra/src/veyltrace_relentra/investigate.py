@@ -304,7 +304,9 @@ class _Run:
             trace.state("validation_failed")
             trace.state("drop_proposal", f"proposal: service {service!r} is not the picked one")
             return None
-        proposal, problems, drops = check_proposal(reply.value, "proposal", enums, self.domain, self.settings.brief)
+        proposal, problems, drops = check_proposal(
+            reply.value, "proposal", enums, self.domain, self.settings.brief
+        )
         trace.state("validation_failed" if problems else "validated")
         for drop in drops:
             trace.state(drop.kind, drop.detail)
