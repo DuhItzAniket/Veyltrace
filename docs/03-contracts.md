@@ -530,7 +530,7 @@ The fully resolved configuration of the run, so replay never depends on the repo
 | Field | Type | Notes |
 |---|---|---|
 | `schema_version` | str | `"1.0.0"` |
-| `sections` | {section: object} | one entry per config file, keyed by file stem (`core`, the ten engines, `llm`), each the section body after overrides. Every `paths` and `fetch` subtree is left out, and `config/gateway.yaml` never enters the lock. `ai.mode` is a run parameter, not a config key, so it is not in the lock. Path-valued keys are stored unexpanded, as POSIX paths relative to a named root (never absolute, never with backslashes) |
+| `sections` | {section: object} | one entry per config file, keyed by file stem (`core`, the ten engines, `llm`), each the section body after overrides. The `paths` subtree of `core`, the `signing` subtree of `causivra` and every `fetch` subtree are left out, and `config/gateway.yaml` never enters the lock. `ai.mode` is a run parameter, not a config key, so it is not in the lock. Path-valued keys are stored unexpanded, as POSIX paths relative to a named root (never absolute, never with backslashes) |
 | `calibration`? | {`family_id`, `sha256`, `content`} | the calibration file selected for this run: its `family_id` (§12.1), its SHA-256 (the same value as `run_manifest.calibration_sha256`) and its content (a `calibration` object, §12.1); null when the run is uncalibrated |
 
 ---

@@ -101,10 +101,6 @@
         "max_sentences": 5,
         "scope": "summary"
       },
-      "signing": {
-        "enabled": false,
-        "public_key_path": null
-      },
       "why_not": {
         "max": 3
       }

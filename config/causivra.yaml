@@ -1,7 +1,7 @@
 # config/causivra.yaml: section "causivra" (file stem). Owner: Explain lane.
 # Spec: docs/engines/10-causivra.md §4. Overrides can only name keys present here
 # (packages/core/README.md). X-03: the deterministic card keys; X-09 adds the checker (#458) and
-# narration (#466) keys; the signing keys come later.
+# narration (#466) keys; #679 adds the signing keys (environment, outside config.lock.json).
 
 card:
   # Atoms in the evidence table, trial atoms kept first (10 §3.1 step 3; a priori).
@@ -86,3 +86,16 @@ narration:
   budget_ms: 60000
   # Show atom values in the evidence rows (an ablation, 10 §9); the checker still applies.
   show_values: false
+
+# Receipt signing (10 §3.8 step 6, R2 of §3.9; ADR 20261129-ak-receipt-signing). Environment, not
+# analysis config: core keeps this subtree out of config.lock.json, so it changes no artefact hash,
+# no config_sha256 and no run id. Demo only, off by default.
+signing:
+  # true → step 10b writes receipt.json.minisig (minisign format) with the unencrypted secret key
+  # named by the environment variable VEYLTRACE_MINISIGN_SECRET_KEY, never a repository path. A
+  # missing or unusable key leaves the receipt unsigned with a warning (10 §6).
+  enabled: false
+  # minisign public key that `veyltrace replay` checks a receipt.json.minisig against (R2; a bad
+  # signature is exit 3). A relative path is resolved against the directory holding config/.
+  # null → a signature is reported, not verified. `replay --public-key` overrides it.
+  public_key_path: null

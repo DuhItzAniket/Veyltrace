@@ -162,6 +162,8 @@ class RunContext:
     only for the infralume and alert steps. It is a separate field, not derived from `step`, so an
     engine cannot gain it with `dataclasses.replace(ctx, step="infralume")`; its name is on the
     isolation literal scan's ban list outside core (D-15).
+    `convert_cache` False makes Infralume convert the case from its raw files, neither reading nor
+    writing its convert cache (`veyltrace replay --full` re-hashes the raw inputs, 10 §3.9).
     """
 
     case_id: str
@@ -177,6 +179,7 @@ class RunContext:
     force_record: bool = False
     resolved: ResolvedConfig | None = None
     unredacted_hint: bool = False
+    convert_cache: bool = True
 
     def __post_init__(self) -> None:
         if not is_case_id(self.case_id):
@@ -268,6 +271,8 @@ class RunPlan:
     derived MCP run whose proposals are written at the relentra step. The pinning fields
     `runs_root`, `config_dir`, `code_commit` and `env` let fixtures and tests fix the environment
     (M0 lead decision 2026-11-06: fixtures pin code_commit="fixture" and constant env values).
+    `convert_cache` False bypasses Infralume's convert cache (RunContext.convert_cache); outputs
+    are the same either way, only the raw files are read and hashed again.
     """
 
     dataset: str
@@ -289,6 +294,7 @@ class RunPlan:
     config_dir: Path | None = None
     code_commit: str | None = None
     env: Mapping[str, Any] | None = None
+    convert_cache: bool = True
 
     def __post_init__(self) -> None:
         if re.fullmatch(DATASET_PATTERN, self.dataset) is None:
