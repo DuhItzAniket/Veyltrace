@@ -11,6 +11,16 @@ function setText(id, value) {
   if (el) el.textContent = value == null ? "" : String(value);
 }
 
+// An address is copied by hand, so it may wrap only after ':' or '/', never inside the host or port.
+function setUrl(id, value) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.replaceChildren();
+  for (const part of String(value == null ? "" : value).split(/(?<=[:/])/)) {
+    el.append(document.createTextNode(part), document.createElement("wbr"));
+  }
+}
+
 // Called by Rust through `eval` while the engine starts.
 window.vtStatus = function (status) {
   setText("step", status.step);
@@ -40,7 +50,7 @@ function renderPair() {
   document.getElementById("paired").hidden = false;
   document.getElementById("lan-off").hidden = Boolean(data.lan);
   document.getElementById("lan-on").hidden = !data.lan;
-  setText("url", data.url);
+  setUrl("url", data.url);
   setText("token", data.token);
   // The SVG comes from Rust's QR encoder; as an <img> it cannot run script either way.
   document.getElementById("qr").src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.qrSvg || "");

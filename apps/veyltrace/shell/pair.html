@@ -11,8 +11,11 @@
     <main class="page">
       <div class="brand"><img src="mark.svg" alt="" /><b>Pair a phone</b></div>
       <div id="failed" class="notice bad" role="alert" hidden>
-        <strong>No pairing code</strong>
-        <span id="failed-message"></span>
+        <span class="shape" aria-hidden="true">✖</span>
+        <div>
+          <strong>No pairing code</strong>
+          <span id="failed-message"></span>
+        </div>
       </div>
       <pre id="output" class="log" tabindex="0" hidden></pre>
       <section id="paired" hidden>
@@ -27,16 +30,19 @@
           <img id="qr" class="qr" alt="QR code holding the address and token" />
           <dl>
             <dt>Address</dt>
-            <dd id="url" class="mono"></dd>
+            <dd id="url" class="mono url"></dd>
             <dt>Token</dt>
             <dd id="token" class="mono"></dd>
           </dl>
         </div>
         <div id="lan-off" class="notice warn" hidden>
-          <strong>The engine listens only on this computer</strong>
-          A phone can reach it once you turn on Listen on the local network. The engine restarts,
-          and from then on every request needs the token.
-          <div class="actions"><button data-action="lan-on">Listen on the local network</button></div>
+          <span class="shape" aria-hidden="true">▲</span>
+          <div>
+            <strong>The engine listens only on this computer</strong>
+            A phone can reach it once you turn on Listen on the local network. The engine restarts,
+            and from then on every request needs the token.
+            <div class="actions"><button data-action="lan-on">Listen on the local network</button></div>
+          </div>
         </div>
         <p id="lan-on" class="muted" hidden>
           The engine listens on the local network and restarted with this token. On Windows, the

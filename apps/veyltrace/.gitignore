@@ -9,3 +9,5 @@ src-tauri/tauri.bundle.json
 .cache/
 # The phone apps' web content, assembled by scripts/mobile_web.mjs.
 .mobile-web/
+# Inter for the shell pages, copied from the console's npm package by scripts/shell_fonts.mjs.
+shell/fonts/

@@ -1,8 +1,20 @@
-/* Desktop shell pages (splash, engine error, phone pairing). The v1.0 palette from the console
-   (#679 brief): white surfaces, green brand, light gray; dark mode follows the system. Every
-   text/background pair below meets WCAG AA. */
+/* Desktop shell pages (splash, engine error, phone pairing) in the console's design system
+   (docs/06 §5.4): white surfaces, green brand, light gray, Inter; dark mode follows the system.
+   Every text/background pair below meets WCAG AA, as in the console. */
+/* Inter from the console's own npm copy (@fontsource-variable/inter), put in shell/fonts/ by
+   scripts/shell_fonts.mjs before a build; without it the pages fall back to system-ui. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("fonts/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+/* The console's tokens (console/src/styles.css), same names and values. The shell pages live on
+   the app's own origin, so they cannot read the console's saved theme: they follow the system,
+   which is also the console's default. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #ffffff;
   --surface: #f6f8f7;
   --surface-2: #edf1ef;
@@ -11,17 +23,24 @@
   --text-muted: #56605c;
   --brand: #00ae42;
   --brand-strong: #00873a;
-  --on-brand: #ffffff;
   --brand-weak: #e5f6eb;
-  --bad: #c0262d;
-  --bad-weak: #fdecec;
+  --on-brand: #ffffff;
+  --link: #007a34;
+  /* --brand is 2.94:1 on white, under the 3:1 non-text minimum, so the light ring uses --brand-strong. */
+  --focus: #00873a;
   --warn: #9a5b00;
   --warn-weak: #fff4e0;
-  --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
-  --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bad: #c0262d;
+  --bad-weak: #fdecec;
+  --font: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --target: 36px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --bg: #0e1110;
     --surface: #151a18;
     --surface-2: #1c2220;
@@ -30,12 +49,14 @@
     --text-muted: #9ba6a2;
     --brand: #2cd36b;
     --brand-strong: #2cd36b;
-    --on-brand: #0e1110;
     --brand-weak: #0f2e1c;
+    --on-brand: #0e1110;
+    --link: #2cd36b;
+    --focus: #2cd36b;
+    --warn: #f2b84b;
+    --warn-weak: #2d2210;
     --bad: #ff8a8f;
-    --bad-weak: #3a1416;
-    --warn: #f2b45c;
-    --warn-weak: #33260f;
+    --bad-weak: #34161a;
   }
 }
 * {
@@ -49,12 +70,15 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 var(--sans);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 :focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .brand {
@@ -86,7 +110,7 @@ pre {
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   line-height: 1.45;
   overflow: auto;
@@ -100,16 +124,17 @@ pre {
 }
 button {
   font: inherit;
-  font-weight: 600;
-  padding: 8px 14px;
-  border-radius: 8px;
+  font-weight: 550;
+  min-height: var(--target);
+  padding: 0 0.9rem;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg);
   color: var(--text);
   cursor: pointer;
 }
 button:hover {
-  background: var(--surface-2);
+  background: var(--surface);
 }
 button.primary {
   background: var(--brand-strong);
@@ -117,12 +142,18 @@ button.primary {
   color: var(--on-brand);
 }
 button.primary:hover {
-  filter: brightness(1.06);
+  filter: brightness(0.94);
 }
+/* As the console's .notice: a 4px status edge, a shape and a word, never colour alone. */
 .notice {
-  border-radius: 8px;
-  padding: 10px 12px;
-  border: 1px solid;
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  background: var(--surface);
 }
 .notice.bad {
   background: var(--bad-weak);
@@ -131,6 +162,9 @@ button.primary:hover {
 .notice.warn {
   background: var(--warn-weak);
   border-color: var(--warn);
+}
+.notice .shape {
+  font-weight: 700;
 }
 .notice strong {
   display: block;
@@ -213,7 +247,7 @@ button.primary:hover {
 img.qr {
   width: 280px;
   height: 280px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: #ffffff;
 }
@@ -229,5 +263,9 @@ dt {
 dd {
   margin: 0;
   user-select: text;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+/* shell.js puts <wbr> after each ':' and '/'; a part breaks inside only if it is wider than the column. */
+dd.url {
+  overflow-wrap: break-word;
 }

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import { setConnection } from "./api";
+import { NO_GATEWAY_EVENT, setConnection } from "./api";
 import { loadConnection, normaliseOrigin, parsePairing } from "./connection";
 import { CONFIRMED, Raw, renderAt, stubGateway } from "./test/gateway";
 import { applyTheme, loadTheme } from "./theme";
@@ -126,6 +126,51 @@ describe("connection", () => {
     renderAt("/");
     expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
     expect((await screen.findByRole("alert")).textContent).toContain("401");
+  });
+
+  it("opens the Connection screen when no gateway answers at the page's origin", async () => {
+    // The phone app's first start: its own origin serves only the bundled console, so every API
+    // path comes back as index.html with status 200.
+    const page = new Raw(
+      () => new Response("<!doctype html><div id=root></div>", { headers: { "content-type": "text/html" } }),
+    );
+    stubGateway({ "/datasets": page, "/health": page });
+    renderAt("/");
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    const notices = await screen.findAllByRole("status");
+    expect(notices.some((n) => n.textContent.includes("No Veyltrace gateway answers here yet"))).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reports a tested address that serves no API inline, without leaving for the first-start notice", async () => {
+    // Only the candidate's origin serves an HTML page; the connection in use is a real gateway.
+    stubGateway();
+    const gateway = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (url.origin !== "http://192.0.2.20:8000") return gateway(input, init);
+      return Promise.resolve(
+        new Response("<!doctype html><p>router</p>", { headers: { "content-type": "text/html" } }),
+      );
+    });
+    const noGateway = vi.fn();
+    window.addEventListener(NO_GATEWAY_EVENT, noGateway);
+    try {
+      renderAt("/connection");
+      fireEvent.change(await screen.findByLabelText("Gateway URL"), {
+        target: { value: "http://192.0.2.20:8000" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+      expect(
+        await screen.findByText(
+          /^Could not reach the gateway: no Veyltrace gateway answered at http:\/\/192\.0\.2\.20:8000\./,
+        ),
+      ).toBeTruthy();
+      expect(noGateway).not.toHaveBeenCalled();
+      expect(screen.queryByText(/No Veyltrace gateway answers here yet/)).toBeNull();
+    } finally {
+      window.removeEventListener(NO_GATEWAY_EVENT, noGateway);
+    }
   });
 
   it("reads the pairing QR text and refuses anything else", () => {

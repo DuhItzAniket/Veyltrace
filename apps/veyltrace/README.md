@@ -34,6 +34,18 @@ in `src-tauri/gen/android/`.
 `~/.local/share/dev.veyltrace.console` on Linux. It also holds `shell.json` (port, network
 setting) and `logs/` (`engine.log`, `engine.1.log`, `shell.log`).
 
+### Splash, error and pairing windows
+
+The pages in `shell/` use the console's design system (docs/06 §5.4): the same tokens with the
+same values in light and dark (`shell/shell.css`; `scripts/shell_fonts.test.mjs` compares them with
+`console/src/styles.css`), the console's buttons, focus ring and notices, and a shape next to every
+status word, so status is never colour alone. Inter is the console's own npm copy
+(`@fontsource-variable/inter`): `scripts/shell_fonts.mjs` puts the latin face and its SIL OFL
+licence into `shell/fonts/` (gitignored) during `pnpm run console`, which every bundle runs first.
+Without it the pages fall back to system-ui. These pages live on the app's own origin, not the
+gateway's, so they cannot read the theme saved in the console: they follow the system theme, which
+is also the console's default.
+
 ### Phone pairing
 
 Engine > Pair a phone… runs `python -m veyltrace_gateway pair --json --host 0.0.0.0 --port P`.
@@ -76,7 +88,7 @@ as a dev dependency (`@tauri-apps/cli` 2.12.6), so `pnpm install` here is enough
 cd apps/veyltrace
 pnpm install --frozen-lockfile
 pnpm build-runtime  # scripts/build_runtime.py: CPython + engine wheels -> src-tauri/resources/runtime-<triple>/
-pnpm bundle         # builds the console (pnpm -C ../../console build), then the installer
+pnpm bundle         # builds the console (pnpm -C ../../console build), copies Inter for shell/, then the installer
 ```
 
 The script is `build-runtime`, not `runtime`: pnpm 12 has a built-in `pnpm runtime` command that
@@ -107,7 +119,7 @@ target's own interpreter.
 
 | Platform | Where | Output | Status |
 |---|---|---|---|
-| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. | built and tested here |
+| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested here |
 | Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg |
 | macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
 | Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | built here; installed and tested on a phone (Android 15), see [Phone app](#phone-app) |
@@ -158,9 +170,17 @@ CORS.
 1. On the computer: the desktop app's Engine > Listen on the local network (it pairs first), or
    `uv run python -m veyltrace_gateway pair` and then
    `uv run python -m veyltrace_gateway --host 0.0.0.0 --allow-lan`.
-2. On the phone: open Veyltrace, enter the engine address (`http://<computer's LAN IP>:<port>`)
-   and the token, or scan the pairing QR code with the phone's camera app and paste its text
-   into the pairing field, which fills in both. The app has no scanner of its own.
+2. On the phone: open Veyltrace. With no saved connection, the console's API calls reach only
+   the app's own origin, which answers with the bundled `index.html`, so the console opens its
+   Connection screen with a "no gateway answers here yet" notice. Enter the engine address
+   (`http://<computer's LAN IP>:<port>`) and the token, or scan the pairing QR code with the
+   phone's camera app and paste its text into the pairing field, which fills in both. The app
+   has no scanner of its own.
+
+To try the app over USB without a LAN bind, forward the phone's loopback port to a loopback
+gateway with `adb reverse tcp:<port> tcp:<port>` and connect to `http://127.0.0.1:<port>`. With
+`api.auth_required: true` the loopback gateway still requires the token from `pair`. Remove the
+forward afterwards with `adb reverse --remove tcp:<port>`.
 
 The console stores the address and token under its connection key (`veyltrace.connection`) in the
 webview's localStorage, on that phone only. The token goes in an `Authorization` header, never in
@@ -292,33 +312,36 @@ Each macos job builds the embedded engine on its runner, bundles it and runs `sm
 before it uploads. The workflow has not been run yet, so the macOS and iOS builds are untested.
 Attaching any build to a release is a separate, manual step.
 
-## Sizes (measured 2026-11-29, Windows x64, commit b3a36855)
+## Sizes
+
+Windows x64 (measured 2026-11-29, commit 7bfb7d4c, the final console of #679):
 
 | Item | Size |
 |---|---|
-| Runtime folder (`runtime-x86_64-pc-windows-msvc`) | 246.5 MB, 5,682 files; longest relative path 105 characters |
-| NSIS installer | 55.65 MiB |
-| Installed (per-user, silent install in 17 s) | 238.8 MB, 5,687 files |
+| Runtime folder (`runtime-x86_64-pc-windows-msvc`) | 288.7 MB, 7,756 files; longest relative path 131 characters |
+| NSIS installer | 67.20 MiB |
+| Installed (per-user, silent install in 21 s) | 293.9 MB, 7,771 files |
 | Shell executable | 3.4 MB |
-| Console build | 309 KB |
-| `build_runtime.py` (CPython archive cached, uv cache warm) | 37 s |
-| Launch to engine ready (installed, warm) | 2.6 s |
+| Console build (with the Inter faces) | 1.58 MB |
+| `build_runtime.py` (CPython archive cached, uv cache warm) | 39 s |
+| `pnpm bundle` (Rust release build warm) | 4 min |
+| Launch to engine ready (installed; first launch after install / warm) | 2.2 s / 1.6 s |
 
-Linux x64 (measured 2026-11-29 in WSL2 Ubuntu 24.04, commit 068fec8c):
+Linux x64 (measured 2026-11-29 in WSL2 Ubuntu 24.04, commit d3075ad8):
 
 | Item | Size |
 |---|---|
-| Runtime folder (`runtime-x86_64-unknown-linux-gnu`) | 527.4 MB, 8,719 files (the Linux numpy, scipy and pyarrow wheels bundle their own BLAS and Arrow libraries); `build_runtime.py` 16 s with the uv cache warm |
-| `.deb` | 175.2 MiB; installed size 522,939 KiB |
-| `.AppImage` | 199.5 MiB |
-| Shell executable | 4.7 MB; needs glibc 2.39, the glibc of the build host. Build release artifacts on Ubuntu 22.04 (glibc 2.35) so that they run on older systems. |
+| Runtime folder (`runtime-x86_64-unknown-linux-gnu`) | 458.8 MB, 8,691 files (the Linux numpy, scipy and pyarrow wheels bundle their own BLAS and Arrow libraries); `build_runtime.py` 11 s with the uv cache warm |
+| `.deb` | 183.9 MiB; installed size 551,218 KiB |
+| `.AppImage` | 207.4 MiB |
+| Shell executable | 4.8 MB; needs glibc 2.39, the glibc of the build host. Build release artifacts on Ubuntu 22.04 (glibc 2.35) so that they run on older systems. |
 
-Android arm64 (measured 2026-11-29 on Windows, Tauri CLI 2.12.6):
+Android arm64 (measured 2026-11-29 on Windows, Tauri CLI 2.12.6, commit 7bfb7d4c):
 
 | Item | Size |
 |---|---|
 | Release APK (unsigned; LTO, `opt-level = "s"`, stripped) | 6.1 MiB, Rust library 4.7 MB |
-| Debug APK | 250.2 MiB (unstripped Rust library with debug info, 128 MB, stored uncompressed) |
-| Cold start to the first screen (Moto G35, Android 15, debug APK) | 0.7 to 1.1 s (`am start -W`) |
+| Debug APK | 250.9 MiB (unstripped Rust library with debug info, 127.9 MB, stored uncompressed) |
+| Cold start to the first screen (Moto G35, Android 15, debug APK) | 0.6 to 0.9 s (`am start -W`, three starts) |
 
 macOS and iOS sizes are not measured yet.

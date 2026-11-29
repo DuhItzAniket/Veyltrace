@@ -22,6 +22,8 @@ const SHELL = join(APP, "shell");
 export const CONNECTION_MARKER = "veyltrace.connection";
 /** Files of the stand-in screen: its own folder plus the shared palette and mark. */
 const FALLBACK_SHARED = ["shell.css", "mark.svg"];
+/** Inter for shell.css's @font-face, when scripts/shell_fonts.mjs has put it there (gitignored). */
+const FALLBACK_FONTS = "fonts";
 
 /** Every file under `dir`, sorted, as paths relative to it. */
 function walk(dir, prefix = "") {
@@ -57,6 +59,9 @@ export function assemble(consoleDist, out) {
   } else {
     cpSync(join(SHELL, "mobile"), out, { recursive: true });
     for (const name of FALLBACK_SHARED) cpSync(join(SHELL, name), join(out, name));
+    if (existsSync(join(SHELL, FALLBACK_FONTS))) {
+      cpSync(join(SHELL, FALLBACK_FONTS), join(out, FALLBACK_FONTS), { recursive: true });
+    }
     source = "fallback";
   }
   writeFileSync(join(out, "MOBILE_WEB.json"), JSON.stringify({ source, files: walk(out) }, null, 2) + "\n");

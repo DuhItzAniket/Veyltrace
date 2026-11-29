@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   CONNECTION_KEY,
@@ -95,6 +96,9 @@ test("bundle: a console with its Connection screen is used, otherwise the stand-
     for (const name of ["index.html", "mobile.js", "connect-lib.js", "mobile.css", "shell.css", "mark.svg"]) {
       assert.ok(existsSync(join(out, name)), name);
     }
+    // shell.css names fonts/inter-latin-wght-normal.woff2; the face is copied when shell_fonts.mjs put it there.
+    const shellFace = join(dirname(fileURLToPath(import.meta.url)), "..", "shell", "fonts", "inter-latin-wght-normal.woff2");
+    assert.equal(existsSync(join(out, "fonts", "inter-latin-wght-normal.woff2")), existsSync(shellFace));
     const manifest = JSON.parse(readFileSync(join(out, "MOBILE_WEB.json"), "utf8"));
     assert.equal(manifest.source, "fallback");
     assert.deepEqual(manifest.files, [...manifest.files].sort());
