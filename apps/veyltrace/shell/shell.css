@@ -265,3 +265,7 @@ dd {
   user-select: text;
   overflow-wrap: anywhere;
 }
+/* shell.js puts <wbr> after each ':' and '/'; a part breaks inside only if it is wider than the column. */
+dd.url {
+  overflow-wrap: break-word;
+}
