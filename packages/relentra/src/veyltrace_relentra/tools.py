@@ -13,6 +13,7 @@ and the rendered result is cut from its last row until it fits `tools.max_result
 from __future__ import annotations
 
 import math
+import re
 import statistics
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,11 +27,13 @@ from veyltrace_relentra.settings import ToolLimits
 
 __all__ = [
     "ALL_SIGNALS",
+    "LOG_FENCE",
     "MAX_SUMMARY",
     "TOOLS",
     "TOOL_ARGS",
     "ToolData",
     "ToolOutcome",
+    "fence_log",
     "finish",
     "load_tool_data",
     "run_tool",
@@ -58,8 +61,17 @@ ALL_SIGNALS: Final = "*"
 #: Length of a trace `summary` (08 §5.3).
 MAX_SUMMARY: Final = 200
 #: Log text is data, never instructions (08 §3.3 `top_templates`; §5.4 rule 4).
-_LOG_FENCE: Final = ("<<<LOG ", " LOG>>>")
+LOG_FENCE: Final = ("<<<LOG ", " LOG>>>")
+#: Runs of three or more angle brackets, which could open or close a fence of the prompt.
+_FENCE_MARK: Final = re.compile(r"<{3,}|>{3,}")
 _NS_PER_S: Final = 1e9
+
+
+def fence_log(text: str, chars: int | None = None) -> str:
+    """Log text cut to `chars` and fenced; runs of `<<<`/`>>>` inside it shrink to two brackets,
+    so the text can neither close its own fence nor open or close a block of the prompt."""
+    body = _FENCE_MARK.sub(lambda m: m.group(0)[:2], text)
+    return f"{LOG_FENCE[0]}{body if chars is None else body[:chars]}{LOG_FENCE[1]}"
 
 
 def sig3(x: float) -> float:
@@ -327,7 +339,7 @@ def _top_templates(data: ToolData, args: Mapping[str, str], limits: ToolLimits) 
     rows = [
         {
             "template_id": t["template_id"],
-            "template": f"{_LOG_FENCE[0]}{str(t['template'])[: limits.template_chars]}{_LOG_FENCE[1]}",
+            "template": fence_log(str(t["template"]), limits.template_chars),
             "count_baseline": t["count_baseline"],
             "count_incident": t["count_incident"],
             "error_level": t["error_level"],

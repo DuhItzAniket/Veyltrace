@@ -6,6 +6,7 @@ import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from veyltrace_contracts import models
@@ -47,6 +48,18 @@ def sql(run_dir: Path) -> Iterator[SqlTool]:
         ("SELECT * FROM glob('*')", "denied_token: glob"),
         ("SELECT * FROM duckdb_settings()", "denied_token: duckdb_settings"),
         ("SELECT * FROM query('SELECT 1')", "denied_token: query"),
+        ("SELECT name, setting FROM pg_catalog.pg_settings", "denied_table: pg_catalog.pg_settings"),
+        ("SELECT * FROM pg_settings", "denied_table: pg_settings"),
+        ("FROM information_schema.tables", "denied_table: information_schema.tables"),
+        ("SELECT * FROM sqlite_master", "denied_table: sqlite_master"),
+        ("WITH pg_settings AS (SELECT 1) SELECT * FROM pg_settings", "denied_table: pg_settings"),
+        ("SHOW TABLES", "denied_table: show"),
+        ("SELECT version()", "denied_function: version"),
+        ("SELECT getvariable('x')", "denied_function: getvariable"),
+        ("SELECT * FROM which_secret('s3://b', 's3')", "denied_table_function: which_secret"),
+        ("SELECT current_date", "denied_function: current_date"),
+        ("SELECT node FROM graph_nodes ORDER BY random()", "denied_function: random"),
+        ("SELECT count(*) FROM series USING SAMPLE 10%", "denied_clause: sample"),
         ("SELECT 1; SELECT 2", "multiple_statements"),
         ("INSERT INTO graph_nodes VALUES ('x', 'service', false, [])", "not_select"),
         ("DROP TABLE series", "not_select"),
@@ -67,9 +80,30 @@ def test_a_parse_error_is_reported(sql: SqlTool) -> None:
 
 def test_file_access_is_off_even_without_a_denied_token(sql: SqlTool, run_dir: Path) -> None:
     path = io.path_of("evidence", run_dir).as_posix()
-    outcome = sql.run(f"SELECT * FROM '{path}'")  # a file path literal names no denied word
-    assert outcome.result["ok"] is False
-    assert "Permission" in str(outcome.result["error"])
+    query = f"SELECT * FROM '{path}'"  # a file path literal names no denied word
+    error = str(sql.run(query).result["error"])
+    assert error.startswith("denied_table: ")  # the parse-tree allow-list refuses it first
+    with pytest.raises(duckdb.PermissionException):  # and the locked connection behind it too
+        sql._execute(sql._connect(), query)  # pyright: ignore[reportPrivateUsage]  # the inner layer
+
+
+def test_queries_over_the_views_their_ctes_and_generators_still_run(sql: SqlTool) -> None:
+    for query in (
+        "WITH s AS (SELECT * FROM slate_candidates) SELECT count(*) FROM s",
+        "SELECT * FROM (WITH z AS (SELECT 1 AS a) SELECT * FROM z)",
+        "SELECT count(*) FROM main.graph_nodes g JOIN memory.main.graph_edges e ON true",
+        "SELECT * FROM range(3)",
+        "SELECT x FROM unnest([2, 1]) AS t(x)",
+        "DESCRIBE evidence",
+    ):
+        assert sql.run(query).result["ok"], query
+
+
+def test_log_text_comes_back_fenced_through_sql(run_dir: Path) -> None:
+    with _tool(run_dir, max_cell_chars=20) as tool:
+        rows = tool.run("SELECT template FROM templates").result["rows"]
+    assert rows and all(r[0].startswith("<<<LOG ") and r[0].endswith(" LOG>>>") for r in rows)
+    assert all(len(r[0]) <= 20 for r in rows)  # a capped cell keeps its closing fence
 
 
 def test_every_view_is_queryable(sql: SqlTool) -> None:
