@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import statistics
 from collections import Counter
@@ -82,6 +83,7 @@ class ThirdParty:
     source: str
     role: str
     check: str
+    system: str | None = None  # named in NOTICE only if the release holds cases of this profile
 
 
 #: Third-party licences (05 §12). Each was read from the project's LICENSE file at the pinned tag
@@ -102,6 +104,7 @@ THIRD_PARTY = (
         "https://github.com/open-telemetry/opentelemetry-demo/blob/3.1.0/LICENSE",
         "system under test of the `otel` profile; recorded only if the release holds otel cases",
         "LICENSE at tag 3.1.0",
+        "otel",
     ),
     ThirdParty(
         "Chaos Mesh",
@@ -116,8 +119,17 @@ THIRD_PARTY = (
         "0.164.0",
         "Apache-2.0",
         "https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.164.0/LICENSE",
-        "telemetry recorder; image not redistributed (config only)",
+        "telemetry recorder of the `ob` profile; image not redistributed (config only)",
         "LICENSE at tag v0.164.0 (and opentelemetry-collector-releases v0.164.0)",
+    ),
+    ThirdParty(  # the demo's own pin (lab/otel/compose.veyllab.yaml, 05 §4)
+        "OpenTelemetry Collector contrib",
+        "0.159.0",
+        "Apache-2.0",
+        "https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/v0.159.0/LICENSE",
+        "telemetry recorder of the `otel` profile; recorded only if the release holds otel cases",
+        "LICENSE at tag v0.159.0 (and opentelemetry-collector-releases v0.159.0)",
+        "otel",
     ),
     ThirdParty(
         "Locust",
@@ -618,7 +630,7 @@ lists every file with its SHA-256.
 
 def notice(version: str, systems: Iterable[str]) -> str:
     present = set(systems)
-    rows = [t for t in THIRD_PARTY if t.name != "OpenTelemetry Demo" or "otel" in present]
+    rows = [t for t in THIRD_PARTY if t.system is None or t.system in present]
     lines = "\n".join(f"- {t.name} {t.version} ({t.licence}): {t.role}." for t in rows)
     return f"""VeylLab {version}
 Copyright 2026 the Veyltrace authors.
@@ -657,13 +669,33 @@ def licence_data_md() -> str:
     )
 
 
-def _prepare_out(out: Path) -> None:
-    """Replace an earlier build in ``out``; refuse to clear a folder that is not one."""
+#: The Infralume case id rule (05 §9): 12 lowercase hex, so it is always one safe path segment.
+CASE_ID = re.compile(r"[0-9a-f]{12}")
+
+
+def _staging(out: Path) -> Path:
+    """A fresh sibling folder to build into. ``out`` must be absent, empty or an earlier build;
+    a folder that is none of these is refused and left alone."""
+    if out.exists() and any(out.iterdir()) and not (out / "MANIFEST.json").is_file():
+        raise FileExistsError(f"{out} exists and is not a release build (no MANIFEST.json)")
+    work = out.with_name(f".{out.name}.building")
+    if work.exists():  # left over from a build that was killed
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    return work
+
+
+def _swap_in(work: Path, out: Path) -> None:
+    """Replace ``out`` with the finished build; the earlier build goes only once the new one is
+    complete, so a failed run keeps it."""
+    old = out.with_name(f".{out.name}.old")
+    if old.exists():
+        shutil.rmtree(old)
     if out.exists():
-        if any(out.iterdir()) and not (out / "MANIFEST.json").is_file():
-            raise FileExistsError(f"{out} exists and is not a release build (no MANIFEST.json)")
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
+        out.rename(old)
+    work.rename(out)
+    if old.exists():
+        shutil.rmtree(old)
 
 
 def build(
@@ -679,11 +711,40 @@ def build(
     url: str | None = None,
 ) -> Report:
     """Write the release layout into ``out``. A case that fails conversion or the leak scan is left
-    out and reported; the build goes on with the rest. Nothing is uploaded."""
-    _prepare_out(out)
+    out and reported; the build goes on with the rest. The build is written next to ``out`` and
+    moved into place at the end, so a run that fails keeps an earlier build. Nothing is uploaded."""
+    work = _staging(out)
+    try:
+        report = _build_into(
+            cases, work, dataset=dataset, version=version, date=date, settings=settings,
+            provenance=provenance, attempts=attempts, url=url,
+        )  # fmt: skip
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    _swap_in(work, out)
+    report.out = out
+    return report
+
+
+def _build_into(
+    cases: Sequence[Case],
+    out: Path,
+    *,
+    dataset: str,
+    version: str,
+    date: str,
+    settings: Mapping[str, Any],
+    provenance: Mapping[str, Any],
+    attempts: Sequence[Mapping[str, Any]],
+    url: str | None,
+) -> Report:
     report = Report(out)
     kept: list[Case] = []
     for case in cases:
+        if not CASE_ID.fullmatch(case.case_id):  # used as a path component below
+            report.rejected[case.capture_id] = [f"case_id {case.case_id!r} is not 12 lowercase hex (05 §9)"]
+            continue
         try:
             payloads = convert_case(case.packaged, settings)
         except (CaseRejected, ContractValidationError, ValueError, OSError) as exc:

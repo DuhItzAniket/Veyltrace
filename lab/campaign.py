@@ -258,8 +258,8 @@ def _actions(
             step("scale", LOADGENERATOR, f"--replicas={n.replicas}"),
             step("scale", LOADGENERATOR, "--replicas=1"),
         )
-        acts.append(Action(n.offset_s, "noise_start", spike, ("loadgenerator", "config")))
-        acts.append(Action(n.offset_s + n.duration_s, "noise_end", calm, ("loadgenerator", "config")))
+        acts.append(Action(n.offset_s, "noise_start", spike, ("loadgenerator", "scale")))
+        acts.append(Action(n.offset_s + n.duration_s, "noise_end", calm, ("loadgenerator", "scale")))
         cleanup.append((*app, "scale", LOADGENERATOR, "--replicas=1"))
     for k, (root, _, inj) in enumerate(roots[1:], start=2):
         acts.append(
@@ -358,7 +358,7 @@ def _phases(
     key = _key(plan, entry, roots, capture_id, versions, pins, t_roots, t_end_ns)
     changes = [{"t_ns": s["t_ns"], "entity": s["change"][0], "kind": s["change"][1], "is_true": False}
                for s in done if s["change"] is not None]  # fmt: skip
-    if changes and roots and roots[0][1].change_kind is not None:  # the root's own change (05 §7)
+    if roots and roots[0][1].change_kind is not None:  # the root's own change, in every case (05 §7)
         changes.append({"t_ns": t_inject_ns, "entity": entry.target, "kind": roots[0][1].change_kind,
                         "is_true": True})  # fmt: skip
     if changes:  # 03 §13.1: canonical [{t_ns, entity, kind, is_true}]

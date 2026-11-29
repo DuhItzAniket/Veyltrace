@@ -275,7 +275,10 @@ def test_datasheet_notice_and_licences(lab: tuple[Path, Path], tmp_path: Path) -
     assert "Online Boutique" in notice and "OpenTelemetry Demo" in notice and "CC BY 4.0" in notice
     assert "Systems recorded in this release: ob." in notice
     third = (out / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
-    assert "unverified" not in third.lower() and third.count("Apache-2.0") == 4
+    assert "unverified" not in third.lower() and third.count("Apache-2.0") == 5
+    assert "| 0.164.0 |" in third and "| 0.159.0 |" in third  # ob and otel Collector pins (05 §4)
+    assert "0.159.0" not in notice  # the otel rows are named only when otel cases are recorded
+    assert "0.159.0" in rel.notice("v1", ["ob", "otel"])
     assert (out / "LICENSE").read_bytes() == (rel.REPO_DIR / "LICENSE").read_bytes()
 
 
@@ -287,6 +290,35 @@ def test_same_inputs_give_the_same_release(lab: tuple[Path, Path], tmp_path: Pat
     assert a == b
     assert _release(lab, first) == 0  # rebuilding over an earlier build replaces it
     assert json.loads((first / "MANIFEST.json").read_text(encoding="utf-8")) == a
+
+
+def test_a_failed_build_keeps_the_earlier_one(
+    lab: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "release"
+    assert _release(lab, out) == 0
+    before = (out / "MANIFEST.json").read_bytes()
+
+    def broken(*_: object) -> str:
+        raise RuntimeError("datasheet failed")
+
+    monkeypatch.setattr(rel, "datasheet", broken)
+    with pytest.raises(RuntimeError):
+        _release(lab, out)
+    assert (out / "MANIFEST.json").read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".")) == []
+
+
+def test_an_unsafe_case_id_is_left_out(lab: tuple[Path, Path], tmp_path: Path) -> None:
+    captures, _ = lab
+    path = captures / "answer_keys" / f"{IDS['fault']}.json"
+    key = json.loads(path.read_text(encoding="utf-8"))
+    key["case_id"] = "../escape"
+    path.write_bytes(json.dumps(key).encode())
+    out = tmp_path / "release"
+    assert _release(lab, out) == 1
+    assert not (tmp_path / "escape").exists()
+    assert [p.name for p in (out / "cases").iterdir()] == [answer_key.case_id(IDS["control"])]
 
 
 def test_a_leaking_case_is_left_out(lab: tuple[Path, Path], tmp_path: Path) -> None:

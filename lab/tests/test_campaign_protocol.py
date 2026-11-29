@@ -143,8 +143,8 @@ def test_multi_fault_with_decoy_and_noise(tmp_path: Path) -> None:
     changes = json.loads(key["decoy_changes_json"])
     assert sorted((c["entity"], c["kind"], c["is_true"]) for c in changes) == [
         ("emailservice", "config", False),
-        ("loadgenerator", "config", False),
-        ("loadgenerator", "config", False),
+        ("loadgenerator", "scale", False),
+        ("loadgenerator", "scale", False),
     ]
     assert [c["t_ns"] for c in changes] == sorted(c["t_ns"] for c in changes)
     orch = json.loads((tmp_path / key_capture(tmp_path) / "orchestrator.json").read_text(encoding="utf-8"))
@@ -171,6 +171,15 @@ def test_a_change_fault_lists_its_own_change_as_true(tmp_path: Path) -> None:
     true, decoy = (next(c for c in changes if c["is_true"] is v) for v in (True, False))
     assert true["t_ns"] <= decoy["t_ns"] and true["kind"] == decoy["kind"] == "config"
     assert key["extra_roots_json"] is None
+
+
+@pytest.mark.usefixtures("fake_cluster")
+def test_a_change_fault_without_decoy_still_lists_its_own_change(tmp_path: Path) -> None:
+    """Every F11/F12 key has the same shape: its true change is listed with or without decoys."""
+    plan = parse({"profile": "ob", "seed": 4, "entries": [{"fault": "F11", "target": "frontend"}]})
+    assert campaign.run_case(_runner(), PINS, plan, plan.entries[0], tmp_path) == "captured"
+    changes = json.loads(_key(tmp_path)["decoy_changes_json"])
+    assert [(c["entity"], c["kind"], c["is_true"]) for c in changes] == [("frontend", "config", True)]
 
 
 @pytest.mark.usefixtures("fake_cluster")
