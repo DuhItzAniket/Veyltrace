@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast, get_args
+from urllib.parse import urlsplit
 
 from veyltrace_contracts.models import System
 from veyltrace_core.config import load_section_file
@@ -23,6 +24,7 @@ __all__ = [
     "LOOPBACK_NAMES",
     "GatewaySettings",
     "LiveSettings",
+    "McpSettings",
     "WatcherSettings",
     "auth_needed",
     "check_bind",
@@ -37,6 +39,8 @@ LOOPBACK_NAMES: Final = frozenset({"localhost"})
 _MAX_PORT: Final = 65535
 _MAX_POLL_S: Final = 10  # an event stream that polls less often than this looks stuck
 _MAX_PROBE_S: Final = 60  # a health probe slower than this is not a probe of a local runtime
+#: MCP transports (06 §4): stdio for agents that launch the server, streamable HTTP on loopback.
+MCP_TRANSPORTS: Final = ("stdio", "streamable-http")
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,24 @@ class WatcherSettings:
 
     interval_s: int
     cooldown_s: int
+
+
+@dataclass(frozen=True)
+class McpSettings:
+    """The `mcp.*` keys of the MCP server (06 §4, §6; X-12)."""
+
+    #: `stdio` (default) or `streamable-http` on `http_host:http_port`, loopback only.
+    transport: str
+    #: How long a tool call waits for its run (diagnose, verify_hypothesis) or replay, in seconds.
+    diagnose_timeout_s: float
+    http_host: str
+    http_port: int
+    #: The local gateway that holds the live buffer; `diagnose({window_min})` asks it (06 §4).
+    gateway_url: str
+    #: How often a live diagnose polls the gateway for its run's state, in seconds.
+    poll_s: float
+    #: Claims one `verify_hypothesis` call may carry.
+    max_claims: int
 
 
 @dataclass(frozen=True)
@@ -100,6 +122,8 @@ class GatewaySettings:
     health_probe_ttl_s: float
     #: The captured console responses `--fixtures` serves (06 §5.5), relative like console_dist.
     fixtures_dir: str
+    #: The MCP server's keys (06 §4).
+    mcp: McpSettings
 
 
 def _get(body: Mapping[str, Any], dotted: str) -> object:
@@ -156,6 +180,45 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         health_probe_timeout_s=_seconds(body, "api.health_probe_timeout_s", _MAX_PROBE_S),
         health_probe_ttl_s=_seconds(body, "api.health_probe_ttl_s", None),
         fixtures_dir=_path(body, "api.fixtures_dir"),
+        mcp=_mcp(body),
+    )
+
+
+def _mcp(body: Mapping[str, Any]) -> McpSettings:
+    """The MCP keys; the HTTP transport binds loopback only (it has no auth, 06 §4), and the
+    gateway URL must be a loopback http(s) origin, so a tool call never reaches another host."""
+    transport, host = _get(body, "mcp.transport"), _get(body, "mcp.http_host")
+    port, url = _get(body, "mcp.http_port"), _get(body, "mcp.gateway_url")
+    if transport not in MCP_TRANSPORTS:
+        raise ConfigError(f"gateway.mcp.transport must be one of {MCP_TRANSPORTS}, got {transport!r}")
+    if not isinstance(host, str) or not is_loopback(host):
+        raise ConfigError(f"gateway.mcp.http_host must be a loopback address, got {host!r}")
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port <= _MAX_PORT:
+        raise ConfigError(f"gateway.mcp.http_port must be an int in 1..{_MAX_PORT}, got {port!r}")
+    if not isinstance(url, str) or not _loopback_origin(url):
+        raise ConfigError(f"gateway.mcp.gateway_url must be a loopback http(s) origin, got {url!r}")
+    return McpSettings(
+        transport=transport,
+        diagnose_timeout_s=_seconds(body, "mcp.diagnose_timeout_s", None),
+        http_host=host,
+        http_port=port,
+        gateway_url=url.rstrip("/"),
+        poll_s=_seconds(body, "mcp.poll_s", _MAX_POLL_S),
+        max_claims=_positive(body, "mcp.max_claims"),
+    )
+
+
+def _loopback_origin(url: str) -> bool:
+    """`http(s)://<loopback host>[:port]` with no path, query, fragment or credentials."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname
+    plain = not (parts.path.strip("/") or parts.query or parts.fragment or parts.username or parts.password)
+    return (
+        parts.scheme in ("http", "https") and host is not None and is_loopback(host) and plain and port != 0
     )
 
 

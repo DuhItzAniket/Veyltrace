@@ -99,3 +99,22 @@ watcher:
   # a breach starting more than cooldown_s after the last alert fires a new one (s; a priori).
   interval_s: 10
   cooldown_s: 900
+
+mcp:
+  # The MCP server `python -m veyltrace_gateway.mcp` (06 §4; X-12): stdio by default, which agents
+  # such as Claude Code, Codex and Cursor launch locally; `streamable-http` serves it on
+  # http_host:http_port instead, loopback only, because it has no auth.
+  transport: "stdio"
+  # How long one tool call waits for its run or replay before it returns a timeout error; the run
+  # goes on, and the same call later returns its result (s; a priori: covers a CPU AI run, 06 §8).
+  diagnose_timeout_s: 600
+  # The streamable HTTP listener (a priori: next to the API's 8000). Must be loopback.
+  http_host: "127.0.0.1"
+  http_port: 8001
+  # The local gateway whose live buffer `diagnose({window_min})` snapshots (06 §4); loopback only.
+  gateway_url: "http://127.0.0.1:8000"
+  # How often a live diagnose asks that gateway for its run's state (s; a priori).
+  poll_s: 1
+  # Claims one verify_hypothesis call may carry (a priori: the predicate library has 10 entries,
+  # and a proposal Relentra writes rarely has more than a few).
+  max_claims: 8

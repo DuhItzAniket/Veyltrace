@@ -64,6 +64,9 @@ class Job:
     case_id: str
     ai_mode: AIMode
     overrides: dict[str, Any] = field(default_factory=lambda: {})  # config overrides (live runs)
+    #: Extra `run_case` plan fields: the MCP server's derived verify_hypothesis run (06 §4) passes
+    #: its locked config, fixed run id, restart step, source run and external proposals here.
+    plan: dict[str, Any] = field(default_factory=lambda: {})
     state: JobState = "queued"
     step: int = 0
     step_name: str = STEPS[0].name
@@ -175,14 +178,16 @@ class JobRunner:
         ai_mode: AIMode,
         run_id: str,
         overrides: Mapping[str, Any] | None = None,
+        plan: Mapping[str, Any] | None = None,
     ) -> Job:
         """Queue a run, or return the job already queued or running under `run_id`. An ended job is
-        replaced: the caller found no finished run, so it failed or its directory lost the receipt."""
+        replaced: the caller found no finished run, so it failed or its directory lost the receipt.
+        `plan` adds `run_case` plan fields to the runner's own (`Job.plan`)."""
         with self._lock:
             job = self._jobs.get(run_id)
             if job is not None and job.state in ("queued", "running"):
                 return job
-            job = Job(run_id, dataset, case_id, ai_mode, dict(overrides or {}))
+            job = Job(run_id, dataset, case_id, ai_mode, dict(overrides or {}), dict(plan or {}))
             self._jobs[run_id] = job
             self._start()
         self._queue.put(lambda: self._run(job))
@@ -248,8 +253,9 @@ class JobRunner:
             job.state = "running"
         try:
             summary = run_case(
-                job.dataset, job.case_id, job.ai_mode, job.overrides, progress=progress, **self._plan()
-            )
+                job.dataset, job.case_id, job.ai_mode, job.overrides, progress=progress,
+                **(self._plan() | job.plan),
+            )  # fmt: skip
             ok, error = summary.outcome == "ok", summary.reason
             if ok and summary.run_id != job.run_id:  # the id contract of 02 §4.1 broke: say so
                 ok, error = False, f"run id {summary.run_id} differs from the planned {job.run_id}"
