@@ -1,9 +1,11 @@
 """Tests of the optional TSFM plugin (03-anomara §3.9; O-10): config, pinned weights, the score,
 the engine wiring with a fake model, laziness, and a two-run check of the real model.
 
-None of these needs torch: a fake model module stands in for Chronos-Bolt. The real-model test is
-skipped unless the `tsfm` extra is installed and VEYLTRACE_TSFM_WEIGHTS names a Chronos-Bolt-tiny
-folder as a relative path under VEYLTRACE_DATA (weights are never downloaded or committed).
+None of these needs torch: a fake model module stands in for Chronos-Bolt. Two tests need the `tsfm`
+extra and are skipped without it: a loader smoke test on a randomly initialised local Chronos-Bolt
+(no weights needed), and a real-model test that also needs VEYLTRACE_TSFM_WEIGHTS to name a
+Chronos-Bolt-tiny folder as a relative path under VEYLTRACE_DATA (weights are never downloaded or
+committed).
 """
 
 from __future__ import annotations
@@ -368,3 +370,42 @@ def test_the_real_model_scores_a_step_and_gives_the_same_score_twice() -> None:
     ]
     assert scores[0] == scores[1]
     assert scores[0].direction == "up" and scores[0].above_threshold
+
+
+def _tiny_chronos_bolt(folder: Path) -> None:
+    """Save a randomly initialised two-layer Chronos-Bolt under `folder`: the real loader, pipeline
+    and output shape without downloading weights (its forecasts mean nothing)."""
+    torch: Any = importlib.import_module("torch")
+    transformers: Any = importlib.import_module("transformers")
+    bolt: Any = importlib.import_module("chronos.chronos_bolt")
+    config = transformers.T5Config(
+        d_model=16, d_kv=8, d_ff=32, num_layers=2, num_decoder_layers=2, num_heads=2,
+        dense_act_fn="relu", is_gated_act=False, feed_forward_proj="relu", vocab_size=1,
+        decoder_start_token_id=0, pad_token_id=0, eos_token_id=1,
+    )  # fmt: skip
+    config.chronos_pipeline_class = "ChronosBoltPipeline"
+    config.chronos_config = {
+        "context_length": 64, "prediction_length": 16, "input_patch_size": 16,
+        "input_patch_stride": 16, "quantiles": [0.1, 0.5, 0.9], "use_reg_token": True,
+    }  # fmt: skip
+    torch.manual_seed(0)
+    bolt.ChronosBoltModelForForecasting(config).save_pretrained(str(folder))
+
+
+def test_the_real_loader_loads_a_local_chronos_bolt_and_restores_torch_state(tmp_path: Path) -> None:
+    """Smoke test of the locked chronos/transformers versions: the from_pretrained kwargs, the
+    (batch, horizon, levels) quantile shape, and process-wide torch state left as it was."""
+    for module in ("torch", "chronos"):
+        if importlib.util.find_spec(module) is None:
+            pytest.skip(f"the tsfm extra is not installed ({module} missing): uv sync --extra tsfm")
+    torch: Any = importlib.import_module("torch")
+    from veyltrace_anomara.tsfm import chronos_bolt_tiny
+
+    _tiny_chronos_bolt(tmp_path / "bolt")
+    before = (torch.get_num_threads(), torch.are_deterministic_algorithms_enabled())
+    forecaster = chronos_bolt_tiny.MODEL.load(tmp_path / "bolt")
+    context = np.array([1.0, 1.1, np.nan, 0.9] * 10, dtype=np.float64)
+    first, second = forecaster.quantiles(context, 12), forecaster.quantiles(context, 12)
+    assert first.shape == (3, 12) and first.dtype == np.float64 and np.isfinite(first).all()
+    assert np.array_equal(first, second)
+    assert (torch.get_num_threads(), torch.are_deterministic_algorithms_enabled()) == before
