@@ -12,6 +12,12 @@ import { type Connection, loadConnection } from "./connection";
 
 /** Dispatched on `window` when the gateway answers 401, so the router can open the Connection screen. */
 export const UNAUTHORIZED_EVENT = "veyltrace:unauthorized";
+/**
+ * Dispatched when the connection in use answers an API route with something other than JSON: no
+ * gateway serves that origin. This is the phone app's first start (its own origin only holds the
+ * bundled console, which answers every path with index.html) or a console opened from a static host.
+ */
+export const NO_GATEWAY_EVENT = "veyltrace:no-gateway";
 
 // Dev: the Vite server talks to a gateway on loopback (its CORS list must name the dev origin, 06 §3.6).
 const BUILD_ORIGIN =
@@ -113,6 +119,17 @@ async function send(path: string, query: Query, init: Init, c: Connection): Prom
   return response;
 }
 
+/** The JSON body of a gateway answer; anything else means no gateway serves this origin. */
+async function json<T>(response: Response, c: Connection): Promise<T> {
+  const type = response.headers.get("content-type") ?? "";
+  if (!type.includes("json")) {
+    if (c === current) window.dispatchEvent(new Event(NO_GATEWAY_EVENT));
+    const where = gatewayOrigin(c) === "" ? "this page's origin" : gatewayOrigin(c);
+    throw new ApiError(response.status, "not_a_gateway", `no Veyltrace gateway answered at ${where}`);
+  }
+  return (await response.json()) as T;
+}
+
 async function get<P extends Route<"get">>(
   route: P,
   params: PathParams<Operation<P, "get">>,
@@ -120,7 +137,7 @@ async function get<P extends Route<"get">>(
   c: Connection = current,
 ): Promise<Ok<Operation<P, "get">>> {
   const path = fill(route, params as Record<string, string>);
-  return (await (await send(path, query, {}, c)).json()) as Ok<Operation<P, "get">>;
+  return json<Ok<Operation<P, "get">>>(await send(path, query, {}, c), c);
 }
 
 async function post<P extends Route<"post">>(
@@ -130,7 +147,7 @@ async function post<P extends Route<"post">>(
 ): Promise<Ok<Operation<P, "post">>> {
   const init: Init = body === undefined ? { method: "POST" } : { method: "POST", body: JSON.stringify(body) };
   const path = fill(route, params as Record<string, string>);
-  return (await (await send(path, {}, init, current)).json()) as Ok<Operation<P, "post">>;
+  return json<Ok<Operation<P, "post">>>(await send(path, {}, init, current), current);
 }
 
 export interface EvidenceQuery {

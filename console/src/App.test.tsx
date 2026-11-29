@@ -121,6 +121,18 @@ describe("connection", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("401");
   });
 
+  it("opens the Connection screen when no gateway answers at the page's origin", async () => {
+    // The phone app's first start: its own origin serves only the bundled console, so every API
+    // path comes back as index.html with status 200.
+    const page = new Raw(
+      () => new Response("<!doctype html><div id=root></div>", { headers: { "content-type": "text/html" } }),
+    );
+    stubGateway({ "/datasets": page, "/health": page });
+    renderAt("/");
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("No Veyltrace gateway answers here yet");
+  });
+
   it("reads the pairing QR text and refuses anything else", () => {
     const text = '{"token":"t0k","url":"http://192.168.1.5:8107/","veyltrace_pair":1}';
     expect(parsePairing(text)).toEqual({ origin: "http://192.168.1.5:8107", token: "t0k" });

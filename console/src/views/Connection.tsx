@@ -1,7 +1,8 @@
 // Connection screen (docs/06 §5.6): which gateway this console talks to and the bearer token it
 // sends. Empty URL = the page's own origin (the gateway serves the console). "Test" checks both
 // /health (reachable, version; exempt from auth) and /datasets (the token is accepted) before
-// anything is saved. The 401 handler in the shell routes here with `?reason=unauthorized`.
+// anything is saved. The shell routes here with `?reason=unauthorized` on a 401 and with
+// `?reason=no-gateway` when the origin in use serves no API (the phone app's first start).
 import { useQueryClient } from "@tanstack/react-query";
 import { type SyntheticEvent, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -87,6 +88,18 @@ export function Connection() {
           <p className="muted">The gateway this console reads from, and the token it sends.</p>
         </div>
       </div>
+      {params.get("reason") === "no-gateway" && (
+        <div role="alert" className="notice notice-info">
+          <span className="shape" aria-hidden="true">
+            ●
+          </span>
+          <p>
+            No Veyltrace gateway answers here yet. Enter the address and token of your engine, or paste the
+            pairing text from <code>python -m veyltrace_gateway pair</code> or the desktop app&apos;s Pair a
+            phone window.
+          </p>
+        </div>
+      )}
       {params.get("reason") === "unauthorized" && (
         <div role="alert" className="notice notice-warn">
           <span className="shape" aria-hidden="true">

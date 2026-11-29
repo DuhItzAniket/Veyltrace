@@ -14,7 +14,7 @@ import {
   useNavigate,
 } from "react-router";
 
-import { ApiError, UNAUTHORIZED_EVENT, api, gatewayOrigin } from "./api";
+import { ApiError, NO_GATEWAY_EVENT, UNAUTHORIZED_EVENT, api, gatewayOrigin } from "./api";
 import { THEME_CHOICES, type ThemeChoice, applyTheme, loadTheme } from "./theme";
 import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
@@ -199,16 +199,24 @@ function HealthChip() {
   );
 }
 
-/** Opens the Connection screen whenever the gateway answers 401 (api.ts dispatches the event). */
+/**
+ * Opens the Connection screen whenever the gateway answers 401, or when no gateway answers at all
+ * (the phone app's first start); api.ts dispatches both events.
+ */
 function AuthWatcher() {
   const navigate = useNavigate();
   useEffect(() => {
     const onUnauthorized = () => {
       void navigate("/connection?reason=unauthorized", { replace: true });
     };
+    const onNoGateway = () => {
+      void navigate("/connection?reason=no-gateway", { replace: true });
+    };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    window.addEventListener(NO_GATEWAY_EVENT, onNoGateway);
     return () => {
       window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+      window.removeEventListener(NO_GATEWAY_EVENT, onNoGateway);
     };
   }, [navigate]);
   return null;
