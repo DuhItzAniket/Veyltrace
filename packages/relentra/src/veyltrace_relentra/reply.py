@@ -28,7 +28,16 @@ from veyltrace_relentra.schema import (
 )
 from veyltrace_relentra.settings import BriefSettings
 
-__all__ = ["CheckedAsk", "CheckedClaim", "CheckedProposal", "CheckedReply", "Drop", "Problem", "check_reply"]
+__all__ = [
+    "CheckedAsk",
+    "CheckedClaim",
+    "CheckedProposal",
+    "CheckedReply",
+    "Drop",
+    "Problem",
+    "check_proposal",
+    "check_reply",
+]
 
 _CLAIM_KEYS: Final = frozenset({"predicate", "signal", "other", "x", "cites"})
 _PROPOSAL_KEYS: Final = frozenset(
@@ -281,3 +290,14 @@ def check_reply(value: object, enums: CaseEnums, domain: CaseDomain, settings: B
         if ask is not None:
             asks.append(ask)
     return CheckedReply(tuple(proposals), tuple(asks), tuple(problems), tuple(drops))
+
+
+def check_proposal(
+    value: object, path: str, enums: CaseEnums, domain: CaseDomain, settings: BriefSettings
+) -> tuple[CheckedProposal | None, tuple[Problem, ...], tuple[Drop, ...]]:
+    """Check one proposal item with the rules of `check_reply` (investigate's emit turn, 08 §3.3):
+    the valid part, the problems found and what salvage dropped."""
+    problems: list[Problem] = []
+    drops: list[Drop] = []
+    checked = _proposal(value, path, enums, domain, settings, problems, drops)
+    return checked, tuple(problems), tuple(drops)

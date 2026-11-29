@@ -24,7 +24,7 @@ from veyltrace_faultloom.validation import read_domain
 from veyltrace_llm.client import JsonReply, LLMClient
 from veyltrace_llm.errors import ProviderError
 from veyltrace_llm.providers import Provider
-from veyltrace_llm.request import Completion, LLMRequest, Message
+from veyltrace_llm.request import LLMRequest, Message
 from veyltrace_llm.settings import settings_from as llm_settings
 from veyltrace_relentra.normalize import normalize_asks, normalize_proposals
 from veyltrace_relentra.prompt import (
@@ -37,54 +37,13 @@ from veyltrace_relentra.prompt import (
 from veyltrace_relentra.reply import CheckedReply, Problem, check_reply
 from veyltrace_relentra.schema import CaseEnums, build_enums, build_schema, schema_sha256
 from veyltrace_relentra.settings import BriefSettings, brief_settings, sampler_params
+from veyltrace_relentra.trace import Budget, Trace
 
-__all__ = ["PURPOSE", "run_brief"]
+__all__ = ["PURPOSE", "run_brief", "slate_order"]
 
 ENGINE: Final = "relentra"
 #: The cassette purpose of every brief-mode call (08 §5.2), repairs included.
 PURPOSE: Final = "relentra.brief"
-_LINE_FIELDS: Final = (
-    "request_sha256", "response_sha256", "tool", "args", "result_sha256", "summary", "state", "detail",
-)  # fmt: skip
-
-
-class _Trace:
-    """Lines of `agent_trace.jsonl`; the writer fills `seq` and the hash chain (08 §5.3)."""
-
-    def __init__(self, writer: io.JsonlWriter) -> None:
-        self._writer = writer
-
-    def state(self, name: str, detail: str | None = None) -> None:
-        self._writer.append({**dict.fromkeys(_LINE_FIELDS), "type": "state", "state": name, "detail": detail})
-
-    def call(self, key: str, response_sha256: str) -> None:
-        line = {"request_sha256": key, "response_sha256": response_sha256}
-        self._writer.append({**dict.fromkeys(_LINE_FIELDS), "type": "llm_call", **line})
-
-
-@dataclass
-class _Budget:
-    """`budget_used`, summed from what the cassette records (03 §9.1)."""
-
-    turns: int = 0
-    tokens_in: int = 0
-    tokens_out: int = 0
-    wall_ms: float = 0.0
-
-    def add(self, completion: Completion | None) -> None:
-        self.turns += 1
-        if completion is not None:
-            self.tokens_in += completion.usage.tokens_in
-            self.tokens_out += completion.usage.tokens_out
-            self.wall_ms += completion.latency_ms
-
-    def as_json(self) -> dict[str, Any]:
-        return {
-            "turns": self.turns,
-            "tokens_in": self.tokens_in,
-            "tokens_out": self.tokens_out,
-            "wall_ms": self.wall_ms,
-        }
 
 
 @dataclass(frozen=True)
@@ -96,7 +55,7 @@ class _Prompt:
     messages: tuple[Message, ...]
 
 
-def _slate_order(slate: models.Slate, case_id: str, settings: BriefSettings) -> list[str] | None:
+def slate_order(slate: models.Slate, case_id: str, settings: BriefSettings) -> list[str] | None:
     """A case-seeded order of the cards for the permutation ablation (08 §3.5), else rank order."""
     if not settings.permute_slate:
         return None
@@ -123,7 +82,7 @@ def run_brief(ctx: RunContext, provider: Provider | None = None) -> EngineResult
     client = LLMClient(llm, ctx.ai_mode, ctx.cassette_dir, provider=provider, force_record=ctx.force_record)
     files = load_prompt_files(manifest.system, ctx.dataset, domain.nodes, settings)
     params = sampler_params(settings.sampler, manifest.case_id)
-    order = _slate_order(slate, manifest.case_id, settings)
+    order = slate_order(slate, manifest.case_id, settings)
     pool = pool_context(slate, settings.pool_context_n)
     prompts: dict[int, _Prompt] = {}
 
@@ -135,12 +94,12 @@ def run_brief(ctx: RunContext, provider: Provider | None = None) -> EngineResult
         prompts[k] = _Prompt(enums, schema, render_messages(files, deck.text, pool, schema))
         return prompts[k].messages
 
-    budget = _Budget()
+    budget = Budget()
     proposals: list[dict[str, Any]] = []
     asks: list[dict[str, str]] = []
     schema_hash: str | None = None
     with io.JsonlWriter("agent_trace", ctx.run_dir) as writer:
-        trace = _Trace(writer)
+        trace = Trace(writer)
         trace.state("start")
         fitted = fit_prompt(build, settings)
         status = "budget_exhausted"

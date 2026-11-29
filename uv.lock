@@ -1771,6 +1771,7 @@ name = "veyltrace-relentra"
 version = "0.1.0"
 source = { editable = "packages/relentra" }
 dependencies = [
+    { name = "duckdb" },
     { name = "veyltrace-contracts" },
     { name = "veyltrace-core" },
     { name = "veyltrace-faultloom" },
@@ -1779,6 +1780,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "duckdb", specifier = ">=1.1" },
     { name = "veyltrace-contracts", editable = "contracts/generated/python" },
     { name = "veyltrace-core", editable = "packages/core" },
     { name = "veyltrace-faultloom", editable = "packages/faultloom" },
