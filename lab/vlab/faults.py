@@ -37,6 +37,10 @@ CONTAINER = {**{s: "server" for s in OB_SERVICES}, "redis-cart": "redis"}
 CHAOS_API = "chaos-mesh.org/v1alpha1"
 #: Chaos Mesh kinds the campaign may leave behind; reset deletes them all (05 §8.1).
 CHAOS_KINDS = "stresschaos,networkchaos,podchaos,iochaos,httpchaos,schedules.chaos-mesh.org"
+#: How long a chaos object's delete may wait for Chaos Mesh to recover it (a priori: a healthy
+#: recovery takes seconds). Without a limit `kubectl delete` waits forever on an object whose apply
+#: keeps failing, because Chaos Mesh never releases its finalizer (live check 2026-11-29, 05 §14.1).
+CHAOS_DELETE_TIMEOUT = "--timeout=120s"
 #: F14 (05 §6): a no-fault control. It has no target and injects nothing; the case records the same
 #: phases so the 05 §8.2 rule can confirm that nothing moved.
 NO_FAULT = "F14"
@@ -285,7 +289,7 @@ def injection(
     )
     reverts = tuple(
         ("-n", namespace, "delete", "schedules.chaos-mesh.org" if k == "Schedule" else k.lower(), n,
-         "--ignore-not-found")
+         "--ignore-not-found", CHAOS_DELETE_TIMEOUT)
         for k, n, _ in reversed(objects)
     )  # fmt: skip
     return Injection(manifests, (), reverts)

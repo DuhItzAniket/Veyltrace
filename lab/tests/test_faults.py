@@ -1,6 +1,6 @@
 import pytest
 from vlab import answer_key
-from vlab.faults import CATALOG, CONTAINER, FAULTS, OB_SERVICES, get_fault, injection
+from vlab.faults import CATALOG, CHAOS_DELETE_TIMEOUT, CONTAINER, FAULTS, OB_SERVICES, get_fault, injection
 
 from veyltrace_contracts.models import AnswerKeyRow
 
@@ -149,8 +149,8 @@ def test_kills_are_one_shot_at_l1_and_scheduled_at_l2() -> None:
     assert repeat["spec"]["podChaos"] == first["spec"]
     assert first["spec"]["containerNames"] == ["server"]
     assert rep.revert_args == (
-        ("-n", "ns", "delete", "schedules.chaos-mesh.org", "n-r", "--ignore-not-found"),
-        ("-n", "ns", "delete", "podchaos", "n", "--ignore-not-found"),
+        ("-n", "ns", "delete", "schedules.chaos-mesh.org", "n-r", "--ignore-not-found", CHAOS_DELETE_TIMEOUT),
+        ("-n", "ns", "delete", "podchaos", "n", "--ignore-not-found", CHAOS_DELETE_TIMEOUT),
     )
 
 

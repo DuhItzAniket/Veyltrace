@@ -1,4 +1,5 @@
-# Online Boutique v0.10.7 overlay (05 §3.2): NodePort frontend, load-generator settings, tracing.
+# Online Boutique v0.10.7 overlay (05 §3.2): NodePort frontend, load-generator settings, tracing,
+# a writable root for redis-cart (F03).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: veyllab-app
@@ -8,6 +9,7 @@ resources:
 patches:
   - path: frontend-nodeport.yaml
   - path: loadgenerator.yaml
+  - path: redis-cart.yaml  # F03 needs a writable root (05 §6, §14.1)
   # Every OB application Deployment names its container `server`; loadgenerator (`main`) and
   # redis-cart (`redis`) are left alone.
   - path: tracing.yaml

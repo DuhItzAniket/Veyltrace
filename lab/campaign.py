@@ -33,6 +33,7 @@ from vlab.cluster import (
     vendored_images,
 )
 from vlab.faults import (
+    CHAOS_DELETE_TIMEOUT,
     CHAOS_KINDS,
     CONTAINER,
     MULTI_FAULT,
@@ -50,6 +51,9 @@ ENTRY_URL = "http://127.0.0.1:8080/"
 #: Baseline check retry (05 §8.1: wait 2 min and retry once).
 BASELINE_RETRY_S = 120
 RESET_TIMEOUT = "--timeout=300s"
+#: How long Chaos Mesh may take to report a chaos object injected into every selected pod (a priori:
+#: the daemon injects in seconds; 60 s also covers a slow first toda or FUSE start).
+INJECT_TIMEOUT = "--timeout=60s"
 #: Load-generator users of the overlay (05 §3.2 default); other profiles are set per case.
 DEFAULT_USERS = 10
 LOADGENERATOR = "deploy/loadgenerator"
@@ -63,6 +67,8 @@ MAX_ERROR_RATE = 0.01
 RECREATE_EVERY = 10
 #: The decoy change's environment variable (05 §7; a neutral name on purpose, 05 §11).
 REVISION_ENV = "APP_REVISION"
+#: Merge patch that drops a chaos object's finalizers, for one Chaos Mesh cannot recover.
+NO_FINALIZERS = '{"metadata":{"finalizers":[]}}'
 
 RootInjection = tuple[Root, Fault, Injection]
 
@@ -90,7 +96,7 @@ def reset(
     if not names:  # waiting on nothing would pass the reset unchecked (#230 review)
         raise CommandError("rollout status", 1, manifest_problem(pins) or "no Deployments in the manifest")
     app = str(pins["app_namespace"])
-    runner.run(kubectl(pins, "-n", app, "delete", CHAOS_KINDS, "--all", "--ignore-not-found"))
+    delete_all_chaos(runner, pins)
     if recreate:  # also drops what the overlay does not own (a leftover decoy env, a stray pod)
         runner.run(
             kubectl(pins, "delete", "namespace", app, "--ignore-not-found", "--wait=true", RESET_TIMEOUT)
@@ -263,7 +269,12 @@ def _actions(
         cleanup.append((*app, "scale", LOADGENERATOR, "--replicas=1"))
     for k, (root, _, inj) in enumerate(roots[1:], start=2):
         acts.append(
-            Action(root.offset_s, f"root_{k}", lambda inj=inj: inject(runner, pins, inj), required=True)
+            Action(
+                root.offset_s,
+                f"root_{k}",
+                lambda inj=inj: inject(runner, pins, inj, confirm=True),
+                required=True,
+            )
         )
     return sorted(acts, key=lambda a: a.offset_s)
 
@@ -332,9 +343,13 @@ def _phases(
     clock = capture.clock_sample(runner, pins)
     t_inject_ns: int | None = None
     try:
-        if roots:
+        if roots:  # t_inject is the apply; the confirmation only decides whether the case counts
             inject(runner, pins, roots[0][2])
-        t_inject_ns = runner.time_ns()
+            t_applied_ns = runner.time_ns()
+            confirm_injected(runner, pins, roots[0][2])
+            t_inject_ns = t_applied_ns
+        else:
+            t_inject_ns = runner.time_ns()
         window = "control window" if no_fault else "fault window"
         _timeline(runner, [a for a in actions if a.offset_s >= 0], (0, d["fault"]), window, done, attempt)
     except CommandError as exc:
@@ -342,7 +357,12 @@ def _phases(
     finally:  # the faults never outlive the case, whatever failed above
         for _, _, inj in reversed(roots):
             for args in inj.revert_args:
-                runner.run(kubectl(pins, *args))
+                try:
+                    runner.run(kubectl(pins, *args))
+                except CommandError as exc:  # e.g. a chaos object Chaos Mesh cannot recover
+                    attempt.setdefault("revert_errors", []).append(str(exc))
+        if attempt.get("revert_errors"):
+            delete_all_chaos(runner, pins, attempt)
     t_end_ns = runner.time_ns()
     runner.sleep(d["recovery"], "recovery")
     files = capture.stop_and_collect(runner, pins, capture_dir)
@@ -353,6 +373,8 @@ def _phases(
         return "dry_run"
     if t_inject_ns is None or None in later:
         return "inject_failed"
+    if attempt.get("revert_errors"):  # the recovery phase may still hold the fault: no key
+        return "case_failed"
     versions = capture.versions(runner, pins)
     t_roots = [t_inject_ns, *(t for t in later if t is not None)]
     key = _key(plan, entry, roots, capture_id, versions, pins, t_roots, t_end_ns)
@@ -452,12 +474,30 @@ def _key(
     return key
 
 
-def inject(runner: Runner, pins: Mapping[str, Any], inj: Injection) -> None:
-    """Apply the fault: its Chaos Mesh objects, or its kubectl commands (F11, F12)."""
+def inject(runner: Runner, pins: Mapping[str, Any], inj: Injection, *, confirm: bool = False) -> None:
+    """Apply the fault: its Chaos Mesh objects, or its kubectl commands (F11, F12); with ``confirm``,
+    also wait until Chaos Mesh reports it injected."""
     for manifest in inj.manifests:
         runner.run(kubectl(pins, "apply", "-f", "-"), stdin=yaml.safe_dump(manifest, sort_keys=True))
     for args in inj.apply_args:
         runner.run(kubectl(pins, *args))
+    if confirm:
+        confirm_injected(runner, pins, inj)
+
+
+def confirm_injected(runner: Runner, pins: Mapping[str, Any], inj: Injection) -> None:
+    """Wait for every chaos object's ``AllInjected`` condition. `kubectl apply` succeeds even when the
+    daemon cannot inject (F03's IOChaos on a read-only root, 05 §14.1), and such a case would get an
+    answer key for a fault that never ran; a CommandError here makes it ``inject_failed``. A Schedule
+    is skipped: it creates its first object one period later, and the one-shot object next to it is
+    the one checked (05 §6 F06/F07)."""
+    for manifest in inj.manifests:
+        if manifest["kind"] == "Schedule":
+            continue
+        meta = manifest["metadata"]
+        ref = f"{str(manifest['kind']).lower()}.chaos-mesh.org/{meta['name']}"
+        runner.run(kubectl(pins, "-n", str(meta["namespace"]), "wait", "--for=condition=AllInjected", ref,
+                           INJECT_TIMEOUT))  # fmt: skip
 
 
 def setup(runner: Runner, pins: Mapping[str, Any], plan: Plan) -> Protocol:
@@ -516,11 +556,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0 if all(o in {"captured", "dry_run"} for o in outcomes) else 1
 
 
+def delete_all_chaos(runner: Runner, pins: Mapping[str, Any], attempt: dict[str, Any] | None = None) -> None:
+    """Delete every chaos object in the app namespace. If that times out, Chaos Mesh is holding an
+    object it cannot recover (it retries a failed apply forever and keeps its finalizer, 05 §14.1),
+    so the finalizers of what is left are removed; the next reset restarts every pod, which drops
+    anything the daemon did inject. Raises CommandError only if the removal itself fails."""
+    app = ("-n", str(pins["app_namespace"]))
+    try:
+        runner.run(
+            kubectl(pins, *app, "delete", CHAOS_KINDS, "--all", "--ignore-not-found", CHAOS_DELETE_TIMEOUT)
+        )
+    except CommandError as exc:
+        left = sorted(runner.run(kubectl(pins, *app, "get", CHAOS_KINDS, "-o", "name")).split())
+        for ref in left:
+            runner.run(kubectl(pins, *app, "patch", ref, "--type=merge", "-p", NO_FINALIZERS))
+        print(f"campaign: removed the finalizers of {', '.join(left) or 'nothing'}: {exc}", file=sys.stderr)
+        if attempt is not None:
+            attempt.setdefault("forced_removal", []).extend(left)
+
+
 def _sweep(runner: Runner, pins: Mapping[str, Any], attempt: dict[str, Any]) -> None:
     """Delete every chaos object in the app namespace; a failure is recorded, not raised."""
-    app = str(pins["app_namespace"])
     try:
-        runner.run(kubectl(pins, "-n", app, "delete", CHAOS_KINDS, "--all", "--ignore-not-found"))
+        delete_all_chaos(runner, pins, attempt)
     except CommandError as exc:
         attempt["sweep_error"] = str(exc)
 
