@@ -273,7 +273,7 @@ Steps:
 | 5 | environment drift (python, libs, `uv.lock`) | R5 |
 | 6 | narrative mismatch only: verdict and trace reproduced, card differs | R8 |
 
-**Narrative-only mismatch.** Exit 6 is a pass for the decision and a fail for the explanation. Spec, not built in v1.0: the report lists differing card fields and separates `summary` (LLM prose) from deterministic fields (title, table, playbooks), since a deterministic-field difference means template or playbook code changed. The v1.0 report gives only the two `card_hash` values.
+**Narrative-only mismatch.** Exit 6 is a pass for the decision and a fail for the explanation. Spec, not built in v1.0: the report lists differing card fields and separates `summary` (LLM prose) from deterministic fields (title, table, playbooks), since a deterministic-field difference means template or playbook code changed. The v1.0 report gives only the two `card_hash` values. The gateway's `replay_report` adds the field list ([06 §3.2](../06-gateway-and-console.md#32-routes)): it runs replay with `--keep` and compares the kept re-run's `card.json` with the run's, top-level field by field, as `card_diff {narrative: [summary, narrator], deterministic: [...]}`; this report is unchanged.
 
 **Report.** Canonical JSON to stdout and to `--report`: `{exit_code, checks: [{id, ok, detail}], env_drift: [...], first_divergence (null when none), verdict_hash: {expected, actual}, card_hash: {expected, actual}, agent_trace_head: {expected, actual}}`. The gateway serves it as the `replay_report` API type ([03 §14](../03-contracts.md#14-api-types-gateway), [06](../06-gateway-and-console.md)). The temp dir is deleted unless `--keep`.
 

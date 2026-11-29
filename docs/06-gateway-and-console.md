@@ -1,6 +1,6 @@
 # 06 · Gateway, MCP server and console
 
-> Status: v0.1-draft · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-11-24
+> Status: v0.1-draft · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-11-29
 
 ---
 
@@ -8,28 +8,29 @@
 
 | Component | Package | Job |
 |---|---|---|
-| Gateway | `packages/gateway` (`veyltrace_gateway`) | FastAPI HTTP API over run directories; a job runner that calls `veyltrace_core.pipeline.run_case`; the live OTLP receiver, buffer and snapshot. The alert watcher (#227) and the MCP server (X-12) are not built in v1.0; they move to v1.1 |
+| Gateway | `packages/gateway` (`veyltrace_gateway`) | FastAPI HTTP API over run directories; a job runner that calls `veyltrace_core.pipeline.run_case`; the live OTLP receiver (JSON and protobuf), buffer, snapshot, alert watcher, display series and live event stream; and the MCP server `veyltrace_gateway.mcp` (X-12, §4) |
 | Console | `console/` | React + TypeScript UI over the gateway API |
 
-The gateway holds **no analysis logic**. Every verdict, live ones included, comes from `run_case` on files written to disk, so every verdict is replayable ([02 §5](02-architecture.md#5-execution-modes)). The gateway never writes to the cluster, and v1.0 has no authentication (multi-tenant auth is out of scope, [02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build)); both facts are why it binds to loopback by default (§3.6).
+The gateway holds **no analysis logic**. Every verdict, live ones included, comes from `run_case` on files written to disk, so every verdict is replayable ([02 §5](02-architecture.md#5-execution-modes)). The gateway never writes to the cluster and binds to loopback by default. Its only authentication is one per-install bearer token for a single user, required on any non-loopback bind (§3.6). Multi-tenant auth stays out of scope ([02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build)).
 
 ```mermaid
 flowchart LR
-  COL[OTel Collector in lab] -- OTLP/HTTP JSON --> RX[OTLP receiver /v1/*]
+  COL[OTel Collector in lab] -- OTLP/HTTP protobuf or JSON --> RX[OTLP receiver /v1/*]
   RX --> CONV[Infralume otlp converter] --> BUF[LiveBuffer: Arrow, 30 min]
-  BUF --> W[Alert watcher, v1.1] -- breach --> SNAP
-  UI[Console] -- Diagnose now, v1.1 --> SNAP[Snapshot: Parquet + snapshot.json]
+  BUF --> W[Alert watcher: Anomara detect_alert] -- breach + settle --> SNAP
+  UI[Console] -- Diagnose now --> SNAP[Snapshot: Parquet + snapshot.json]
   SNAP --> JOB[Job runner: run_case]
   API[HTTP API /api/v1] --> JOB
   JOB --> RUNS[(runs/dataset/case_id/run_id)]
   RUNS --> API --> UI
-  MCP[MCP server: stdio, v1.1] --> JOB
+  MCP[MCP server: stdio or loopback HTTP] --> JOB
+  MCP -- window_min --> API
   MCP --> RUNS
 ```
 
 ## 2. Runtime model
 
-- One Python process: `uv run python -m veyltrace_gateway` (the `veyltrace` CLI belongs to core; the gateway ships its own module entry). Two listeners: the API (`api.host:api.port`, default `127.0.0.1:8000`) and the OTLP receiver (`live.otlp_host:live.otlp_port`, default `127.0.0.1:4319`, enabled only with `live.enabled`). `--host` and `--port` override `api.host` and `api.port`. The MCP server (a separate stdio process `python -m veyltrace_gateway.mcp`) is not built in v1.0 (§4).
+- One Python process: `uv run python -m veyltrace_gateway` (the `veyltrace` CLI belongs to core; the gateway ships its own module entry). Two listeners: the API (`api.host:api.port`, default `127.0.0.1:8000`) and the OTLP receiver (`live.otlp_host:live.otlp_port`, default `127.0.0.1:4319`, enabled only with `live.enabled`). `--host` and `--port` override `api.host` and `api.port`, and `--console-dist` overrides `api.console_dist`. `--fixtures [DIR]` serves captured responses instead of runs (§5.5). The same listener serves the built console at `/` (§3.6). `python -m veyltrace_gateway pair` mints the bearer token and prints the pairing details (§3.6). The MCP server is a separate process, `python -m veyltrace_gateway.mcp` (stdio by default, §4), with its own job runner over the same runs root.
 - **Job runner:** one worker thread and a FIFO queue (`jobs.workers = 1`), because each run may use up to 3 GB RAM ([02 §9](02-architecture.md#9-cross-cutting-rules)) and the LLM runtime has one slot. `run_id` is computed before the run from (`case_id`, config hash, code commit, `ai.mode`) ([02 §4.1](02-architecture.md#41-run-directory)), so `POST /runs` is idempotent.
 - Run directories are the only state. Restarting the gateway loses only queued jobs and the live buffer.
 
@@ -40,17 +41,17 @@ flowchart LR
 - Base path `/api/v1`; JSON; artifact responses are the **contract objects unchanged**, typed with the generated Pydantic models from `veyltrace_contracts`. The gateway never adds or renames fields of a contract.
 - Gateway-only envelopes (job status, lists, errors, replay report) are the API types of [03 §14](03-contracts.md#14-api-types-gateway): Pydantic models in `veyltrace_gateway.api_models`, exported through `packages/gateway/openapi.json` (§3.5). They never redefine a run artifact.
 - Path parameters are validated before touching the filesystem: `dataset` ∈ known datasets, `case_id` = 12 hex, `run_id` = 16 hex; anything else → 404 (no path traversal).
-- Errors: `{"error": {"code": str, "message": str}}` with HTTP 400/404/405/409/413/415/422/500/503 (415 only from the OTLP receiver, §3.3). 500 is `artifact_invalid` when `veyltrace_core.io` refuses an artifact (another contract version, a truncated file), `internal_error` for any other failure, and the receiver's `conversion_failed` (#524).
+- Errors: `{"error": {"code": str, "message": str}}` with HTTP 400/401/404/405/409/413/415/422/500/503 (415 only from the OTLP receiver, §3.3; 401 `unauthorized` and 400 `invalid_host` from the guards of §3.6). 500 is `artifact_invalid` when `veyltrace_core.io` refuses an artifact (another contract version, a truncated file), `internal_error` for any other failure, and the receiver's `conversion_failed` (#524).
 
 ### 3.2 Routes
 
 | Method | Path | Request | Response (contract or envelope) | Notes |
 |---|---|---|---|---|
-| GET | `/api/v1/health` | — | `health` (envelope) | `{status: ok \| degraded, version, code_commit, ai: {default_mode, provider, model, reachable}, live: {enabled, receiving}}`; built once at start-up from config and the code commit. The provider probe is not built: `status` is always `ok` and `reachable` is null |
+| GET | `/api/v1/health` | — | `health` (envelope) | `{status: ok \| degraded, version, code_commit, ai: {default_mode, provider, model, reachable}, live: {enabled, receiving}}`; built once at start-up from config and the code commit. `ai.reachable` is the LLM runtime probe's cached answer (`veyltrace_gateway.probe`): one GET to the provider's version route (the chat route when it has none) through `veyltrace_llm`'s localhost guard and transport, with timeout `api.health_probe_timeout_s`, in a background thread started at start-up and again when the answer is older than `api.health_probe_ttl_s`. Any HTTP status counts as reachable; a refused or timed-out connection, or an `llm` config the guard refuses, is `false`. It is null before the first answer, for the `fake` provider and with `api.health_probe: false`. `status` is `degraded` exactly when `reachable` is `false`: AI-off runs and replays still work, `record` runs would not. The handler never waits for the probe |
 | GET | `/api/v1/datasets` | — | `[dataset_summary]` | dataset id, case count; a dataset is known when an adapter accepts it and it is an adapter's literal name, a folder under the runs root or a fetched index (X-04); so `live` is listed whenever the `otlp_live` adapter is installed, with 0 cases until the first snapshot, and each "Diagnose now" snapshot in `index/live.json` is one more case (§3.4) |
 | GET | `/api/v1/cases?dataset=&limit=&offset=` | — | page of `case_summary` (`{items, total, limit, offset}`; default limit `api.page_limit_max`) | `case_id`, `dataset`, `system`, `sources`, `runs: [run_id]`; never answer keys or hints; `system` and `sources` from the last finished run by run id whose case manifest reads (runs with different overrides, such as `infralume.sources.drop`, can differ), null before the first run |
 | GET | `/api/v1/cases/{dataset}/{case_id}` | — | `case_manifest` (03 §2.1) | from the case's last finished run whose manifest reads, through `veyltrace_core.io`, which redacts `t_alert_hint_ns`; 404 `case_not_run` before the first run; 500 `artifact_invalid` when no run's manifest reads |
-| POST | `/api/v1/runs` | `run_request` `{dataset, case_id, ai_mode: off \| record \| replay}` | 202 `run_status`; 200 if a finished run with that `run_id` exists | 409 `no_cassette` when `ai_mode = replay` and the case has no finished record run with a cassette |
+| POST | `/api/v1/runs` | `run_request` `{dataset, case_id, ai_mode: off \| record \| replay}` | 202 `run_status`; 200 `run_status` if a finished run with that `run_id` exists (both typed in OpenAPI) | 409 `no_cassette` when `ai_mode = replay` and the case has no finished record run with a cassette |
 | GET | `/api/v1/runs?dataset=&case_id=` | — | `[run_status]` | a finished run whose manifest does not read is left out (logged); `GET /runs/{run_id}` answers 500 `artifact_invalid` for it (#524) |
 | GET | `/api/v1/runs/{run_id}` | — | `run_status` | `{run_id, dataset, case_id, ai_mode, state: queued \| running \| done \| failed, step, step_name, error?}`; `step` is core's step index (0–13, `veyltrace_core.steps`) and `step_name` its name |
 | GET | `/api/v1/runs/{run_id}/events` | — | `text/event-stream` | step started/finished, done, failed |
@@ -69,7 +70,7 @@ flowchart LR
 | GET | `/api/v1/runs/{run_id}/series?service=&signal=` | — | `[signal_cube.series rows]` | at most `api.series_max_points` per series (every n-th point, n fixed by length; display only) |
 | GET | `/api/v1/runs/{run_id}/onsets` · `/changes` | — | `onsets` (03 §4.2) · `[changes rows]` (03 §5.2) | timeline annotations |
 | POST | `/api/v1/runs/{run_id}/replay` | — | 202 `replay_report` | runs Causivra's replay command (`veyltrace.commands:replay`) on the run's receipt in the job queue; 503 `replay_unavailable` while that command is not installed |
-| GET | `/api/v1/runs/{run_id}/replay` | — | `replay_report` (envelope; [10 §3.9](engines/10-causivra.md#39-replay)) | `{run_id, state, exit_code, meaning, error}`: exit code 0–6 and its `ReplayExit` name (`ok`, `hash_mismatch`, …); 404 `replay_not_found` when no replay was requested since start-up (replays are kept in memory) |
+| GET | `/api/v1/runs/{run_id}/replay` | — | `replay_report` (envelope; [10 §3.9](engines/10-causivra.md#39-replay)) | `{run_id, state, exit_code, meaning, error, checks, env_drift, first_divergence, verdict_hash, card_hash, agent_trace_head, card_diff}`: exit code 0–6 and its `ReplayExit` name (`ok`, `hash_mismatch`, …), then the detail of Causivra's report (the command runs with `--report` and `--keep` into a temp directory, deleted afterwards): `checks` `[{id, ok, detail}]`, `env_drift`, the first divergent artifact and the three `{expected, actual}` hashes; empty lists and nulls until the replay ends or when no report was written (an unreadable report sets `error`). `card_diff` `{narrative, deterministic}` lists the top-level card fields where the kept re-run's `card.json` differs from the run's, with `summary` and `narrator` as narrative; null when the card hashes agree or a card is missing. 404 `replay_not_found` when no replay was requested since start-up (replays are kept in memory) |
 
 The gateway and console read these artifacts for display only and never write them ([03 §1](03-contracts.md#1-how-contracts-work), catalog note).
 
@@ -77,13 +78,13 @@ The gateway and console read these artifacts for display only and never write th
 
 | Method | Path | Content types | Response |
 |---|---|---|---|
-| POST | `/v1/traces` | `application/x-protobuf` (required; 415 until `opentelemetry-proto` is a dependency), `application/json` (protobuf-JSON mapping; the only type built) | `ExportTraceServiceResponse` |
+| POST | `/v1/traces` | `application/x-protobuf` (OTLP/HTTP's default), `application/json` (protobuf-JSON mapping) | `ExportTraceServiceResponse`, in the request's encoding |
 | POST | `/v1/metrics` | same | `ExportMetricsServiceResponse` |
 | POST | `/v1/logs` | same | `ExportLogsServiceResponse` |
 
-- Paths and payload shapes follow OTLP/HTTP; gzip `Content-Encoding` is accepted ([stack_and_market §A1][sm-a1]). Protobuf decoding (not built yet) is to use `opentelemetry-proto` pinned to the same version as the SDKs, to avoid the "invalid protobuf" version-skew failure ([sm §A1][sm-a1]).
+- Paths and payload shapes follow OTLP/HTTP; gzip `Content-Encoding` is accepted ([stack_and_market §A1][sm-a1]). Protobuf is decoded with `opentelemetry-proto` pinned exactly (`==1.45.2`, the OpenTelemetry Python SDK release the workspace already resolves through `opentelemetry-api`), to avoid the "invalid protobuf" version-skew failure ([sm §A1][sm-a1]); OTLP's protobuf wire format is stable, so the lab Collector (contrib 0.164.0) sends what it reads.
 - Decoded requests go straight into Infralume's converter `veyltrace_infralume.otlp` (Observe lane, O-07), which returns canonical-shape Arrow tables, already normalised and scrubbed ([engines/01](engines/01-infralume.md)). The gateway does not parse telemetry semantics itself.
-- **Built (X-10a, #468).** The JSON path comes first: `application/json` bodies, gzip or not, go to the converter, which is injected as `veyltrace_gateway.otlp.OtlpConverter` (`spans`, `metrics` and `logs`, each `(request, settings) -> (table, scrub counters)`, where `request` is one protobuf-JSON export request and `settings` is the `infralume` section). Without a converter the receiver answers 503, and protobuf bodies get 415 (OTLP/HTTP's answer to an unsupported content type) until `opentelemetry-proto` is a dependency. Until then, the lab Collector's `otlphttp` exporter uses `encoding: json`. A retried request (same path and body digest) is acknowledged and buffered once. A body that can never be read (bad JSON, bad or truncated gzip) is 400, which OTLP does not retry. A converter failure drops that batch (500, counted); an unreadable capture is 400. A batch the buffer refuses is answered as an OTLP `partialSuccess`. Only `gzip` encoding is accepted; others get 415. The CLI binds the OTLP socket before starting, so a taken port, or `live.otlp_port` equal to `api.port`, stops it with an error. At start-up the CLI imports `veyltrace_infralume.otlp` and passes it to the receiver (#504). While O-07 is not installed, it logs `otlp_converter_missing` and the receiver answers 503. A converter module without `spans`, `metrics` and `logs`, or one whose own imports fail, stops start-up instead. The lab Collector's exporter is switched on only for the live demo: `uv run python lab/up.py --profile ob --live-export` adds an `otlp_http/gateway` exporter (`encoding: json`, `compression: gzip`; `otlp_http` is the otlphttp exporter's name in Collector 0.164.0) to the traces, metrics and logs pipelines, next to the file exporters, with the endpoint `gateway_otlp_endpoint` from `lab/ob/pins.yaml` (`http://host.docker.internal:4319`); without the flag the committed `lab/ob/collector.yaml` is applied unchanged, so capture campaigns are not affected, and running `up` again without it switches export off (#489). The route is OQ-7. The buffer's "now" is the newest data time it holds, so retention never reads the clock.
+- **Built (X-10a, #468).** The JSON path comes first: `application/json` bodies, gzip or not, go to the converter, which is injected as `veyltrace_gateway.otlp.OtlpConverter` (`spans`, `metrics` and `logs`, each `(request, settings) -> (table, scrub counters)`, where `request` is one protobuf-JSON export request and `settings` is the `infralume` section). Without a converter the receiver answers 503. Any content type other than JSON or protobuf gets 415 (OTLP/HTTP's answer to an unsupported content type). **Built (G-proto, #679).** An `application/x-protobuf` body is parsed into its `Export*ServiceRequest` and printed as the same protobuf-JSON mapping (enums as numbers, 64-bit integers as strings) with `traceId`, `spanId` and `parentSpanId` rewritten from protobuf JSON's base64 to OTLP/JSON's lowercase hex, so the converter receives one shape whatever the encoding (`veyltrace_gateway.otlp.decode_protobuf`; `test_live_protobuf.py` checks that a protobuf request and its JSON twin buffer identical rows through the real converter). A body that does not parse is 400 `malformed_body`. A protobuf request is answered with a protobuf `Export*ServiceResponse` (empty for full success, `partial_success` for a refused batch); errors keep the §3.1 JSON envelope, since OTLP clients act on the status code. The lab Collector's exporter still sets `encoding: json` (`lab/vlab/cluster.py`); it may drop it now, and generic SDKs and Collectors with the protobuf default work unchanged. A retried request (same path and body digest) is acknowledged and buffered once. A body that can never be read (bad JSON, bad or truncated gzip) is 400, which OTLP does not retry. A converter failure drops that batch (500, counted); an unreadable capture is 400. A batch the buffer refuses is answered as an OTLP `partialSuccess`. Only `gzip` encoding is accepted; others get 415. The CLI binds the OTLP socket before starting, so a taken port, or `live.otlp_port` equal to `api.port`, stops it with an error. At start-up the CLI imports `veyltrace_infralume.otlp` and passes it to the receiver (#504). While O-07 is not installed, it logs `otlp_converter_missing` and the receiver answers 503. A converter module without `spans`, `metrics` and `logs`, or one whose own imports fail, stops start-up instead. The lab Collector's exporter is switched on only for the live demo: `uv run python lab/up.py --profile ob --live-export` adds an `otlp_http/gateway` exporter (`encoding: json`, `compression: gzip`; `otlp_http` is the otlphttp exporter's name in Collector 0.164.0) to the traces, metrics and logs pipelines, next to the file exporters, with the endpoint `gateway_otlp_endpoint` from `lab/ob/pins.yaml` (`http://host.docker.internal:4319`); without the flag the committed `lab/ob/collector.yaml` is applied unchanged, so capture campaigns are not affected, and running `up` again without it switches export off (#489). The route is OQ-7. The buffer's "now" is the newest data time it holds, so retention never reads the clock.
 - Body larger than `live.max_body_mb` → 413. Malformed body → 400 and a counter. The Collector's own batching and retry provide back-pressure; no queue (Redis, NATS) is used ([stack_and_market §A3][sm-a3]).
 - OTLP/HTTP clients, the Collector included, retry only 429, 502, 503 and 504, so the 500 `conversion_failed` batch is not retried. Every refused request counts in `/live/status` `requests.rejected`.
 
@@ -93,61 +94,142 @@ The gateway and console read these artifacts for display only and never write th
 
 **Snapshot** (on alert or "Diagnose now", trigger time `t_trig`):
 
-1. *(Watcher only, v1.1.)* Wait `live.settle_s` = 120 s (a priori) so the incident window has post-alert data; "Diagnose now" skips the wait by default (`live.manual_settle_s` = 0).
+1. *(Watcher only.)* Wait `live.settle_s` = 120 s (a priori) so the incident window has post-alert data; "Diagnose now" skips the wait by default (`live.manual_settle_s` = 0).
 2. Copy rows with data time in [`t_trig` − `live.snapshot_before_min` (20 min), `t_trig` + settle] to `${VEYLTRACE_DATA}/live/<snapshot_id>/{metrics,logs,spans,events}.parquet` (canonical shape) and write `snapshot.json` = `{snapshot_id, t_trigger_ns, trigger: watcher | manual}`, the format Infralume's `otlp_live` adapter reads (field names confirmed with Observe at X-10, OQ-6).
 3. `snapshot_id` = first 32 hex of SHA-256(canonical_json(sorted file hashes, `t_trigger_ns`)): content-derived, so the same snapshot always gets the same id.
 4. Queue a run with `dataset = live`. Infralume writes `t_alert_hint_ns = t_trigger_ns`, `hint_source = live` ([03 §2.1](03-contracts.md#21-case_manifestjson)); core's alert step turns the hint into `alert.json` ([02 §5.1](02-architecture.md#51-alert-time-and-windows)).
 
-**Built (X-10b, #469).** "Diagnose now" uses the click time as `t_trigger_ns` and snapshots [`t_trigger_ns` − `before_min`, `t_trigger_ns`], with no settle (`live.manual_settle_s` = 0 has no key until the watcher returns). For metrics and spans, rows repeated across requests collapse to one; two different rows with one key are 409 `snapshot_conflict`, and an empty window is 409 `buffer_empty`. The case id is `case_id(snapshot_id)`, because the snapshot id is `otlp_live`'s canonical case key (01 §3.2), and `${VEYLTRACE_DATA}/index/live.json` maps it to `live/<snapshot_id>`. The runs are queued with that case id, so they finish once the `otlp_live` adapter is installed (O-07). `live_status` has no watcher fields while the watcher is cut to v1.1 (#227): it reports receiving, seconds since the last batch, rows and bytes per source, the oldest and newest data time, request counts, buffer drops by reason, scrub counts, snapshot ids and live run ids. The runs carry `core.alert.protocol=live`. `POST /live/diagnose` checks the `otlp_live` adapter first (503 `adapter_missing` while #508 is open) and then the receiver's converter (503 `converter_missing`); `POST /live/snapshot` checks only the converter. The trigger is capped at the newest buffered data time (#475), so a repeated click with no new data returns the same run (200 once it has finished).
+**Built (X-10b, #469).** "Diagnose now" uses the click time as `t_trigger_ns` and snapshots [`t_trigger_ns` − `before_min`, `t_trigger_ns`], with no settle (`live.manual_settle_s` = 0 is fixed and has no key). For metrics and spans, rows repeated across requests collapse to one; two different rows with one key are 409 `snapshot_conflict`, and an empty window is 409 `buffer_empty`. The case id is `case_id(snapshot_id)`, because the snapshot id is `otlp_live`'s canonical case key (01 §3.2), and `${VEYLTRACE_DATA}/index/live.json` maps it to `live/<snapshot_id>`. The runs are queued with that case id, so they finish once the `otlp_live` adapter is installed (O-07). `live_status` reports receiving, seconds since the last batch, rows and bytes per source, the oldest and newest data time, request counts, buffer drops by reason, scrub counts, snapshot ids, live run ids (both triggers) and the watcher's state. The runs carry `core.alert.protocol=live`. `POST /live/diagnose` checks the `otlp_live` adapter first (503 `adapter_missing` while #508 is open) and then the receiver's converter (503 `converter_missing`); `POST /live/snapshot` checks only the converter. The trigger is capped at the newest buffered data time (#475), so a repeated click with no new data returns the same run (200 once it has finished).
 
-**Alert watcher.** *Not built in v1.0; cut to v1.1 (#227), with its `watcher.*`, `live.settle_s` and `live.system` keys.* The design (every `watcher.interval_s` = 10 s): call Anomara's public pure function `veyltrace_anomara.alert.detect_alert(telemetry, manifest, config)` ([engines/03 §3.8](engines/03-anomara.md#38-detect_alerttelemetry--entry-service-slo-breach-detected-alert-protocol)) on the buffer's canonical tables, with an in-memory provisional manifest (`system` from `live.system`, services and sources from the buffer) and `config/anomara.yaml`. The live alert and the detected-alert protocol therefore use one definition of "SLO breach" (10 s buckets, trailing baseline, one-sided robust z ≥ `slo.k` for `slo.persist_steps` buckets). The watcher fires when the returned breach start is later than the last alert plus `watcher.cooldown_s` = 900 s; the breach start becomes `t_trig`. Entry services are found by the shared Causalith rule inside `detect_alert`.
+**Alert watcher.** The design (every `watcher.interval_s` = 10 s): call Anomara's public pure function `veyltrace_anomara.alert.detect_alert(telemetry, manifest, config)` ([engines/03 §3.8](engines/03-anomara.md#38-detect_alerttelemetry--entry-service-slo-breach-detected-alert-protocol)) on the buffer's canonical tables, with an in-memory provisional manifest (`system` from `live.system`, services and sources from the buffer) and `config/anomara.yaml`. The live alert and the detected-alert protocol therefore use one definition of "SLO breach" (10 s buckets, trailing baseline, one-sided robust z ≥ `slo.k` for `slo.persist_steps` buckets). The watcher fires when the returned breach start is later than the last alert plus `watcher.cooldown_s` = 900 s; the breach start becomes `t_trig`. Entry services are found by the shared Causalith rule inside `detect_alert`.
+
+**Built (X-10w, #679; `veyltrace_gateway.watcher`).** The watcher starts with the app (lifespan) only when `live.enabled` and stops at shutdown; with `live.enabled: false` it never runs and `live_status.watcher.state` is `off`. `config/anomara.yaml` is loaded at start-up (a bad file stops it, exit 4). Each tick reads the buffer through the snapshot's own window (repeated rows collapse), builds the provisional manifest in memory (`hint_source = none`, never written) and calls `detect_alert`. Because `detect_alert` returns the *first* breach in what it is given, after an alert the watcher passes only data from `last alert + watcher.cooldown_s − slo.window_s − slo.gap_s` on, with that as `data_start_ns`, so the first bucket it can judge is the first the cooldown allows and an old breach still in the buffer cannot hide a new one; before the first alert it passes the whole buffer. On a breach later than the last alert plus the cooldown it publishes `alert_fired` and enters `settling`. The snapshot is written (trigger `watcher`, window [`t_trig` − `live.snapshot_before_min`, `t_trig` + `live.settle_s`]) once the buffer holds `live.settle_s` of data after `t_trig`, or once `live.settle_s` of wall time has passed (data that stopped must not hold the snapshot forever). The runs are then queued exactly as for "Diagnose now" (`veyltrace_gateway.session.LiveSession`, shared by both triggers): AI off first, `core.alert.protocol=live`. Without the `otlp_live` adapter (#508) the snapshot is written, no run is queued and `last_error` says `adapter_missing`. A detector exception or a snapshot conflict is reported in `last_error` and the next tick tries again; the thread never dies. The gateway reads the monotonic clock here only for the settle fallback and the call's cost; `t_trig` is a data time.
+
+**Display series (X-10s, C-03; `veyltrace_gateway.live_series`).** `GET /live/series` shows what the watcher judges, from Anomara's public SLI builders (`veyltrace_anomara.slis`) and Causalith's entry rule with `live.system`'s hints, so the gateway adds no aggregation of its own: `latency` (`sli` `latency_p99`, ms) and `errors` (`error_rate`, ratio) of the entry spans per `slo.bucket_s` bucket, buckets with fewer than `slo.min_spans` entry spans skipped, or the entry services' metric SLIs when the buffer has no spans (`sli` is then the metric name); and `span_rate` (1/s), a plain count of the service's spans per bucket for the chart, which no detector reads. Default service: every entry service; an unknown service gives an empty list. At most `api.series_max_points` points per series (every n-th). Display only: nothing reaches a run.
+
+**Event stream (X-10s, C-04).** `GET /live/events` streams the live session's event log as SSE: `alert_fired` `{t_alert_ns, entry_services, signal, threshold, settle_s}`, `snapshot_written` `{snapshot_id, case_id, t_trigger_ns, trigger, rows}` (either trigger) and `run_progress` (`{run_id, case_id, ai_mode, event: queued, state, snapshot_id}` when a live run is queued, then each of its step events `{run_id, step, step_name, event}` forwarded from the job runner, ending in `done` or `failed`). Every event has an increasing `id`; a client that reconnects with `Last-Event-ID` gets the events it missed while the log holds them (`live.events_max` = 1,000, oldest dropped first); without the header it gets only new events. The stream opens with an SSE comment line and ends when the client disconnects. Polling `/live/status` remains a fallback.
 
 **Which AI mode runs live.** Default `live.ai_modes = [off, record]`: the AI-off run is queued first so a verdict appears quickly, then the AI-on run; the console labels both. On a CPU-only laptop the AI-on run may take minutes (§8). On a single demo laptop the AI-on run uses the 4B model, or `live.ai_modes = [off]` is set; the 9B model and the lab likely exceed 16 GB together, so an AI-on demo with it uses the split or cassette demo ([02 §10](02-architecture.md#10-deployment-shapes)).
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/api/v1/live/status` | — | `live_status` (envelope): `receiving`, `seconds_since_last_batch`, `rows` and `bytes` per source, `oldest_ns`, `newest_ns`, `requests` (`accepted`, `duplicate`, `rejected`), `dropped`, `scrub`, `snapshots`, `run_ids`. Watcher state and last alert time come with the watcher (v1.1) |
+| GET | `/api/v1/live/status` | — | `live_status` (envelope): `receiving`, `seconds_since_last_batch`, `rows` and `bytes` per source, `oldest_ns`, `newest_ns`, `requests` (`accepted`, `duplicate`, `rejected`), `dropped`, `scrub`, `snapshots`, `run_ids`, `watcher` (`LiveWatcher`: `state` `off` \| `watching` \| `settling`, `interval_s`, `cooldown_s`, `settle_s`, `last_alert_ns`, `pending_trigger_ns`, `alerts`, `checks`, `last_check_ms`, `last_error`) |
 | POST | `/api/v1/live/diagnose` | `{before_min?: int}` (1 to `live.buffer_minutes`, else 422) | 202 `run_status` of the first queued run; 200 if that run has finished |
 | POST | `/api/v1/live/snapshot` | `{before_min?: int}` | `{snapshot_id}` (snapshot without a run; for debugging) |
-| GET | `/api/v1/live/series?service=&signal=` | — | recent RED series from the buffer, display only. Not built in v1.0 (v1.1, #227) |
-| GET | `/api/v1/live/events` | — | `text/event-stream`: alert fired, snapshot written, run progress. Not built in v1.0 (v1.1, #227) |
+| GET | `/api/v1/live/series?service=&signal=` | — | `live_series` `{bucket_s, entry_services, series: [{service, signal (latency \| errors \| span_rate), sli, unit, t_ns: [int], value: [float]}]}`: recent RED series from the buffer, display only; `signal` outside the three is 422 |
+| GET | `/api/v1/live/events` | `Last-Event-ID?` header | `text/event-stream`: `alert_fired`, `snapshot_written`, `run_progress` events with increasing ids |
 
 ### 3.5 OpenAPI → TypeScript types
 
 1. `uv run python -m veyltrace_gateway.export_openapi` writes `packages/gateway/openapi.json` (committed). Contract objects appear in it as the generated JSON Schemas, so the OpenAPI document and `contracts/schemas/` cannot disagree.
-2. The lead's `scripts/gen_contracts.py` generates TypeScript from its `components.schemas` with its own renderer (not `openapi-typescript`) into `contracts/generated/ts/api/index.ts` ([03 §14](03-contracts.md#14-api-types-gateway); `contracts/generated/ts` is the only place the console may import types from, [AGENTS.md §5](../AGENTS.md)). The plan was `openapi-fetch`, which is types-only and the smallest runtime of the options compared in the notes ([stack_and_market §A5][sm-a5]). The generated module has no `paths` map, so on `main` the console calls the API through a thin typed `fetch` wrapper, `console/src/api.ts`, with one function per route.
+2. The lead's `scripts/gen_contracts.py` generates TypeScript from it with its own renderer (not `openapi-typescript`) into `contracts/generated/ts/api/index.ts` ([03 §14](03-contracts.md#14-api-types-gateway); `contracts/generated/ts` is the only place the console may import types from, [AGENTS.md §5](../AGENTS.md)): one type per `components.schemas` entry, then `export interface paths`, every route in openapi-typescript's layout (`parameters` by place, `requestBody`, `responses` by status with their media types; JSON bodies typed with the component types, other media types as `string`). That is what `openapi-fetch` reads (`createClient<paths>()`), the client the notes chose as types-only with the smallest runtime ([stack_and_market §A5][sm-a5]); the map type-checks against `openapi-fetch` 0.17.0 under the console's strict settings. `console/src/api.ts` may call it or keep one function per route typed from `paths`.
 3. CI fails when `openapi.json` differs from a fresh export (`packages/gateway/tests/test_openapi.py`) or the generated TS from a fresh generation (`gen_contracts.py --check`), the same drift rule as contracts.
 
-### 3.6 Binding, CORS, no auth
+### 3.6 Binding, auth, CORS and the served console
 
-- Default bind `127.0.0.1` for both listeners. A non-loopback `api.host` or `live.otlp_host` needs the explicit start flag `--allow-lan` and prints a warning; without it the CLI exits with a config error (exit 4) before opening a socket. Used only for the split demo.
-- No authentication in v1: anyone who can reach the port can read every run and start runs. That is acceptable on a single-user laptop bound to loopback and is stated in the README; a hosted deployment would need auth first ([02 §10](02-architecture.md#10-deployment-shapes), "Cloud (later)").
-- CORS allows only `api.cors_origins` (default the Vite dev origin `http://127.0.0.1:5173`); the production console is to be served by the gateway from `console/dist` on the same origin. Not built on `main`: the gateway serves no static files, so the console runs with `pnpm -C console dev`.
-- The Collector inside kind reaches the loopback-bound OTLP listener through `host.docker.internal` on Docker Desktop, so the live demo needs no `--allow-lan` (OQ-7, measured on 2026-11-24 for #489).
+**Binding.**
+- Both listeners bind `127.0.0.1` by default.
+- A non-loopback `api.host` or `live.otlp_host` needs the explicit start flag `--allow-lan`. Without it, the CLI exits with a config error (exit 4) before it opens a socket.
+- A non-loopback API bind also needs a paired token (below). `--allow-lan` without one exits 4.
+- The OTLP receiver has no auth, so keep `live.otlp_host` on loopback (see the last bullet).
+
+**Bearer token** (`veyltrace_gateway.auth`). One token per install, for a single user. It keeps other people on the network out; it is not the multi-tenant auth that [02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) leaves out.
+- `python -m veyltrace_gateway pair` mints the token with `secrets.token_urlsafe(32)` and stores only its SHA-256, in `${VEYLTRACE_DATA}/gateway/token.sha256` (never in the repo or `runs/`). A malformed file exits 4.
+- Pairing always rotates the token, because the old token cannot be shown again. Devices paired before must pair again.
+- The token is required whenever the API can be reached from another machine: on any non-loopback bind, and on a loopback bind whose `api.allowed_hosts` holds a name that is not loopback (one `tailscale serve` or a same-host reverse proxy forwards, below). Otherwise, on loopback, it is required only with `api.auth_required: true`. In every case a missing token exits 4.
+- While auth is on, every `/api/...` request needs `Authorization: Bearer <token>`. Requests are checked with `hmac.compare_digest` on the hashes. A missing or wrong token gets 401 `unauthorized` with `WWW-Authenticate: Bearer`.
+- `GET /api/v1/health` is exempt, so a client can probe a gateway before pairing. The console's static files are exempt too, because they hold no run data. CORS preflights pass, since browsers send no credentials on them.
+- `create_app` refuses settings that need auth when it gets no token, so no entry point can serve a LAN bind unauthenticated.
+- The token never goes in a URL, and it is never logged. Only `pair` prints it, on purpose.
+- The event streams (`/runs/{run_id}/events`, `/live/events`) are `/api` routes too, so with auth on they need the header. A browser `EventSource` cannot send headers, so the console must read these streams with `fetch` and a streamed response body (parsing `text/event-stream` itself and resending `Last-Event-ID` on reconnect), not with `EventSource`.
+
+**Pairing output.**
+- `pair` prints the gateway URL and the token as text, plus a terminal QR code (`segno`).
+- The QR code holds one compact JSON object with sorted keys: `{"token": "<t>", "url": "<origin>", "veyltrace_pair": 1}`. A client refuses any `veyltrace_pair` version it does not know.
+- The URL is `--url` if given. Otherwise it comes from `api.host:api.port` (or `--host`/`--port`): https when TLS keys are set, and a wildcard bind (`0.0.0.0`, `::`) is replaced by this machine's LAN address. When that URL is loopback (the default `api.host`), another device cannot use it, so `pair` warns on stderr and points to `--host` or `--url` (for `tailscale serve`, `--url https://<name>.ts.net`).
+- `pair --json` prints one line, `{"pair", "token", "token_file", "url"}`, for a launcher such as the desktop app, which draws its own QR code. `--no-qr` prints the text only.
+
+**Host-header allowlist.** CORS does not stop DNS rebinding, where a page's own name resolves to 127.0.0.1. A Host check does.
+- While the API is bound to loopback, a request whose `Host` (port stripped, lower case) is not in `api.allowed_hosts` gets 400 `invalid_host`. The default list is `127.0.0.1`, `localhost` and `[::1]`.
+- A request with no `Host` header is not from a browser and passes.
+- Behind `tailscale serve` or a reverse proxy, add the forwarded name to `api.allowed_hosts`. Any name there that is not loopback turns the bearer token on (the API is then reachable off the machine), so pair first.
+- A non-loopback bind skips this check, because its clients use LAN names and the token guards it.
+
+**TLS.** Over plain HTTP, the token can be read by anyone on the network.
+- The gateway speaks HTTPS when `api.tls_cert` and `api.tls_key` (PEM, both or neither) are set. Relative paths are under `${VEYLTRACE_DATA}`, so keys never sit in the repo. A missing file exits 4.
+- Without keys, use one of two supported paths:
+  1. `tailscale serve`: it gives real HTTPS on the MagicDNS name, and the gateway stays bound to loopback (add that name to `api.allowed_hosts`).
+  2. A reverse proxy such as Caddy, with a real certificate.
+- In both, the gateway stays on loopback but anyone the forwarder serves can reach it, so adding the forwarded name to `api.allowed_hosts` requires the bearer token (as above): without a paired token start-up exits 4. The MCP streamable HTTP transport, which has no token, never accepts a forwarded name (§4).
+- Plain HTTP with `--allow-lan` is for trusted LANs only, and start-up prints a warning.
+- Self-signed certificates pinned by fingerprint are not supported: the webviews give no reliable way to pin them.
+
+**CORS.**
+- CORS allows only `api.cors_origins`: the Vite dev origin `http://127.0.0.1:5173` and the Tauri 2 webview origins of the phone app calling a remote gateway (`tauri://localhost` on macOS and iOS, `http://tauri.localhost` and `https://tauri.localhost` on Windows and Android).
+- Allowed methods are GET and POST, and allowed headers are `Authorization` and `Content-Type`.
+- A 401 carries the CORS headers, so the console can read it.
+- The served console and the desktop app (which loads `http://127.0.0.1:<port>/`) are same-origin and need no CORS.
+
+**Served console** (`veyltrace_gateway.static`). The gateway serves the built console (`pnpm -C console build`) from `api.console_dist` on its own origin, so web, desktop and LAN clients share one code path.
+- `api.console_dist` defaults to `console/dist`, relative to the parent of the config directory (the repo root in a checkout). `--console-dist` overrides it, and `null` turns the console off.
+- `api.fixtures_dir` resolves the same way. So when a launcher points `VEYLTRACE_CONFIG_DIR` at a writable copy of `config/` (the desktop app does), relative paths resolve against that copy's parent: the launcher must pass `--console-dist <absolute path>` (and `--fixtures <dir>` if it serves fixtures) or place `console/dist` beside the copy.
+- The console answers only GET and HEAD outside `/api` and `/openapi.json`. Everything else goes to the API, so unknown API routes keep the JSON 404 envelope.
+- A file under the directory is served as is.
+- A path whose last segment has no extension is a BrowserRouter route (`/runs/<id>`, `/live`) and gets `index.html`. A missing asset is 404.
+- A path that would leave the directory (`..`, a drive or a backslash) is 404.
+- Content types come from a fixed table, not `mimetypes`: the Windows registry can map `.js` to `text/plain`, and the browser then refuses the module script.
+- `assets/` files, which have content-hashed names, are cached as immutable. `index.html` is sent with `no-cache`.
+- When the directory has no `index.html`, non-API GETs get a 404 HTML page saying how to build it. The gateway still starts, and the API still works.
+
+**Middleware order**, outermost first: Host allowlist (loopback only), console files, CORS, bearer token.
+
+**Thread pins.** `python -m veyltrace_gateway` sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 (with setdefault) before anything imports numpy, like core `cli.py`. So runs the gateway starts sum floats in the same order as `veyltrace diagnose`.
+
+**Build commit.** An installed bundle has no `.git`, which would make every run `unknown` and dirty: never reused from cache, with `unknown` in its run id and receipt. When git fails, core `code_commit()` reads a build stamp instead:
+- the stamp is `$VEYLTRACE_CODE_COMMIT`, else the git-ignored `veyltrace_core/_build_commit` that `scripts/stamp_build_commit.py` writes before the wheel is built (hatch `artifacts` ships it);
+- the stamp is the commit's sha only if the tree was clean, else `<sha>+dirty.<hex>`, so a bundle reports clean exactly when its build was;
+- inside a git checkout, git always wins, so `results-v1` runs keep their commit.
+
+**Live demo.** The Collector inside kind reaches the loopback-bound OTLP listener through `host.docker.internal` on Docker Desktop, so the live demo needs no `--allow-lan` (OQ-7, measured on 2026-11-24 for #489).
 
 ## 4. MCP server
 
-**Not built in v1.0.** X-12 moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)); this section is the v1.1 design, and no `mcp.*` key exists yet.
+**Built (X-12, #679; `veyltrace_gateway.mcp`).** It was built for v1.0.0 after the results freeze (`results-code-v1`), so no committed result uses it.
 
 **Why.** Every major vendor ships an AI SRE agent, but independent benchmarks put agents at ≤ 42% (ITBench-AA) and ≈ 21% exact root-cause sets (OpenRCA 2.0), and 60% of surveyed practitioners name trust as the main barrier ([stack_and_market §B1][sm-b1]). MCP is the interoperability layer those agents use (AWS bring-your-own MCP, Causely's MCP server, HolmesGPT toolsets). Exposing Veyltrace as an MCP verification server lets other agents **ask whether their hypothesis survives code-run checks**, which complements them instead of competing ([stack_and_market §B2][sm-b2]). The searches found no product exposing per-claim verifiers with abstention publicly, but that search was not exhaustive; "first deterministic RCA" must not be claimed.
 
-**Transport.** Official MCP Python SDK ([02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs)); stdio by default (Claude Code, Codex, Cursor launch it locally); streamable HTTP on loopback as an option.
+**Transport.** The official MCP Python SDK ([02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs)), `mcp` pinned at 2.3.0 (its server class is `MCPServer`).
+- `uv run python -m veyltrace_gateway.mcp` speaks stdio by default (`mcp.transport`), so Claude Code, Codex and Cursor can launch it locally. Only the protocol reaches stdout; Veyltrace and SDK logs go to stderr.
+- `--transport streamable-http` (or `mcp.transport: streamable-http`) serves `http://127.0.0.1:<mcp.http_port>/mcp` instead.
+  - This transport has no auth, so `mcp.http_host` must be loopback. A LAN host is a config error (exit 4), and there is no `--allow-lan` here.
+  - The SDK's DNS-rebinding guard accepts only the loopback names of `api.allowed_hosts` on that port; any other `Host`, a forwarded name included, gets 421.
+- The process has its own job runner (one worker, as in §2) over core's runs root, the one the gateway serves. Run ids follow [02 §4.1](02-architecture.md#41-run-directory), so a repeated call reuses a finished run.
+
+**Tools.** Each tool's input JSON Schema comes from its typed signature, and the SDK checks every call against it before the tool runs. Each result is a Pydantic model (`veyltrace_gateway.mcp.models`), published as the tool's `outputSchema`, and its verdict fields reuse the generated contract types. A refused input or a failed run is an MCP tool error whose text starts with a code (`invalid_input`, `dataset_not_found`, `case_not_found`, `run_not_found`, `unknown_entity`, `unknown_predicate`, `bad_args`, `no_cassette`, `live_unavailable`, `timeout`, `run_failed`, `replay_unsupported`, or a code the gateway returned).
 
 | Tool | Input | Behaviour | Output |
 |---|---|---|---|
-| `diagnose` | either `{dataset, case_id}` or `{window_min}` (live), plus `ai_mode` (default `off`) | case: queue `run_case`; window: live snapshot of the last `window_min` minutes, then run | `{run_id, status, root, candidate_set, confidence, asks, summary: [text], verdict_hash, receipt_path}` |
-| `verify_hypothesis` | `{run_id, service, fault_class, predicates: [{predicate, args}]}` | needs a finished run (its slate and evidence); builds one external proposal; runs FaultLoom's claim pass over the **claim-pass pool** (slate ∪ {service}) and Causentra into a derived run directory | verdict-style result: `{status, service_in_decision_pool, rank, v, in_candidate_set, trials: [{id, result, reason}], claims: [{predicate, args, holds: {candidate: true \| false \| null}}], verdict_hash, receipt_path}` |
-| `get_receipt` | `{run_id, replay?: bool}` | read the receipt; optionally run `veyltrace replay` | `{receipt, replay?: {exit_code, meaning}}` |
+| `diagnose` | either `{dataset, case_id}` or `{window_min}` (live), plus `ai_mode` (default `off`) | case: queue `run_case` as `POST /runs` does, with the same `no_cassette` check for `replay`; window: ask the local gateway at `mcp.gateway_url` for `POST /api/v1/live/diagnose` with `before_min = window_min` (1 to `live.buffer_minutes`, AI off only), then poll its run | `{run_id, status, root, candidate_set, confidence, asks, summary: [text], verdict_hash, receipt_path}`; `summary` is `card.summary[].text` |
+| `verify_hypothesis` | `{run_id, service, fault_class, predicates: [{predicate, args}]}` (1 to `mcp.max_claims` claims) | needs a finished base run (its slate and evidence); builds one external proposal; runs FaultLoom's claim pass over the **claim-pass pool** (slate ∪ {service}) and Causentra into a derived run directory | verdict-style result: `{run_id, status, service_in_decision_pool, rank, v, in_candidate_set, trials: [{id, result, reason}], claims: [{predicate, args, holds: {candidate: true \| false \| null}}], verdict_hash, receipt_path}`; `run_id` is the derived run's |
+| `get_receipt` | `{run_id, replay?: bool}` (base or derived run id) | read the receipt; optionally run `veyltrace replay` (Causivra's entry point, through the job runner) | `{receipt, replay?: {exit_code, meaning}}` |
 
-`verify_hypothesis` notes:
+A tool call waits for its run or replay at most `mcp.diagnose_timeout_s`. After that it returns `timeout`, and the run goes on. Repeating the same call later returns the finished result.
+
+**`verify_hypothesis` notes.**
 
 - The caller's claims are evaluated **for every pool candidate** (P2). The answer therefore says not only whether the check holds for the caller's service but also for which other candidates it holds, which is exactly the information an agent anchored on one hypothesis lacks ([verified_agents §Q2][va-q2]).
-- `service` must be a `graph.nodes.node`, `fault_class` in 03's vocabulary, `predicate` in the library, `args` valid under FaultLoom's `validate()` ([engines/06 §3.5](engines/06-faultloom.md#35-predicate-library)); otherwise the tool returns an error and runs nothing.
-- The external proposal is written as the derived run's `proposals.json` with `mode = external` and null `model` fields ([03 §9.1](03-contracts.md#91-proposalsjson)); `args` hold only the arguments after the subject (a `subject` key is rejected as `bad_args`), and `cites` may be empty. The derived run directory is not covered by the `run_id` rule → OQ-3. The brief's signature had no case reference; `run_id` is added as the default (OQ-4).
-- `service` enters the decision pool only if it is already in the slate or at least one of its supporting claims holds; T10 is mandatory only for a proposal-origin candidate, so a false claim never lowers a slate candidate ([02 §6.9](02-architecture.md#69-causentra--the-verifier-decides)).
-- MCP inputs are untrusted text from another agent; they are validated against enums and never executed or interpolated into SQL or shell.
+- Every input is checked before anything runs. Ids match their patterns, and `fault_class` and `predicate` are members of 03's enums (already in the input schema). `service` must be a `graph.nodes.node` of the source run. Each claim's `args` must pass FaultLoom's own `validate()` ([engines/06 §3.5](engines/06-faultloom.md#35-predicate-library)): the domain is read with FaultLoom's `read_domain` from the source run's graph, series and locked config. A failing input returns its `validate` reason (`unknown_entity`, `unknown_predicate`, `bad_args`), and no run directory is written.
+- The external proposal is written as the derived run's `proposals.json` with `mode = external`, null `model`, zero `budget_used` and `status = complete` ([03 §9.1](03-contracts.md#91-proposalsjson)). It holds one proposal with `rank` 1, the caller's hypothesis (`component` and `indicator` null) and the claims in canonical form. `args` hold only the arguments after the subject (a `subject` key is rejected as `bad_args`); `cites` and `requested_trials` are empty. `proposal_id` follows 03 §9.1.
+- **Derived run (OQ-3, decided).** The directory is `runs/<dataset>/<case_id>/<run_id>-x<12 hex>/`, where the suffix is the first 12 hex of the SHA-256 of the canonical external `proposals.json` (`veyltrace_core.ids.derived_run_id`, [02 §4.1](02-architecture.md#41-run-directory)). It sits next to its source run. `run_case` restarts from `faultloom` with the source run as `reuse_dir`, so FaultLoom's main and claim passes, Causatrix, Causentra and Causivra run through their registered entry points, exactly as in any run.
+  - It restarts at FaultLoom, not at the claim pass. A finished run's `evidence.parquet` is the claim-pass version, which core refuses as FaultLoom's main output (bench's planted proposals restart there for the same reason).
+  - It uses the source run's `config.lock.json`, never `config/`, and AI off, so it makes no model call. The source run is only read: core copies what it reuses and checks the hashes.
+  - A finished derived run is reused, so the same hypothesis on the same run always gives the same answer.
+- `service` enters the decision pool only if it is already in the slate or at least one of its supporting claims holds; T10 is mandatory only for a proposal-origin candidate, so a false claim never lowers a slate candidate ([02 §6.9](02-architecture.md#69-causentra--the-verifier-decides)). `rank`, `v` and `trials` are null or empty when `service` is not in the decision pool.
+- `run_id` is a required input (OQ-4).
+- `get_receipt` reads a derived run's receipt, but `replay: true` on it returns `replay_unsupported`. Causivra's replay re-runs steps 5–10a with Relentra's step, which writes no proposals with AI off, so the external hypothesis would be missing and the replay would report a hash mismatch that says nothing about the verdict. Replay the source run instead; teaching `veyltrace replay` the external proposals is open (§11 OQ-8).
+- MCP inputs are untrusted text from another agent; they are validated against enums and never executed or interpolated into SQL, paths or shell. The live call sends only `window_min` to the configured loopback gateway, and a run id from it is checked against its pattern before it goes into a URL. With `api.auth_required`, the bearer token comes from the `VEYLTRACE_GATEWAY_TOKEN` environment variable and goes only in the `Authorization` header.
 
-The MCP server was 4th on the cut list ([07 §1.1](07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day)) and was cut on 23 Nov (ADR above).
+The MCP server was 4th on the cut list ([07 §1.1](07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day)) and was cut on 23 Nov ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)); the lead reversed that cut for v1.0.0 (#679).
 
 ## 5. Console
 
@@ -160,7 +242,7 @@ The MCP server was 4th on the cut list ([07 §1.1](07-roadmap.md#11-cut-list-if-
 | Package manager | pnpm; `pnpm-lock.yaml` touched only by the Explain lane | 08 §6 |
 | Time series | ECharts 6.1, pinned (`echarts` 6.1.0); agents trained on v5 examples emit outdated options, so review generated chart code. Not used in v1.0: the timeline is a plain list | [sm §A5][sm-a5] |
 | Graph | Cytoscape.js (analysis-oriented; React Flow only if users edit graphs). Pinned, not used in v1.0: the path is a plain list | [sm §A5][sm-a5] |
-| API client | types from `contracts/generated/ts` only; no `any` (`@typescript-eslint/no-explicit-any: error`). `openapi-fetch` is a dependency, but `console/src/api.ts` is a thin typed `fetch` wrapper (§3.5) | AGENTS.md §5 |
+| API client | types from `contracts/generated/ts` only; no `any` (`@typescript-eslint/no-explicit-any: error`). `openapi-fetch` is a dependency, and the generated `paths` map types it (§3.5); `console/src/api.ts` is still a thin typed `fetch` wrapper with one function per route | AGENTS.md §5 |
 | Server state | TanStack Query: cache keyed by route and `run_id`; finished-run artifacts are immutable (`staleTime: Infinity`); run status refreshed by SSE events, polling every 2 s as fallback. v1.0 polls only; the console does not use the event stream | decision (a priori); avoids a global store |
 | UI state | local component state; selection (candidate, atom, tab) in URL search params so a view can be shared | decision |
 | Routing | React Router | decision |
@@ -205,21 +287,30 @@ WCAG 2.1 AA as the target: text contrast ≥ 4.5:1; every control reachable and 
 
 - `pnpm -C console check` = `tsc --noEmit`, `eslint`, `prettier --check`, `vitest run`.
 - Vitest + Testing Library on gateway responses of three AI-off `synth` runs (`console/src/fixtures/`, captured from a local gateway, served by the fetch stub `src/test/gateway.tsx`): status banner for `CONFIRMED`, `INCONCLUSIVE` and `NO_FAULT`; trial badges; atom links open the right row. The proposals panel test comes with the panel.
-- Optional Playwright smoke test against the gateway in fixture mode, run locally, not required in CI. Not built: the gateway has no `--fixtures` flag.
+- **Fixture mode** (`veyltrace_gateway.fixtures`). `python -m veyltrace_gateway --fixtures [DIR]` serves the same captured responses (default `api.fixtures_dir` = `console/src/fixtures`), so a demo or a browser smoke test sees exactly what the unit tests see. It answers health (`reachable` null, live off), datasets, the case page and run list of each dataset that has a `cases-<dataset>.json` / `runs-<dataset>.json`, and per run folder (`status.json`) the run status, `verdict`, `card`, `alert` and `evidence` (paged and filtered like the real route) with single atoms. `POST /runs` answers 200 with the fixture run of that dataset, case and AI mode, otherwise 409 `fixtures_read_only`; any other run artifact is 404 `artifact_missing`, and the replay and live routes do not exist. It has no job runner and no OTLP receiver and writes nothing. Every file is validated at start-up against the generated contract models and the API envelopes, so a fixture that drifted from the contracts stops start-up (exit 4). The guards of §3.6 apply unchanged.
+- Optional Playwright smoke test against the gateway in fixture mode, run locally, not required in CI. Not built in v1.0: the spec and the Playwright dev dependency are not added yet.
 
 ## 6. Configuration — `config/gateway.yaml`
 
-Every key the gateway reads is required (no hidden defaults). The rows marked v1.1 are not keys yet.
+Every key the gateway and its MCP server read is required (no hidden defaults).
 
 | Key | Default | Unit | Rationale |
 |---|---|---|---|
 | `api.host` / `api.port` | `127.0.0.1` / 8000 | — | loopback (§3.6) |
-| `api.cors_origins` | `[http://127.0.0.1:5173]` | — | Vite dev server |
+| `api.cors_origins` | `[http://127.0.0.1:5173, tauri://localhost, http://tauri.localhost, https://tauri.localhost]` | — | Vite dev server; Tauri 2 phone webview origins (§3.6) |
+| `api.console_dist` | `console/dist` | path | §3.6; relative to the config directory's parent; `--console-dist` overrides; `null` serves no console |
+| `api.allowed_hosts` | `[127.0.0.1, localhost, "[::1]"]` | — | a priori; Host-header allowlist while bound to loopback (DNS rebinding, §3.6); lower case, no port; a non-loopback (forwarded) name turns the bearer token on |
+| `api.auth_required` | `false` | bool | require the bearer token on loopback too; a non-loopback bind or a forwarded name in `api.allowed_hosts` always does (§3.6) |
+| `api.tls_cert` / `api.tls_key` | `null` / `null` | path | optional HTTPS, both or neither; relative paths under `${VEYLTRACE_DATA}` (§3.6) |
 | `api.series_max_points` | 2,000 | points | a priori; chart size |
 | `api.page_limit_max` | 1,000 | rows | a priori |
 | `api.evidence_limit` | 200 | rows | a priori; the evidence route's default page (§3.2) |
 | `jobs.workers` | 1 | threads | RAM and single LLM slot; any other value is refused |
 | `api.events_poll_s` | 0.2 | s | a priori; how often `/runs/{run_id}/events` checks its job |
+| `api.health_probe` | `true` | bool | §3.2; `false` reports `ai.reachable` as null |
+| `api.health_probe_timeout_s` | 2 | s | a priori; connect and read timeout of the probe's GET, at most 60 |
+| `api.health_probe_ttl_s` | 30 | s | a priori; how long one probe answer is reused |
+| `api.fixtures_dir` | `console/src/fixtures` | path | §5.5; what `--fixtures` serves without a directory; relative like `api.console_dist` |
 | `jobs.default_ai_mode` | `off` | enum | AI on is opt-in |
 | runs root | `runs/` | path | 02 §4.1; read from `config/core.yaml` `paths.runs`, not a gateway key, so the gateway reads the root `run_case` writes (X-04) |
 | `live.enabled` | `false` | bool | only on the demo laptop |
@@ -230,17 +321,23 @@ Every key the gateway reads is required (no hidden defaults). The rows marked v1
 | `live.future_tolerance_s` | 300 | s | a priori; a batch more than this ahead of the wall clock is refused (X-10) |
 | `live.receiving_s` | 60 | s | a priori; `/health` `live.receiving` while the last OTLP batch is at most this old (X-10) |
 | `live.snapshot_before_min` | 20 | min | 02 §5.1 baseline start |
-| `live.settle_s` / `live.manual_settle_s` | 120 / 0 | s | v1.1, with the watcher; a priori; trade-off with the 5-minute demo target (§8). "Diagnose now" uses no settle |
-| `live.system` | `ob` | enum | v1.1; provisional manifest for `detect_alert` |
+| `live.settle_s` / `live.manual_settle_s` | 120 / 0 | s | a priori; trade-off with the 5-minute demo target (§8). The watcher's snapshot ends `settle_s` after the breach start; "Diagnose now" uses no settle (fixed, no key) |
+| `live.system` | `ob` | enum | 03 §2.1 `system`; the watcher's provisional manifest for `detect_alert` and the entry hints of `/live/series` |
+| `live.events_max` | 1,000 | events | a priori; the live event log `/live/events` replays after `Last-Event-ID` |
 | `live.ai_modes` | `[off, record]` | list | §3.4; only `[off]` or `[off, record]` are accepted |
-| `watcher.interval_s` / `watcher.cooldown_s` | 10 / 900 | s | v1.1 (#227); a priori |
-| `mcp.transport` | `stdio` | enum | v1.1 (X-12); local agents |
-| `mcp.diagnose_timeout_s` | 600 | s | v1.1 (X-12); a priori; covers a CPU AI run |
+| `watcher.interval_s` / `watcher.cooldown_s` | 10 / 900 | s | a priori; runs only when `live.enabled` |
+| `mcp.transport` | `stdio` | enum | §4; `stdio` (local agents) or `streamable-http`; `--transport` overrides |
+| `mcp.diagnose_timeout_s` | 600 | s | a priori; covers a CPU AI run (§8); how long a tool call waits for its run or replay |
+| `mcp.http_host` / `mcp.http_port` | `127.0.0.1` / 8001 | — | a priori; streamable HTTP listener, loopback only (no auth); `--port` overrides |
+| `mcp.gateway_url` | `http://127.0.0.1:8000` | URL | the local gateway that holds the live buffer for `diagnose({window_min})`; a loopback http(s) origin only |
+| `mcp.poll_s` | 1 | s | a priori; how often a live diagnose asks that gateway for its run's state |
+| `mcp.max_claims` | 8 | claims | a priori; claims per `verify_hypothesis` call (the library has 10 predicates) |
+| `mcp.gateway_timeout_s` | 30 | s | a priori; one HTTP request from the MCP server to `mcp.gateway_url` (never through a proxy); the live run itself is polled every `mcp.poll_s` up to `mcp.diagnose_timeout_s` |
 
 ## 7. Determinism, isolation and safety
 
 - The gateway is not analysis code: it may read the clock. On `main` it does so for the buffer's future limit and "seconds since the last batch", and for the "Diagnose now" click time; retention uses the newest data time, not the clock. The only clock value that enters analysis is the live trigger time, and it enters as a recorded file (`snapshot.json`) hashed into the case inputs, so live verdicts replay like offline ones.
-- The gateway may import `veyltrace_llm` ([02 §9](02-architecture.md#9-cross-cutting-rules)), only for the health probe. That probe is not built, so on `main` the gateway does not import it; `/health` reads `config/llm.yaml`. All LLM calls happen inside Relentra and Causivra during runs.
+- The gateway imports `veyltrace_llm` ([02 §9](02-architecture.md#9-cross-cutting-rules)) only for the health probe (`veyltrace_gateway.probe`): its settings, localhost guard and stdlib transport, for one GET that sends no prompt. The probe reads the monotonic clock for its cache age. All LLM calls happen inside Relentra and Causivra during runs.
 - It writes only snapshots and `index/live.json` under the data root; run directories are written by `run_case` in its job thread, and replay reports stay in memory. It has no Kubernetes or Docker client.
 
 ## 8. Performance budget
@@ -250,17 +347,18 @@ Every key the gateway reads is required (no hidden defaults). The rows marked v1
 | Artifact GET (p95) | < 200 ms | target, a priori; files are small JSON/Parquet |
 | OTLP ingest throughput | measure at X-10 | no source quantifies a Python OTLP receiver ([sm §A3][sm-a3]) |
 | Live buffer | ≤ 512 MB | config cap |
-| Live end-to-end, AI off | detection ≈ 20–60 s after onset (10 s buckets × `slo.persist_steps`, plus the 10 s watcher interval) + settle 120 s + snapshot ≤ 5 s + deterministic path ≤ 30 s ([02 §9](02-architecture.md#9-cross-cutting-rules)) ≈ 3–3.6 min | *estimate*; M3 target ≤ 5 min. With the watcher cut (v1.1), a person clicks "Diagnose now" instead, with no settle |
+| Live end-to-end, AI off | detection ≈ 20–60 s after onset (10 s buckets × `slo.persist_steps`, plus the 10 s watcher interval) + settle 120 s + snapshot ≤ 5 s + deterministic path ≤ 30 s ([02 §9](02-architecture.md#9-cross-cutting-rules)) ≈ 3–3.6 min | *estimate*; M3 target ≤ 5 min. "Diagnose now" skips detection and the settle |
 | Live end-to-end, AI on, CPU | add Relentra ≤ 180 s and narration ≤ 60 s ([08](engines/08-relentra.md), [10](engines/10-causivra.md)) ≈ 7–8 min | *estimate*; exceeds the 5-minute target, hence the AI-off run first; the M3 target is AI-off only, and the AI-on result is shown on the split or cassette demo ([02 §10](02-architecture.md#10-deployment-shapes)) |
 
 ## 9. Gateway tests
 
 - Contract tests: every artifact route returns JSON that validates against the generated schema, on synth fixtures.
 - OpenAPI drift test (§3.5).
-- OTLP round trip (`tests/integration/test_explain_live.py`): OTLP/JSON requests → receiver with the test stub converter → buffer → "Diagnose now" → snapshot → runs queued with `dataset = live`. Until the `otlp_live` adapter lands (#508) the test checks that the runs fail at the adapter; protobuf requests built with `opentelemetry-proto` come with that dependency.
-- Watcher (v1.1): synthetic span streams with and without a breach; cooldown.
+- OTLP round trip (`tests/integration/test_explain_live.py`): OTLP/JSON requests → receiver with the test stub converter → buffer → "Diagnose now" → snapshot → runs queued with `dataset = live`. Until the `otlp_live` adapter lands (#508) the test checks that the runs fail at the adapter; protobuf requests built with `opentelemetry-proto` (`packages/gateway/tests/test_live_protobuf.py`): a protobuf request decodes to its JSON mapping, protobuf and JSON bodies buffer identical rows through the real converter, protobuf responses (full and partial success), malformed protobuf is 400.
+- Watcher, series and events (`packages/gateway/tests/test_live_watcher.py`): synthetic span streams without a breach (no alert) and with one (alert at the breach start, settling until `live.settle_s` of data, snapshot with `trigger: watcher` and the settled window, two runs queued, events in order); the wall-time settle fallback without the adapter; the cooldown (a second breach inside it is held, one after it fires); a failing detector reported in `last_error`; the thread running only with `live.enabled`; `/live/series` signals, thinning and 422; the event log's ids, bound and `Last-Event-ID` resume; live run step events forwarded.
 - Idempotent `POST /runs`; 404 on malformed ids (path traversal attempts).
-- MCP (v1.1): in-process client calls `diagnose` and `get_receipt` on synth; `verify_hypothesis` rejects unknown services and predicates.
+- Security and serving (`packages/gateway/tests/test_security.py`): the bearer token (health exempt, 401 envelope, CORS preflight with `Authorization`), the token file (hash only, rotation, malformed file), `--allow-lan` without a token exits 4, TLS keys passed to uvicorn, the Host allowlist, the served console (SPA fallback, content types, traversal, missing `dist`), `pair` (stored hash, QR payload, no token in a URL) and the thread pins. The build stamp is covered in `packages/core/tests/test_pipeline.py` and `tests/test_stamp_build_commit.py`.
+- MCP (`packages/gateway/tests/test_mcp.py`): an in-process MCP client (the SDK's `Client` on the server object) calls `diagnose` and `get_receipt` (with replay, exit 0) on synth, and the finished run is reused. `verify_hypothesis` writes the derived run next to its source with an external `proposals.json`, leaves every source file's hash unchanged, reports `holds` for every claim-pass candidate and reuses the derived run. It rejects unknown services, a `subject` key, out-of-range args, unknown signals and unknown `other_service` without writing a run directory, and the input schema refuses unknown predicates, fault classes, derived source ids and malformed ids. Also covered: the live path against a fake gateway and the HTTP client (URL, header token, error envelope, unreachable gateway), the `mcp.*` key checks, and the stdio entry point launched as a subprocess (tools listed, a refused call).
 
 ## 10. Tasks and milestones
 
@@ -269,8 +367,8 @@ Every key the gateway reads is required (no hidden defaults). The rows marked v1
 | X-00 | empty gateway app with `/health`; console Vite scaffold; `pnpm -C console check` passes | M0, 3 Nov |
 | X-04 | gateway v0: case, run and artifact routes; job runner; OpenAPI → TS | M2, 15 Nov |
 | X-05 | console v0: case list, run view (status, candidate set, ranked table, evidence) | M2 — "console shows a verdict" |
-| X-10 | live: receiver, buffer, snapshot, watcher; console live view, graph, timeline, receipt view. Not built in v1.0: the watcher (v1.1, #227) and all four console items (no ADR yet) | M3, 22 Nov — injected fault → AI-off verdict on screen ≤ 5 min |
-| X-12 | MCP server | v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)) |
+| X-10 | live: receiver, buffer, snapshot, watcher; console live view, graph, timeline, receipt view. The watcher, protobuf bodies, `/live/series` and `/live/events` were built for v1.0.0 (#679) | M3, 22 Nov — injected fault → AI-off verdict on screen ≤ 5 min |
+| X-12 | MCP server: `diagnose`, `verify_hypothesis`, `get_receipt` over stdio or loopback streamable HTTP. Cut to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)), then built for v1.0.0 (#679) | v1.0.0 |
 | X-13 | demo script, 3-minute video, console polish; script and rehearsal runbook in [06-live-demo](06-live-demo.md) | M4 |
 
 ## 11. Open questions
@@ -279,11 +377,12 @@ Every key the gateway reads is required (no hidden defaults). The rows marked v1
 |---|---|---|
 | OQ-1 | CCR: gateway envelopes (`run_request`, `run_status`, `case_summary`, `dataset_summary`, `health`, `live_status`, `replay_report`, error) are not 03 contracts, yet the console may only use types from `contracts/generated/ts` | *Resolved in 03 §14 (2026-10-30):* API types come from `packages/gateway/openapi.json` via `scripts/gen_contracts.py` into `contracts/generated/ts/api/`, under the same change process after M1 |
 | OQ-2 | CCR: 03's catalog lists the gateway only for `verdict` and `receipt` and the console only for `card`, but the run view needs `alert`, `slate`, `proposals`, `agent_trace`, `evidence`, `graph.*`, `signal_cube.series`, `onsets`, `changes`, `run_manifest` | *Resolved in 03 §1 (2026-10-30):* the gateway and console may read every run artifact for display and never write them |
-| OQ-3 | CCR: `verify_hypothesis` needs an external proposal and a derived run directory outside the `run_id` rule | `proposals.mode = external` *resolved in 03 §9.1 (2026-10-30)*. Still open: the derived run directory (02 §4.1 and 03 are silent); default `runs/<dataset>/<case_id>/<run_id>-x<12 hex of the proposal hash>/`; until decided, `verify_hypothesis` is disabled. Moot until X-12 returns in v1.1 |
-| OQ-4 | The requested `verify_hypothesis(service, fault_class, predicates[])` has no case reference | `run_id` is a required input (v1.1, X-12) |
-| OQ-5 | `detect_alert` scans the whole buffer every 10 s; its cost on 30 min of spans is unmeasured | Call it as is; if it exceeds 1 s per call, pass only the last `slo.window_s + slo.gap_s` plus a margin of data (v1.1, with the watcher) |
+| OQ-3 | CCR: `verify_hypothesis` needs an external proposal and a derived run directory outside the `run_id` rule | *Resolved 2026-11-29 (X-12, #679), no CCR needed:* `proposals.mode = external` is in 03 §9.1, and the derived run id `<run_id>-x<12 hex of the proposal hash>` was already in 02 §4.1 and `veyltrace_core.ids` (the run id pattern accepts it). The derived run directory is `runs/<dataset>/<case_id>/<run_id>-x<12 hex>/`, next to its source run, restarted from `faultloom` with the source's locked config and AI off (§4) |
+| OQ-4 | The requested `verify_hypothesis(service, fault_class, predicates[])` has no case reference | *Resolved (X-12, #679):* `run_id` of a finished base run is a required input; a derived run is never a source |
+| OQ-5 | `detect_alert` scans the whole buffer every 10 s; its cost on 30 min of spans was unmeasured | *Measured 29 Nov 2026, one-off on the dev laptop* (machine-dependent, not a paper result) with `uv run python scripts/explain/oq5_watcher_cost.py` (synthetic two-service span streams, no breach, 5 calls per rate, the call `last_check_ms` times): 30 min at 1 trace/s (3,600 spans) 36–104 ms, at 5 traces/s (18,000 spans) 57–77 ms, at 20 traces/s (72,000 spans) 228–262 ms per call, under the 1 s bound, so the watcher calls it as is (after an alert it passes only the data from the cooldown's end minus the baseline). Not measured on the lab's real stream; `live_status.watcher.last_check_ms` shows it live |
 | OQ-6 | `snapshot.json` field names are described as "snapshot id, trigger time" in engines/01 | `snapshot_id`, `t_trigger_ns`, `trigger` (written by `veyltrace_gateway.snapshot`); Observe's `otlp_live` adapter (#508, open) confirms them |
 | OQ-7 | ~~Can the Collector in kind reach a gateway bound to Windows loopback through `host.docker.internal`?~~ | *Resolved 2026-11-24 (#489), measured:* yes. Docker Desktop 29.8.2 (WSL2) forwards `host.docker.internal:4319` from the kind pod to the gateway on Windows `127.0.0.1:4319`, with the default `live.otlp_host` and no `--allow-lan`. With `lab/up.py --profile ob --live-export` and Online Boutique running, `/health` showed `live.receiving: true` in every sample over 5 min, and it turned false 60 s after `up` ran again without the flag. The WSL2 and `--allow-lan` fallbacks were not needed |
+| OQ-8 | `veyltrace replay` of a derived `verify_hypothesis` run re-runs Relentra's step instead of writing the external proposals, so it would report a hash mismatch | Open. Until Causivra's replay passes the run's own `proposals.json` as external proposals for a derived run id, `get_receipt` refuses `replay: true` on a derived run (`replay_unsupported`, §4); the receipt itself is served |
 | OQ-8 | Live demo with AI on cannot meet ≤ 5 min on a CPU-only laptop (§8) | *Resolved in 02 §10 and 07 M3 (2026-10-30):* the ≤ 5 min target is AI-off; the AI-on result is shown on the split or cassette demo |
 
 [sm-a1]: ../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/stack_and_market.md#a1-opentelemetry-in-2026-collector-distributions-otlp-ingestion-in-python-semantic-convention-stability-profiles-ebpf-obibeyla-minimal-footprint

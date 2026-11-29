@@ -1321,15 +1321,115 @@ def render_ts(b: Builder, intro: list[str], contract_names: list[str] | None) ->
     return "\n".join([f"// {HEADER}", *(f"// {line}" for line in intro)]) + "\n\n" + "\n\n".join(blocks) + "\n"
 
 
+HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+PARAM_PLACES = ("query", "header", "path", "cookie")
+TS_HEADERS = "headers: { [name: string]: unknown }"
+
+
+def _ptr(*parts: str) -> str:
+    """A JSON pointer into openapi.json (RFC 6901 escapes; route paths contain "/")."""
+    return "#/" + "/".join(p.replace("~", "~0").replace("/", "~1") for p in parts)
+
+
+def _ts_key(name: str) -> str:
+    return name if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", name) else json.dumps(name)
+
+
+def _ts_content(b: Builder, sf: SchemaFile, content: Any, ptr: str, hint: str, used: set[str]) -> str:
+    """`{ "<media>": T; ... }`: JSON media types from their schema, any other media type as text."""
+    if not isinstance(content, dict) or not content:
+        raise GenError(f"openapi.json{ptr}: content must be a non-empty object")
+    media = []
+    for kind in sorted(content):
+        schema = content[kind].get("schema", {}) if isinstance(content[kind], dict) else {}
+        is_json = kind == "application/json" or kind.endswith("+json")
+        ts = ts_type(b.ir(schema, sf, f"{ptr}/{_ptr(kind)[2:]}/schema", hint), used) if is_json else "string"
+        media.append(f"{json.dumps(kind)}: {ts}")
+    return "{ " + "; ".join(media) + " }"
+
+
+def _ts_operation(b: Builder, sf: SchemaFile, op: Any, ptr: str, used: set[str]) -> list[str]:
+    """One operation in openapi-typescript's shape: parameters, requestBody, responses."""
+    if not isinstance(op, dict):
+        raise GenError(f"openapi.json{ptr}: an operation must be an object")
+    hint = pascal(str(op.get("operationId", "operation")))
+    lines = ["      parameters: {"]
+    params = op.get("parameters", [])
+    for place in PARAM_PLACES:
+        found = [p for p in params if isinstance(p, dict) and p.get("in") == place]
+        if not found:
+            lines.append(f"        {place}?: never;")
+            continue
+        props = []
+        for i, p in enumerate(params):
+            if p in found:
+                t = ts_type(b.ir(p.get("schema", {}), sf, f"{ptr}/parameters/{i}/schema", hint + pascal(p["name"])), used)
+                props.append(f"{_ts_key(p['name'])}{'' if p.get('required') else '?'}: {t}")
+        required = any(p.get("required") for p in found)
+        lines.append(f"        {place}{'' if required else '?'}: {{ " + "; ".join(props) + " };")
+    lines.append("      };")
+    body = op.get("requestBody")
+    if body is None:
+        lines.append("      requestBody?: never;")
+    else:
+        content = _ts_content(b, sf, body.get("content"), f"{ptr}/requestBody/content", hint + "Body", used)
+        lines.append(f"      requestBody{'' if body.get('required') else '?'}: {{ content: {content} }};")
+    responses = op.get("responses")
+    if not isinstance(responses, dict) or not responses:
+        raise GenError(f"openapi.json{ptr}: an operation needs responses")
+    lines.append("      responses: {")
+    for code in sorted(responses, key=lambda c: (not c.isdigit(), c)):
+        r, key = responses[code], code if code.isdigit() else json.dumps(code)
+        if isinstance(r, dict) and r.get("content"):
+            content = _ts_content(b, sf, r["content"], f"{ptr}/responses/{code}/content", hint + "Response", used)
+            lines.append(f"        {key}: {{ {TS_HEADERS}; content: {content} }};")
+        else:
+            lines.append(f"        {key}: {{ {TS_HEADERS}; content?: never }};")
+    lines.append("      };")
+    return lines
+
+
+def render_paths(b: Builder, sf: SchemaFile, openapi: dict[str, Any], used: set[str]) -> str:
+    """`export interface paths`: every route of the OpenAPI document in the shape openapi-fetch's
+    `createClient<paths>()` reads (the openapi-typescript layout), typed with the component types."""
+    paths = openapi.get("paths", {})
+    if not isinstance(paths, dict):
+        raise GenError("openapi.json#/paths must be an object")
+    lines = [
+        "/** Every gateway route (openapi.json paths) as openapi-fetch reads it: `createClient<paths>()`. */",
+        "export interface paths {",
+    ]
+    for route in sorted(paths):
+        item = paths[route]
+        if not isinstance(item, dict):
+            raise GenError(f"openapi.json{_ptr('paths', route)}: a path item must be an object")
+        lines.append(f"  {json.dumps(route)}: {{")
+        for method in (m for m in HTTP_METHODS if m in item):
+            lines.append(f"    {method}: {{")
+            lines.extend(_ts_operation(b, sf, item[method], _ptr("paths", route, method), used))
+            lines.append("    };")
+        lines.append("  };")
+    lines.append("}")
+    return "\n".join(lines)
+
+
 def render_api(openapi: Any) -> str:
-    """ts/api/index.ts from components.schemas of the gateway's OpenAPI document (03 §14)."""
+    """ts/api/index.ts from the gateway's OpenAPI document (03 §14): one type per component
+    schema, then the `paths` map of every route for openapi-fetch (06 §3.5)."""
     if not isinstance(openapi, dict):
         raise GenError("packages/gateway/openapi.json must be an object")
     sf = SchemaFile("openapi.json", openapi, b"", defs_path=("components", "schemas"))
     b = Builder({"openapi.json": sf}, lenient=True)
     for name in sorted(sf.defs):
         b.define(sf, name)
-    return render_ts(b, ["Gateway API types from packages/gateway/openapi.json components.schemas."], None)
+    used: set[str] = set()
+    paths = render_paths(b, sf, openapi, used)
+    intro = ["Gateway API types from packages/gateway/openapi.json: components.schemas and the paths map."]
+    text = render_ts(b, intro, None)
+    if "JsonValue" in used and TS_JSON_VALUE not in text:
+        head, _, rest = text.partition("\n\n")
+        text = f"{head}\n\n{TS_JSON_VALUE}\n\n{rest}"
+    return text + "\n" + paths + "\n"
 
 
 # --------------------------------------------------------------------------- output tree

@@ -5,12 +5,32 @@
 # The runs root is core's paths.runs (config/core.yaml), the directory run_case writes to.
 
 api:
-  # Loopback by default: v1 has no authentication (06 §3.6). A non-loopback host needs the
-  # explicit start flag --allow-lan (split demo only).
+  # Loopback by default (06 §3.6). A non-loopback host needs the explicit start flag --allow-lan
+  # and a paired bearer token (`python -m veyltrace_gateway pair`); without a token it exits 4.
   host: "127.0.0.1"
   port: 8000
-  # Origins allowed by CORS: the Vite dev server only; the built console is served same-origin (06 §3.6).
-  cors_origins: ["http://127.0.0.1:5173"]
+  # Origins allowed by CORS (06 §3.6): the Vite dev server, and the Tauri 2 webview of the phone
+  # app calling a remote gateway (tauri://localhost on macOS/iOS, http(s)://tauri.localhost on
+  # Windows/Android). The built console and the desktop app are served same-origin and need none.
+  cors_origins: ["http://127.0.0.1:5173", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
+  # The built console (pnpm -C console build), served same-origin at / with an SPA fallback
+  # (06 §3.6). Relative to the parent of the config directory (the repo root in a checkout);
+  # --console-dist overrides it; null serves no console. A missing directory serves a 404 page.
+  console_dist: "console/dist"
+  # Host-header values accepted while the bind is loopback: a DNS-rebinding guard, because CORS
+  # does not stop a page whose own name resolves to 127.0.0.1 (06 §3.6; a priori). Add the name a
+  # reverse proxy or `tailscale serve` forwards. Lower case, no port. Any name here that is not
+  # loopback makes the API reachable off this machine, so it turns the bearer token on (as a
+  # non-loopback bind does): run `python -m veyltrace_gateway pair` first, or start-up exits 4.
+  # The MCP HTTP transport (no auth) accepts only the loopback names.
+  allowed_hosts: ["127.0.0.1", "localhost", "[::1]"]
+  # Require the bearer token on a loopback bind too (06 §3.6). A non-loopback bind, or a
+  # non-loopback name in allowed_hosts, always does.
+  auth_required: false
+  # Optional TLS: PEM certificate and key, both or neither; relative paths are under
+  # ${VEYLTRACE_DATA} (keys never live in the repo). null serves plain HTTP (06 §3.6).
+  tls_cert: null
+  tls_key: null
   # Largest page a list route returns (06 §6; a priori).
   page_limit_max: 1000
   # Evidence rows per page when the request gives no limit (06 §3.2 "default limit 200"; a priori).
@@ -19,6 +39,20 @@ api:
   series_max_points: 2000
   # How often the run event stream checks a job for new step events (s; a priori).
   events_poll_s: 0.2
+  # /health asks the LLM runtime of config/llm.yaml whether it answers (06 §3.2, §7): one GET
+  # in a background thread, never in the request path or before the port opens. false reports
+  # ai.reachable as null.
+  health_probe: true
+  # Connect and read timeout of that GET (s; a priori: a loopback runtime answers in
+  # milliseconds, and a long wait only delays the answer, never a request).
+  health_probe_timeout_s: 2
+  # How long one answer is reused before /health asks again (s; a priori: the console polls
+  # health, and an Ollama started after the gateway shows up within this long).
+  health_probe_ttl_s: 30
+  # `python -m veyltrace_gateway --fixtures` serves these captured responses instead of runs
+  # (06 §5.5; demos and the console smoke test): read-only, no jobs, no live receiver. Relative
+  # to the parent of the config directory, like console_dist.
+  fixtures_dir: "console/src/fixtures"
 
 jobs:
   # AI mode of runs the console starts: AI on is opt-in (06 §6).
@@ -27,7 +61,8 @@ jobs:
   workers: 1
 
 live:
-  # The OTLP receiver and alert watcher run only on the demo laptop (06 §6; built in X-10).
+  # The OTLP receiver and the alert watcher run only on the demo laptop (06 §6): with false,
+  # neither starts.
   enabled: false
   # The receiver's own listener, loopback like the API (06 §3.6); not the Collector's own 4318 (06 §6).
   otlp_host: "127.0.0.1"
@@ -47,10 +82,46 @@ live:
   # /health reports live.receiving while the last batch is at most this old (s; a priori:
   # longer than the Collector's export and scrape intervals in the lab).
   receiving_s: 60
-  # "Diagnose now" snapshots [t_trigger - this, t_trigger]: the 20-min baseline start of 02 §5.1
-  # (06 §3.4, §6). The manual settle is 0 (06 §6 live.manual_settle_s), so it has no key until
-  # the alert watcher, with its own settle, returns in v1.1 (#227).
+  # Snapshots start this long before the trigger: the 20-min baseline start of 02 §5.1 (06 §3.4,
+  # §6). "Diagnose now" ends them at the trigger (06 §6 live.manual_settle_s = 0, so no key).
   snapshot_before_min: 20
+  # The watcher's snapshot ends this many data seconds after the breach start, so the incident
+  # window has post-alert data (06 §3.4 step 1; a priori, traded against the 5-min demo, §8).
+  settle_s: 120
+  # `system` of the in-memory manifest the watcher hands detect_alert (03 §2.1 enum: ob, ss, tt,
+  # otel, other); the entry-service rule reads it (06 §3.4). The lab's default profile is ob.
+  system: "ob"
+  # Live events (alert fired, snapshot written, run progress) /live/events keeps, so a client
+  # that reconnects with Last-Event-ID misses none (06 §3.4; a priori: a demo session's worth).
+  events_max: 1000
   # Runs queued per snapshot, AI off first so its verdict appears first (06 §3.4). On a single
   # demo laptop with the 9B model, set [off] (02 §10).
   ai_modes: ["off", "record"]
+
+watcher:
+  # The live alert watcher (06 §3.4): every interval it calls Anomara's detect_alert on the buffer;
+  # a breach starting more than cooldown_s after the last alert fires a new one (s; a priori).
+  interval_s: 10
+  cooldown_s: 900
+
+mcp:
+  # The MCP server `python -m veyltrace_gateway.mcp` (06 §4; X-12): stdio by default, which agents
+  # such as Claude Code, Codex and Cursor launch locally; `streamable-http` serves it on
+  # http_host:http_port instead, loopback only, because it has no auth.
+  transport: "stdio"
+  # How long one tool call waits for its run or replay before it returns a timeout error; the run
+  # goes on, and the same call later returns its result (s; a priori: covers a CPU AI run, 06 §8).
+  diagnose_timeout_s: 600
+  # The streamable HTTP listener (a priori: next to the API's 8000). Must be loopback.
+  http_host: "127.0.0.1"
+  http_port: 8001
+  # The local gateway whose live buffer `diagnose({window_min})` snapshots (06 §4); loopback only.
+  gateway_url: "http://127.0.0.1:8000"
+  # How often a live diagnose asks that gateway for its run's state (s; a priori).
+  poll_s: 1
+  # Claims one verify_hypothesis call may carry (a priori: the predicate library has 10 entries,
+  # and a proposal Relentra writes rarely has more than a few).
+  max_claims: 8
+  # How long one HTTP request from the MCP server to that gateway may take; a live run itself is
+  # polled every poll_s up to diagnose_timeout_s (s; a priori: a loopback answer takes far less).
+  gateway_timeout_s: 30

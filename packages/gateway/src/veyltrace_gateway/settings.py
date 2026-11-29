@@ -1,8 +1,9 @@
 """Gateway settings from `config/gateway.yaml` and the bind rule (06 §3.6, §6).
 
-Why: v1 has no authentication, so the gateway must listen on loopback unless the operator asks for
-a LAN bind on purpose (`--allow-lan`, split demo). Every value is checked here, before a socket is
-opened, and a bad value is a ConfigError (exit 4), never a silent default.
+Why: the gateway listens on loopback unless the operator asks for a LAN bind on purpose
+(`--allow-lan`), and a LAN bind always needs the per-install bearer token (`veyltrace_gateway.auth`).
+Every value is checked here, before a socket is opened, and a bad value is a ConfigError (exit 4),
+never a silent default.
 """
 
 from __future__ import annotations
@@ -11,19 +12,36 @@ import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final, cast, get_args
+from urllib.parse import urlsplit
 
+from veyltrace_contracts.models import System
 from veyltrace_core.config import load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.ids import AI_MODES, AIMode
 
-__all__ = ["LOOPBACK_NAMES", "GatewaySettings", "LiveSettings", "check_bind", "is_loopback", "load_settings"]
+__all__ = [
+    "LOOPBACK_NAMES",
+    "GatewaySettings",
+    "LiveSettings",
+    "McpSettings",
+    "WatcherSettings",
+    "auth_needed",
+    "check_bind",
+    "forwarded_hosts",
+    "is_loopback",
+    "load_settings",
+    "settings_from",
+]
 
 SECTION: Final = "gateway"
 #: Host names that always mean this machine (06 §3.6); IP literals are checked with ipaddress.
 LOOPBACK_NAMES: Final = frozenset({"localhost"})
 _MAX_PORT: Final = 65535
 _MAX_POLL_S: Final = 10  # an event stream that polls less often than this looks stuck
+_MAX_PROBE_S: Final = 60  # a health probe slower than this is not a probe of a local runtime
+#: MCP transports (06 §4): stdio for agents that launch the server, streamable HTTP on loopback.
+MCP_TRANSPORTS: Final = ("stdio", "streamable-http")
 
 
 @dataclass(frozen=True)
@@ -39,6 +57,40 @@ class LiveSettings:
     receiving_s: int
     snapshot_before_min: int
     ai_modes: tuple[AIMode, ...]
+    #: Data seconds after the alert the watcher's snapshot holds (06 §3.4 step 1).
+    settle_s: int
+    #: `system` of the watcher's in-memory provisional manifest (03 §2.1 enum; 06 §3.4).
+    system: System
+    #: Live events `/live/events` keeps for reconnecting clients (06 §3.4).
+    events_max: int
+
+
+@dataclass(frozen=True)
+class WatcherSettings:
+    """The `watcher.*` keys of the live alert watcher (06 §3.4, §6)."""
+
+    interval_s: int
+    cooldown_s: int
+
+
+@dataclass(frozen=True)
+class McpSettings:
+    """The `mcp.*` keys of the MCP server (06 §4, §6; X-12)."""
+
+    #: `stdio` (default) or `streamable-http` on `http_host:http_port`, loopback only.
+    transport: str
+    #: How long a tool call waits for its run (diagnose, verify_hypothesis) or replay, in seconds.
+    diagnose_timeout_s: float
+    http_host: str
+    http_port: int
+    #: The local gateway that holds the live buffer; `diagnose({window_min})` asks it (06 §4).
+    gateway_url: str
+    #: How often a live diagnose polls the gateway for its run's state, in seconds.
+    poll_s: float
+    #: Claims one `verify_hypothesis` call may carry.
+    max_claims: int
+    #: How long one HTTP request to that gateway may take, in seconds; the run itself is polled.
+    gateway_timeout_s: float
 
 
 @dataclass(frozen=True)
@@ -55,6 +107,28 @@ class GatewaySettings:
     series_max_points: int
     events_poll_s: float
     live: LiveSettings
+    watcher: WatcherSettings
+    #: The built console (`console/dist`), or None to serve no console (§3.6). A relative path is
+    #: resolved against the parent of the config directory (the repo root in a checkout).
+    console_dist: str | None
+    #: Host-header values accepted while the bind is loopback (DNS-rebinding guard, §3.6). A
+    #: non-loopback name here (one `tailscale serve` or a proxy forwards) turns the token on.
+    allowed_hosts: tuple[str, ...]
+    #: Require the bearer token on a loopback bind too; a non-loopback bind, or a non-loopback
+    #: name in `allowed_hosts`, always requires it (`auth_needed`).
+    auth_required: bool
+    #: TLS certificate and key (PEM); both or neither. Relative paths are under the data root.
+    tls_cert: str | None
+    tls_key: str | None
+    #: Health's LLM runtime probe (06 §3.2, §7): on or off, its timeout and how long an answer is
+    #: reused, in seconds.
+    health_probe: bool
+    health_probe_timeout_s: float
+    health_probe_ttl_s: float
+    #: The captured console responses `--fixtures` serves (06 §5.5), relative like console_dist.
+    fixtures_dir: str
+    #: The MCP server's keys (06 §4).
+    mcp: McpSettings
 
 
 def _get(body: Mapping[str, Any], dotted: str) -> object:
@@ -99,7 +173,125 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         series_max_points=_positive(body, "api.series_max_points"),
         events_poll_s=_poll(body),
         live=_live(body),
+        watcher=WatcherSettings(
+            interval_s=_positive(body, "watcher.interval_s"),
+            cooldown_s=_positive(body, "watcher.cooldown_s"),
+        ),
+        console_dist=_optional_path(body, "api.console_dist"),
+        allowed_hosts=_hosts(body),
+        auth_required=_bool(body, "api.auth_required"),
+        **_tls(body),
+        health_probe=_bool(body, "api.health_probe"),
+        health_probe_timeout_s=_seconds(body, "api.health_probe_timeout_s", _MAX_PROBE_S),
+        health_probe_ttl_s=_seconds(body, "api.health_probe_ttl_s", None),
+        fixtures_dir=_path(body, "api.fixtures_dir"),
+        mcp=_mcp(body),
     )
+
+
+def _mcp(body: Mapping[str, Any]) -> McpSettings:
+    """The MCP keys; the HTTP transport binds loopback only (it has no auth, 06 §4), and the
+    gateway URL must be a loopback http(s) origin, so a tool call never reaches another host."""
+    transport, host = _get(body, "mcp.transport"), _get(body, "mcp.http_host")
+    port, url = _get(body, "mcp.http_port"), _get(body, "mcp.gateway_url")
+    if transport not in MCP_TRANSPORTS:
+        raise ConfigError(f"gateway.mcp.transport must be one of {MCP_TRANSPORTS}, got {transport!r}")
+    if not isinstance(host, str) or not is_loopback(host):
+        raise ConfigError(f"gateway.mcp.http_host must be a loopback address, got {host!r}")
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port <= _MAX_PORT:
+        raise ConfigError(f"gateway.mcp.http_port must be an int in 1..{_MAX_PORT}, got {port!r}")
+    if not isinstance(url, str) or not _loopback_origin(url):
+        raise ConfigError(f"gateway.mcp.gateway_url must be a loopback http(s) origin, got {url!r}")
+    return McpSettings(
+        transport=transport,
+        diagnose_timeout_s=_seconds(body, "mcp.diagnose_timeout_s", None),
+        http_host=host,
+        http_port=port,
+        gateway_url=url.rstrip("/"),
+        poll_s=_seconds(body, "mcp.poll_s", _MAX_POLL_S),
+        max_claims=_positive(body, "mcp.max_claims"),
+        gateway_timeout_s=_seconds(body, "mcp.gateway_timeout_s", None),
+    )
+
+
+def _loopback_origin(url: str) -> bool:
+    """`http(s)://<loopback host>[:port]` with no path, query, fragment or credentials."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname
+    plain = not (parts.path.strip("/") or parts.query or parts.fragment or parts.username or parts.password)
+    return (
+        parts.scheme in ("http", "https") and host is not None and is_loopback(host) and plain and port != 0
+    )
+
+
+def _seconds(body: Mapping[str, Any], dotted: str, maximum: float | None) -> float:
+    value = _get(body, dotted)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not value > 0
+        or (maximum is not None and value > maximum)
+    ):
+        bound = f"(0, {maximum}]" if maximum is not None else "> 0"
+        raise ConfigError(f"gateway.{dotted} must be seconds in {bound}, got {value!r}")
+    return float(value)
+
+
+def _path(body: Mapping[str, Any], dotted: str) -> str:
+    value = _optional_path(body, dotted)
+    if value is None:
+        raise ConfigError(f"gateway.{dotted} must be a path string, got null")
+    return value
+
+
+def _optional_path(body: Mapping[str, Any], dotted: str) -> str | None:
+    value = _get(body, dotted)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"gateway.{dotted} must be a path string or null, got {value!r}")
+    return value
+
+
+def _bool(body: Mapping[str, Any], dotted: str) -> bool:
+    value = _get(body, dotted)
+    if not isinstance(value, bool):
+        raise ConfigError(f"gateway.{dotted} must be a bool, got {value!r}")
+    return value
+
+
+def _hosts(body: Mapping[str, Any]) -> tuple[str, ...]:
+    """Lower-case host names or IP literals without a port; an empty list would refuse everything."""
+    hosts = _get(body, "api.allowed_hosts")
+    if (
+        not isinstance(hosts, list | tuple)
+        or not hosts
+        or not all(isinstance(h, str) and h and h == h.strip().lower() for h in hosts)
+    ):
+        raise ConfigError(
+            f"gateway.api.allowed_hosts must be a non-empty list of lower-case hosts, got {hosts!r}"
+        )
+    found = tuple(cast(list[str], hosts))
+    if any(_has_port(h) for h in found):
+        raise ConfigError(f"gateway.api.allowed_hosts lists hosts without a port, got {hosts!r}")
+    return found
+
+
+def _has_port(host: str) -> bool:
+    if host.startswith("["):
+        return not host.endswith("]")
+    return ":" in host
+
+
+def _tls(body: Mapping[str, Any]) -> dict[str, str | None]:
+    cert, key = _optional_path(body, "api.tls_cert"), _optional_path(body, "api.tls_key")
+    if (cert is None) != (key is None):
+        raise ConfigError("gateway.api.tls_cert and api.tls_key must be set together or both null")
+    return {"tls_cert": cert, "tls_key": key}
 
 
 def _live(body: Mapping[str, Any]) -> LiveSettings:
@@ -118,7 +310,25 @@ def _live(body: Mapping[str, Any]) -> LiveSettings:
         receiving_s=_positive(body, "live.receiving_s"),
         snapshot_before_min=_positive(body, "live.snapshot_before_min"),
         ai_modes=_live_modes(body),
+        settle_s=_non_negative(body, "live.settle_s"),
+        system=_system(body),
+        events_max=_positive(body, "live.events_max"),
     )
+
+
+def _system(body: Mapping[str, Any]) -> System:
+    value = _get(body, "live.system")
+    systems = get_args(System)
+    if value not in systems:
+        raise ConfigError(f"gateway.live.system must be one of {systems}, got {value!r}")
+    return cast(System, value)
+
+
+def _non_negative(body: Mapping[str, Any], dotted: str) -> int:
+    value = _get(body, dotted)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConfigError(f"gateway.{dotted} must be an int >= 0, got {value!r}")
+    return value
 
 
 def _live_modes(body: Mapping[str, Any]) -> tuple[AIMode, ...]:
@@ -163,7 +373,21 @@ def is_loopback(host: str) -> bool:
 
 
 def check_bind(host: str, *, allow_lan: bool) -> None:
-    """Refuse a non-loopback bind unless `--allow-lan` was given (06 §3.6)."""
+    """Refuse a non-loopback bind unless `--allow-lan` was given (06 §3.6). The token rule for such
+    a bind is checked by `veyltrace_gateway.auth.resolve_token`."""
     if not allow_lan and not is_loopback(host):
-        msg = f"refusing to bind {host!r}: the gateway has no authentication; pass --allow-lan for a LAN demo"
+        msg = f"refusing to bind {host!r}: not loopback; pass --allow-lan (needs a paired token, 06 §3.6)"
         raise ConfigError(msg)
+
+
+def forwarded_hosts(settings: GatewaySettings) -> tuple[str, ...]:
+    """The `api.allowed_hosts` names that are not loopback: names a same-host forwarder such as
+    `tailscale serve` or a reverse proxy passes on, so clients on other machines reach the API."""
+    return tuple(h for h in settings.allowed_hosts if not is_loopback(h))
+
+
+def auth_needed(settings: GatewaySettings) -> bool:
+    """The bearer token is required whenever the API is reachable off this machine (06 §3.6): on a
+    non-loopback bind, on loopback when `api.allowed_hosts` holds a forwarded (non-loopback) name,
+    and on loopback with api.auth_required."""
+    return settings.auth_required or not is_loopback(settings.host) or bool(forwarded_hosts(settings))
