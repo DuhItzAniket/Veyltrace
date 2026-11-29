@@ -1,7 +1,7 @@
 """Golden tests of Anomara's run() on hand-made inputs (03-anomara §3, §7; R-06 pattern).
 
-Synth's signal_cube stays empty until Signalyth (O-02) lands, so the detectors and onsets are pinned
-here. `fixtures/handmade/<case>/inputs.json` holds the inputs (contract name -> rows, plus a compact
+The detectors and onsets are pinned here on small hand-made inputs, independent of Signalyth's
+synth output. `fixtures/handmade/<case>/inputs.json` holds the inputs (contract name -> rows, plus a compact
 `series` spec expanded below; "_" keys are comments); every input is written through io.write, so it
 is contract-valid on every run. `anomalies.txt` and `onsets.txt` are the expected outputs' canonical
 content (what assert_golden compares, D-16). Refresh after review:
