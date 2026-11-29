@@ -23,7 +23,7 @@ function runIds(c: CaseSummary, states: Map<string, RunStatus>): string[] {
 }
 
 /** One run: id, job state, AI mode and, once done, the verdict status read from its verdict. */
-function RunEntry({ runId, status }: { runId: string; status: RunStatus | undefined }) {
+export function RunEntry({ runId, status }: { runId: string; status: RunStatus | undefined }) {
   const done = status?.state === "done";
   const verdict = useQuery({
     queryKey: ["verdict", runId],
@@ -134,7 +134,9 @@ export function CaseList() {
   const [params, setParams] = useSearchParams();
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api.datasets() });
-  const dataset = params.get("dataset") ?? datasets.data?.[0]?.dataset;
+  // Default: the first dataset with cases (the live dataset is listed first and starts empty).
+  const dataset =
+    params.get("dataset") ?? (datasets.data?.find((d) => d.cases > 0) ?? datasets.data?.[0])?.dataset;
   const offset = Number(params.get("offset") ?? "0");
   const cases = useQuery({
     queryKey: ["cases", dataset, offset],

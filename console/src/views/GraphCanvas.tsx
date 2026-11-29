@@ -8,7 +8,15 @@ import cytoscape from "cytoscape";
 import { useEffect, useRef } from "react";
 
 import type { Tokens } from "../tokens";
-import type { GraphModel, NodeView } from "./graphModel";
+import { type GraphModel, type NodeView, layoutShape } from "./graphModel";
+
+const LEVEL_H = 110; // px between layout levels at zoom 1 (a priori: a label and an arrow fit)
+const SLOT_W = 170; // px per node on the widest level at zoom 1 (a priori: a long service id fits)
+
+/** The canvas height for a graph of `depth` levels (bounded, so a deep graph scrolls the page). */
+export function canvasHeight(depth: number): number {
+  return Math.min(560, Math.max(240, depth * LEVEL_H + 40));
+}
 
 const SHAPE: Record<NodeView["kind"], cytoscape.Css.NodeShape> = {
   entry: "round-rectangle",
@@ -98,6 +106,7 @@ export default function GraphCanvas({ model, tokens }: { model: GraphModel; toke
   useEffect(() => {
     const container = box.current;
     if (container === null) return;
+    const shape = layoutShape(model);
     const cy = cytoscape({
       container,
       elements: elements(model),
@@ -106,14 +115,16 @@ export default function GraphCanvas({ model, tokens }: { model: GraphModel; toke
         name: "breadthfirst",
         roots: model.roots,
         directed: true,
-        spacingFactor: 0.9,
+        // A box sized by the graph, not the frame: the frame is wide, and spreading a small graph
+        // across it would shrink the labels when it is fitted.
+        boundingBox: { x1: 0, y1: 0, w: shape.breadth * SLOT_W, h: (shape.depth - 1) * LEVEL_H + 1 },
         nodeDimensionsIncludeLabels: true,
         padding: 24,
         animate: false,
         depthSort: (a, b) => (a.id() < b.id() ? -1 : a.id() > b.id() ? 1 : 0),
       },
       // Fit, not explore: the page scrolls, the graph does not steal the wheel or touch.
-      maxZoom: 1.75, // a small graph is enlarged to fill the frame, but not past a readable size
+      maxZoom: 1.3, // a small graph is enlarged to fill the frame, but not past a readable size
       userZoomingEnabled: false,
       userPanningEnabled: false,
       boxSelectionEnabled: false,
@@ -130,5 +141,7 @@ export default function GraphCanvas({ model, tokens }: { model: GraphModel; toke
       cy.destroy();
     };
   }, [model, tokens]);
-  return <div ref={box} className="graph-canvas" />;
+  return (
+    <div ref={box} className="graph-canvas" style={{ height: canvasHeight(layoutShape(model).depth) }} />
+  );
 }

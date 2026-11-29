@@ -89,3 +89,30 @@ export function buildGraph(
 export function anomalousText(value: boolean | null): string {
   return value === null ? "unknown" : value ? "yes" : "no";
 }
+
+/**
+ * Depth and widest level of the breadthfirst layout (display sizing only): levels by shortest
+ * caller-to-callee distance from the roots, as Cytoscape's directed breadthfirst places them; a node
+ * no root reaches starts its own tree on level 0.
+ */
+export function layoutShape(model: GraphModel): { depth: number; breadth: number } {
+  const level = new Map<string, number>(model.roots.map((r) => [r, 0]));
+  const out = new Map<string, string[]>();
+  for (const e of model.edges) out.set(e.src, [...(out.get(e.src) ?? []), e.dst]);
+  const queue = [...model.roots];
+  // An array iterator also visits the items pushed while it runs: a plain FIFO walk.
+  for (const at of queue) {
+    for (const next of out.get(at) ?? []) {
+      if (level.has(next)) continue;
+      level.set(next, (level.get(at) ?? 0) + 1);
+      queue.push(next);
+    }
+  }
+  for (const n of model.nodes) if (!level.has(n.id)) level.set(n.id, 0);
+  const counts = new Map<number, number>();
+  for (const l of level.values()) counts.set(l, (counts.get(l) ?? 0) + 1);
+  return {
+    depth: Math.max(1, counts.size),
+    breadth: Math.max(1, ...counts.values()),
+  };
+}
