@@ -124,10 +124,10 @@ target's own interpreter.
 
 | Platform | Where | Output | Status |
 |---|---|---|---|
-| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested here, with the console of 7bfb7d4c, which predates the last console changes of #679 (see [Sizes](#sizes)); not rebuilt at the release commit yet |
-| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg; built at d3075ad8, with a console older than the release's (see [Sizes](#sizes)) |
+| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested at the release commit caf0727d: silent per-user install, splash, console, a synth run with AI off to a verdict, Engine > Pair a phone…, and `smoke_bundle.py` (see [Sizes](#sizes)) |
+| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built at the release commit caf0727d in WSL2 Ubuntu 24.04; `smoke_bundle.py` passes; the .deb was installed and started the engine under WSLg at d3075ad8, and not reinstalled at caf0727d (see [Sizes](#sizes)) |
 | macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
-| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | built here; installed and tested on a phone (Android 15), see [Phone app](#phone-app); built at 7bfb7d4c, with a console older than the release's (see [Sizes](#sizes)) |
+| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d, because no release keystore exists here |
 | iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built here (no Mac); the `apps` workflow builds both; not yet run or tested |
 
 The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
@@ -323,40 +323,41 @@ Attaching any build to a release is a separate, manual step.
 
 ## Sizes
 
-The installers and APKs below were built from the apps branch at 7bfb7d4c (Linux: d3075ad8),
-before the last console commits of #679 were merged: the live view's RED charts, event feed and
-Diagnose now (27db02a0 and the commits after it), and the app fix 22361900. They bundle that older
-console. No installer has been built at the release commit yet; rebuild before attaching one to a
-release.
+The Windows installer, the Linux .deb and AppImage, and the Android debug APK were built and
+tested at the release commit caf0727d on 2026-11-29, from a clean checkout of that commit (Linux:
+a fresh clone in WSL2 Ubuntu 24.04). Each runtime's `BUILD.json` records that commit. The
+installers are unsigned, and there is no release APK, because no Android release keystore exists
+here. The release APK figure below is from the earlier build at 7bfb7d4c.
 
-Windows x64 (measured 2026-11-29, commit 7bfb7d4c):
+Windows x64 (measured 2026-11-29, commit caf0727d):
 
 | Item | Size |
 |---|---|
 | Runtime folder (`runtime-x86_64-pc-windows-msvc`) | 288.7 MB, 7,756 files; longest relative path 131 characters |
-| NSIS installer | 67.20 MiB |
-| Installed (per-user, silent install in 21 s) | 293.9 MB, 7,771 files |
+| NSIS installer (`Veyltrace_1.0.0_x64-setup.exe`) | 67.22 MiB (70,480,653 bytes) |
+| Installed (per-user, silent install in 33 s) | 293.9 MB, 7,773 files |
 | Shell executable | 3.4 MB |
-| Console build (with the Inter faces) | 1.58 MB (the console of 7bfb7d4c) |
-| `build_runtime.py` (CPython archive cached, uv cache warm) | 39 s |
-| `pnpm bundle` (Rust release build warm) | 4 min |
-| Launch to engine ready (installed; first launch after install / warm) | 2.2 s / 1.6 s |
+| Console build (with the Inter faces) | 1.61 MB |
+| `build_runtime.py` (CPython archive cached, uv cache warm) | 35 s |
+| `pnpm bundle` (cold Rust target directory) | 2 min 55 s for the Rust release build, then NSIS |
+| Launch to engine ready (installed; first launch after install / warm) | 7 s (while a Linux build ran in WSL) / 2.3 to 4.5 s |
 
-Linux x64 (measured 2026-11-29 in WSL2 Ubuntu 24.04, commit d3075ad8):
+Linux x64 (measured 2026-11-29 in WSL2 Ubuntu 24.04, commit caf0727d):
 
 | Item | Size |
 |---|---|
-| Runtime folder (`runtime-x86_64-unknown-linux-gnu`) | 458.8 MB, 8,691 files (the Linux numpy, scipy and pyarrow wheels bundle their own BLAS and Arrow libraries); `build_runtime.py` 11 s with the uv cache warm |
-| `.deb` | 183.9 MiB; installed size 551,218 KiB |
-| `.AppImage` | 207.4 MiB |
+| Runtime folder (`runtime-x86_64-unknown-linux-gnu`) | 458.8 MB, 8,691 files and 1,048 symlinks (the Linux numpy, scipy and pyarrow wheels bundle their own BLAS and Arrow libraries); `build_runtime.py` 9 s with the uv cache warm |
+| `.deb` (`Veyltrace_1.0.0_amd64.deb`) | 183.9 MiB (192,825,932 bytes); installed size 551,271 KiB |
+| `.AppImage` (`Veyltrace_1.0.0_amd64.AppImage`) | 207.4 MiB (217,487,864 bytes) |
+| `pnpm bundle --bundles deb,appimage` (cold) | 6 min 18 s |
 | Shell executable | 4.8 MB; needs glibc 2.39, the glibc of the build host. Build release artifacts on Ubuntu 22.04 (glibc 2.35) so that they run on older systems. |
 
-Android arm64 (measured 2026-11-29 on Windows, Tauri CLI 2.12.6, commit 7bfb7d4c):
+Android arm64 (measured 2026-11-29 on Windows, Tauri CLI 2.12.6, commit caf0727d unless noted):
 
 | Item | Size |
 |---|---|
-| Release APK (unsigned; LTO, `opt-level = "s"`, stripped) | 6.1 MiB, Rust library 4.7 MB |
-| Debug APK | 250.9 MiB (unstripped Rust library with debug info, 127.9 MB, stored uncompressed) |
-| Cold start to the first screen (Moto G35, Android 15, debug APK) | 0.6 to 0.9 s (`am start -W`, three starts) |
+| Release APK (unsigned; LTO, `opt-level = "s"`, stripped) | 6.1 MiB, Rust library 4.7 MB (commit 7bfb7d4c; not rebuilt at caf0727d) |
+| Debug APK | 128.9 MiB (135,130,301 bytes; unstripped Rust library with debug info, 127.9 MB) |
+| Cold start to the first screen (Moto G35, Android 15, debug APK) | 0.9 s (`am start -W`); earlier build: 0.6 to 0.9 s over three starts |
 
 macOS and iOS sizes are not measured yet.
