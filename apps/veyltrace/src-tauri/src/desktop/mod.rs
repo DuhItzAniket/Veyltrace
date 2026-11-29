@@ -120,7 +120,7 @@ impl Failure {
             Failure::Setup(why) => why.clone(),
             Failure::Prepare(what, err) => format!("{what}: {err}"),
             Failure::MissingRuntime(dir) => format!(
-                "No Python runtime in {}. Reinstall Veyltrace. In a development build, run `pnpm runtime` in apps/veyltrace first.",
+                "No Python runtime in {}. Reinstall Veyltrace. In a development build, run `pnpm build-runtime` in apps/veyltrace first.",
                 dir.display()
             ),
             Failure::Spawn(program, err) => format!("{}: {err}", program.display()),

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged by the Tauri CLI into the generated iOS Info.plist (apps/veyltrace/README.md, "iOS").
+     The phone app reaches the paired gateway on the LAN, a Tailscale address or an https proxy.
+     - NSLocalNetworkUsageDescription: iOS 14+ asks before an app talks to the local network.
+     - NSAllowsLocalNetworking: plain http to .local names and unqualified/LAN addresses.
+     - NSAllowsArbitraryLoadsInWebContent: the console's fetch() runs in WKWebView, and a Tailscale
+       100.64/10 address over http is not "local" to ATS. Same rationale as the Android network
+       security config: one host the person paired, every request carries the per-install token,
+       and the console warns that http sends it unencrypted; https needs none of this. -->
+<plist version="1.0">
+<dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Veyltrace connects to the Veyltrace engine you paired on your computer.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

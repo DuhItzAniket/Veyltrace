@@ -10,10 +10,11 @@ shapes:
   no IPC permissions (there is no capabilities file), so pages cannot call into Rust.
 - **Mobile** (Android, iOS) is a client only. pyarrow and duckdb publish no phone wheels, so the
   engine cannot run on a phone. The app loads the bundled console build, which connects to a
-  paired gateway through its Connect screen.
+  paired gateway through its Connection screen (see [Phone app](#phone-app)).
 
 The UI is the console (`console/`), so this folder holds only the shell. The Rust code is in
-`src-tauri/src/`, and the splash, error and pairing pages are in `shell/`.
+`src-tauri/src/`, the splash, error and pairing pages are in `shell/`, and the Android project is
+in `src-tauri/gen/android/`.
 
 ## How the desktop app runs the engine
 
@@ -63,11 +64,12 @@ as a dev dependency (`@tauri-apps/cli` 2.12.6), so `pnpm install` here is enough
 ```sh
 cd apps/veyltrace
 pnpm install --frozen-lockfile
-pnpm runtime        # scripts/build_runtime.py: CPython + engine wheels -> src-tauri/resources/runtime-<triple>/
+pnpm build-runtime  # scripts/build_runtime.py: CPython + engine wheels -> src-tauri/resources/runtime-<triple>/
 pnpm bundle         # builds the console (pnpm -C ../../console build), then the installer
 ```
 
-`pnpm runtime` runs `uv run python apps/veyltrace/scripts/build_runtime.py`. The script does the
+The script is `build-runtime`, not `runtime`: pnpm 12 has a built-in `pnpm runtime` command that
+shadows a script of that name. `pnpm build-runtime` runs `uv run python apps/veyltrace/scripts/build_runtime.py`. The script does the
 following:
 
 - Downloads the pinned python-build-standalone CPython 3.12.13 (release 20260807,
@@ -90,12 +92,13 @@ target's own interpreter.
 | Platform | Where | Output | Status |
 |---|---|---|---|
 | Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. | built and tested here |
-| Linux x64 | WSL2 Ubuntu 22.04+ or any glibc 2.28+ host, with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev build-essential file patchelf` | `.deb` and `.AppImage` | not built yet |
-| macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built yet (needs a Mac) |
-| Android, iOS | `pnpm tauri android init` / `ios init` (NDK, JDK 17 for Android; Xcode for iOS) | client app, no engine | `cargo clippy --target aarch64-linux-android` passes. Projects are not generated yet. |
+| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL, CI) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg |
+| macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both, see [Building in CI](#building-in-ci) |
+| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | built here; installed and tested on a phone (Android 15), see [Phone app](#phone-app) |
+| iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built here (no Mac); the `apps` workflow builds both |
 
 The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
-an unsigned, un-notarized app.
+an unsigned, un-notarized app until it is opened with right-click > Open.
 
 ### Developing
 
@@ -122,6 +125,151 @@ carries the run id, match only when the runtime reports the checkout's commit. I
 checkout, git gives it that commit. An installed copy needs core to read the build stamp
 (`VEYLTRACE_CODE_COMMIT` or `_build_commit`).
 
+## Phone app
+
+The Android and iOS apps have no engine. They show the console, which talks to a gateway on a
+computer over HTTP(S), exactly as it does in a browser. The webview's origin is
+`http://tauri.localhost` on Android and `tauri://localhost` on iOS, and both are in the gateway's
+`api.cors_origins` (`config/gateway.yaml`), so the console's requests, bearer token included, pass
+CORS.
+
+### Connecting
+
+1. On the computer: the desktop app's Engine > Listen on the local network (it pairs first), or
+   `uv run python -m veyltrace_gateway pair` and then
+   `uv run python -m veyltrace_gateway --host 0.0.0.0 --allow-lan`.
+2. On the phone: open Veyltrace, enter the engine address (`http://<computer's LAN IP>:<port>`)
+   and the token, or paste the pairing QR code's text into the pairing field, which fills in both.
+
+The console stores the address and token under its connection key (`veyltrace.connection`) in the
+webview's localStorage, on that phone only. The token goes in an `Authorization` header, never in
+a URL.
+
+### Which web content is bundled
+
+`scripts/mobile_web.mjs` (run by `beforeBuildCommand` in `tauri.android.conf.json` and
+`tauri.ios.conf.json`) assembles `.mobile-web/`, the phone app's `frontendDist`:
+
+- If the console build has its own Connection screen (its scripts contain the connection key), the
+  console build is used as is. This is the normal case once the console's Connection screen is
+  merged.
+- Otherwise it bundles the stand-in Connection screen in `shell/mobile/`. That page checks
+  `/api/v1/health`, then checks the token against `/api/v1/runs`, saves the connection under the
+  same key, and opens the console the gateway serves. It explains each failure in plain words
+  (no answer, wrong token, not a Veyltrace engine). It is a stopgap: a console served from the
+  gateway's own origin does not see the token saved in the app, so an older console there
+  answers 401. Build the app with a console that has its Connection screen.
+
+`VEYLTRACE_MOBILE_CONSOLE=<dist>` (or `node scripts/mobile_web.mjs --console <dist>`) bundles
+another console build, for example one from a branch. `.mobile-web/MOBILE_WEB.json` records which
+source was used and every file.
+
+### Network policy
+
+Android's network security config can scope cleartext only by domain name, not by IP range, so
+"cleartext only for 10/8, 172.16/12, 192.168/16 and 100.64/10" cannot be written there, and the
+paired address is known only at run time. The app therefore allows cleartext to any host
+(`res/xml/network_security_config.xml`, which records the rationale):
+
+- the app contacts only the host the person typed or scanned;
+- a LAN bind requires the per-install bearer token (the gateway exits 4 without one), and every
+  API request carries it;
+- the Connection screen warns that plain `http://` sends the token unencrypted.
+
+`https://` works for any gateway with a publicly trusted certificate (`tailscale serve`, a reverse
+proxy), and for the gateway's own `api.tls_cert` once its CA is installed on the phone as a user
+certificate (the config trusts user CAs). The only permission is `INTERNET`. Backups are off
+(`allowBackup="false"`), so the token is not copied into a cloud backup.
+
+On iOS, `src-tauri/Info.ios.plist` (merged into the generated Info.plist) sets
+`NSLocalNetworkUsageDescription` (iOS 14+ asks before the first LAN request),
+`NSAllowsLocalNetworking`, and `NSAllowsArbitraryLoadsInWebContent` for an `http://` Tailscale
+address, which App Transport Security does not count as local. The rationale is the same as on Android.
+
+### Layout
+
+Android 15 and later draw every app edge to edge, and an app that targets SDK 35+ cannot opt out.
+`MainActivity.kt` pads the content view by the status bar, navigation bar, display cutout and
+keyboard insets, so the console is never drawn under the clock or behind the keyboard. The window
+background, which shows behind the bars, follows the palette in light and dark (`res/values*/colors.xml`).
+
+### Android
+
+Needs the Android SDK (platform 37), NDK 28.2.13676358, a JDK 17 or 21 (Gradle 9.6 and AGP 9.3
+run on either), and the Rust targets `aarch64-linux-android` (phones) and `x86_64-linux-android`
+(emulator).
+
+```sh
+cd apps/veyltrace
+export ANDROID_HOME=~/Android/Sdk NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 JAVA_HOME=<jdk 21>
+pnpm android                        # debug APK, arm64
+pnpm android --release              # unsigned release APK, arm64
+pnpm android --target aarch64,x86_64
+adb install -r src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk
+```
+
+`pnpm android` (`scripts/android_build.mjs`) is `tauri android build --apk` plus a fix for
+Windows. The Tauri CLI symlinks the Rust library into `jniLibs/`, and Windows allows symlinks only
+in Developer Mode. Without it, the script copies the library and runs the same Gradle task.
+
+The Android project is committed (`src-tauri/gen/android/`, generated by `tauri android init`
+with Tauri CLI 2.12.6 and then edited). The edits are the manifest (INTERNET only, no backup,
+network security config), the network security config, the palette colours and theme,
+`MainActivity.kt` (insets), Java 17 and optional release signing in `app/build.gradle.kts`.
+Regenerating the project overwrites these edits, so compare with git afterwards.
+
+#### Signing the Android release
+
+The release APK is unsigned and does not install. To sign it, create an upload keystore outside the
+repository and describe it in `src-tauri/gen/android/keystore.properties`:
+
+```properties
+storeFile=/absolute/path/to/veyltrace-upload.jks
+storePassword=...
+keyAlias=upload
+keyPassword=...
+```
+
+`app/build.gradle.kts` signs the release build when that file exists. The file and any `*.jks` or
+`*.keystore` are gitignored (AGENTS Never 6). Keep the keystore safe: an update must be signed
+with the same key.
+
+### iOS
+
+`src-tauri/gen/apple/` is not committed, because it can only be generated on a Mac:
+
+```sh
+cd apps/veyltrace
+pnpm tauri ios init
+pnpm tauri ios dev          # simulator
+pnpm tauri ios build        # device; needs an Apple development team for signing
+```
+
+Installing on a device needs an Apple team. TestFlight and the App Store need the paid Apple
+Developer Program and App Review. The `apps` workflow builds the simulator app and an unsigned
+archive, which proves the project compiles. To install it, sign it in Xcode (Organizer).
+
+## Building in CI
+
+`.github/workflows/apps.yml` builds every app on GitHub-hosted runners and uploads them as
+workflow artifacts (kept 30 days). It runs on manual dispatch (Actions > apps > Run workflow) and
+on a pushed `v*` tag. It never creates or publishes a release and needs no secrets.
+
+| Job | Runner | Artifacts |
+|---|---|---|
+| desktop (windows-x64) | windows-2025 | NSIS installer, `BUILD.json` |
+| desktop (linux-x64) | ubuntu-22.04 (glibc 2.35, the widest base a hosted runner gives) | `.deb`, `.AppImage`, `BUILD.json` |
+| desktop (macos-arm64) | macos-15 | `.dmg` (unsigned), `BUILD.json` |
+| desktop (macos-x64) | macos-15-intel | `.dmg` (unsigned), `BUILD.json` |
+| ios | macos-15 | simulator `.app` and unsigned `.xcarchive`, zipped |
+| android | ubuntu-24.04 | debug and unsigned release APKs, arm64 and x86_64 |
+
+Each desktop job builds the embedded engine on its own OS, bundles it, and runs
+`smoke_bundle.py`: synth-01 through the bundled CLI and gateway, checked output for output
+against the checkout. The workflow has not run yet, so the Mac, iOS and hosted-Linux jobs are
+untested. The `macos-15-intel` label is GitHub's last Intel image; if it is retired, drop that matrix
+row, since an Intel `.dmg` cannot be built on Apple silicon (pyarrow has no universal2 wheel).
+
 ## Sizes (measured 2026-11-29, Windows x64, commit b3a36855)
 
 | Item | Size |
@@ -134,4 +282,21 @@ checkout, git gives it that commit. An installed copy needs core to read the bui
 | `build_runtime.py` (CPython archive cached, uv cache warm) | 37 s |
 | Launch to engine ready (installed, warm) | 2.6 s |
 
-Linux and macOS sizes are not measured yet.
+Linux x64 (measured 2026-11-29 in WSL2 Ubuntu 24.04, commit 068fec8c):
+
+| Item | Size |
+|---|---|
+| Runtime folder (`runtime-x86_64-unknown-linux-gnu`) | 527.4 MB, 8,719 files (the Linux numpy, scipy and pyarrow wheels bundle their own BLAS and Arrow libraries); `build_runtime.py` 16 s with the uv cache warm |
+| `.deb` | 175.2 MiB; installed size 522,939 KiB |
+| `.AppImage` | 199.5 MiB |
+| Shell executable | 4.7 MB; needs glibc 2.39, the glibc of the build host. The CI job builds on Ubuntu 22.04 (glibc 2.35) so that the artifacts run on older systems. |
+
+Android arm64 (measured 2026-11-29 on Windows, Tauri CLI 2.12.6):
+
+| Item | Size |
+|---|---|
+| Release APK (unsigned; LTO, `opt-level = "s"`, stripped) | 6.1 MiB, Rust library 4.7 MB |
+| Debug APK | 250.2 MiB (unstripped Rust library with debug info, 128 MB, stored uncompressed) |
+| Cold start to the first screen (Moto G35, Android 15, debug APK) | 0.7 to 1.1 s (`am start -W`) |
+
+macOS and iOS sizes are not measured yet.

@@ -123,7 +123,11 @@ struct Tree {
 
 impl Tree {
     fn spawn(mut cmd: Command) -> io::Result<Tree> {
+        // `mut` only where the job setup may have to kill the child.
+        #[cfg(windows)]
         let mut child = cmd.spawn()?;
+        #[cfg(not(windows))]
+        let child = cmd.spawn()?;
         #[cfg(windows)]
         let job = match job::Job::kill_on_close(&child) {
             Ok(job) => Some(job),

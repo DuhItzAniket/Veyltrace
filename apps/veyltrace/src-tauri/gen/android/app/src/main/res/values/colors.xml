@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The v1.0 palette (apps/veyltrace/shell/shell.css): white surfaces, green brand. -->
+<resources>
+    <color name="vt_bg">#FFFFFFFF</color>
+    <color name="vt_text">#FF141918</color>
+    <color name="vt_brand">#FF00AE42</color>
+    <color name="vt_brand_strong">#FF00873A</color>
+</resources>

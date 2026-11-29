@@ -1,6 +1,7 @@
 {
   "build": {
-    "frontendDist": "../../../console/dist"
+    "frontendDist": "../.mobile-web",
+    "beforeBuildCommand": "pnpm run console && pnpm run mobile-web"
   },
   "app": {
     "windows": [
