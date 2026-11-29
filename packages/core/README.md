@@ -253,6 +253,7 @@ class EngineResult:
 | `veyltrace.alert_detectors` | `default` → `detect_alert` | Anomara |
 | `veyltrace.commands` | `replay`, `bench` → `main(argv) -> int` | Causivra, bench |
 | `veyltrace.rankers` / `.trials` / `.predicates` | ranker / `T1`…`T10` / predicate | Causatrix / Causentra / FaultLoom |
+| `veyltrace.tsfm_models` | `tsfm.model` name → `TsfmModel` (optional, off by default) | Anomara (03-anomara §3.9) |
 
 ### Pipeline — `steps`, `pipeline`, `alert`
 

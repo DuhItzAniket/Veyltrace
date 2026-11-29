@@ -18,7 +18,7 @@ Three independent checks enforce this, so one blind spot never lets a leak throu
    they may load `urllib.request` (and what it pulls in), nothing else from the deny-list.
 2. AST scan of engine and core source (tests excluded): banned imports (`socket`, the deny-list,
    `importlib.metadata`, `veyltrace_core.synth` / `.testing`, torch/transformers outside
-   `veyltrace_anomara/tsfm/`), `duckdb.connect` outside `veyltrace_core.duck`, and every
+   the model loaders in `veyltrace_anomara/tsfm/`), `duckdb.connect` outside `veyltrace_core.duck`, and every
    third-party import checked against the package's `[tool.veyltrace.isolation] allow` list in its
    own pyproject.toml (M0 lead decision 2026-11-06; the lead's deny-list below always wins).
 3. Literal scan (docstrings skipped): path literals that point at ground truth (`bench/`, `lab/`,
@@ -169,8 +169,16 @@ CORE_NOT_ENGINE_FACING = ("veyltrace_core.cli", "veyltrace_core.testing")
 #: The only call site of duckdb.connect (M0 lead decision 2026-11-06 §2.3).
 DUCK_MODULE = "veyltrace_core.duck"
 #: Anomara's lazy, off-by-default TSFM plugin (AGENTS §4.3; critic gap: chronos imports transformers).
+#: In a model loader under this prefix these are both exempt from the deny-list and allowed without an
+#: allow-list entry (torch cannot be on an allow-list, which the deny-list wins over); the
+#: fresh-interpreter check proves no entry point loads them at import time (03-anomara §3.9). The
+#: plugin's own modules run at engine import and get no exemption, so a direct `import torch` in them
+#: fails the scan; a new model module under the prefix is a loader and needs no entry here.
 TSFM_PREFIX = "veyltrace_anomara.tsfm"
-TSFM_ALLOWED = ("torch", "transformers")
+TSFM_NOT_LOADERS = tuple(
+    f"{TSFM_PREFIX}{m}" for m in ("", ".__init__", ".plugin", ".score", ".digest", ".__main__")
+)
+TSFM_ALLOWED = ("torch", "transformers", "chronos")
 #: Infralume's dataset fetcher: stdlib urllib only (AGENTS §4.3).
 FETCH_PREFIX = "veyltrace_infralume.fetch"
 FETCH_ALLOWED = ("urllib.request",)
@@ -575,7 +583,7 @@ def _banned_imports(package: str, module: str) -> tuple[str, ...]:
         banned.extend(CORE_METADATA_MODULES)
     if not _matches(module, CORE_PRIVATE):
         banned.extend(CORE_PRIVATE)
-    if _matches(module, (TSFM_PREFIX,)):
+    if _tsfm_loader(module):
         banned = [b for b in banned if b not in TSFM_ALLOWED]
     if _matches(module, (FETCH_PREFIX,)):
         banned = [b for b in banned if b not in (*FETCH_ALLOWED, FETCH_PREFIX)]
@@ -586,10 +594,17 @@ def _banned_imports(package: str, module: str) -> tuple[str, ...]:
     return tuple(banned)
 
 
+def _tsfm_loader(module: str) -> bool:
+    """A TSFM model loader: a module under TSFM_PREFIX other than the plugin's own modules."""
+    return _matches(module, (TSFM_PREFIX,)) and module not in TSFM_NOT_LOADERS
+
+
 def _module_import_problems(package: str, mod: SourceModule, allowed: tuple[str, ...]) -> list[str]:
     """Banned imports and imports outside `allowed` in one module."""
     problems: list[str] = []
     banned = _banned_imports(package, mod.name)
+    if package == "anomara" and _tsfm_loader(mod.name):
+        allowed = (*allowed, *TSFM_ALLOWED)
     for line, base, names in _imports(mod):
         candidates = [base, *(f"{base}.{n}" for n in names)]
         hits = [c for c in candidates if c and _matches(c, banned)]
@@ -816,6 +831,16 @@ def test_import_exemptions_are_scoped() -> None:
     assert _module_import_problems("signalyth", entry, allowed) == []
     tsfm = _snippet("import torch", "veyltrace_anomara.tsfm.chronos", "anomara")
     assert _module_import_problems("anomara", tsfm, ("torch",)) == []
+    assert _module_import_problems("anomara", tsfm, ()) == []  # no allow-list entry needed there
+    for own in ("plugin", "score", "__init__"):  # run at engine import: no exemption
+        plugin = _snippet("import torch", f"veyltrace_anomara.tsfm.{own}", "anomara")
+        assert _module_import_problems("anomara", plugin, ()) != []
+        dynamic = _snippet('importlib.import_module("chronos")', f"veyltrace_anomara.tsfm.{own}", "anomara")
+        assert _module_import_problems("anomara", dynamic, ()) != []
+    outside = _snippet("import chronos", "veyltrace_anomara.api", "anomara")
+    assert _module_import_problems("anomara", outside, ()) != []
+    torch_outside = _snippet("import torch", "veyltrace_anomara.robust", "anomara")
+    assert _module_import_problems("anomara", torch_outside, ("torch",)) != []
     fetch = _snippet("import urllib.request", "veyltrace_infralume.fetch.hf", "infralume")
     assert _module_import_problems("infralume", fetch, _first_party_allowed("infralume")) == []
     api = _snippet("import urllib.request", "veyltrace_infralume.api", "infralume")

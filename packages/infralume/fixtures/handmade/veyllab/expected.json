@@ -1,0 +1,239 @@
+{
+ "adapter": [
+  "veyllab",
+  "1"
+ ],
+ "hint": [
+  1764000000003000000,
+  "oracle"
+ ],
+ "inputs": [
+  [
+   "events/events.jsonl",
+   365
+  ],
+  [
+   "logs/logs.jsonl",
+   1717
+  ],
+  [
+   "metrics/metrics.jsonl",
+   4052
+  ],
+  [
+   "traces/traces.jsonl",
+   3594
+  ]
+ ],
+ "scrub": [
+  "scrub-1",
+  2,
+  2
+ ],
+ "sources": {
+  "events": true,
+  "logs": true,
+  "metrics": true,
+  "traces": true
+ },
+ "system": "ob",
+ "tables": {
+  "events": [
+   {
+    "actor": null,
+    "detail_json": "{\"fields\":[\"image\"],\"generation\":3,\"manager\":\"kubectl\"}",
+    "entity": "cartservice",
+    "kind": "deploy",
+    "source_system": "k8s",
+    "t_ns": 1764000000001000000
+   }
+  ],
+  "logs": [
+   {
+    "attrs_json": "{\"exception.type\":\"RedisConnectionException\"}",
+    "body": "failed to add item: redis: connection refused",
+    "component": "cartservice-7d9c6b5f44-x8k2p",
+    "service": "cartservice",
+    "severity": "ERROR",
+    "span_id": "bbb19b7ec3c1b176",
+    "t_ns": 1764000000005000000,
+    "trace_id": "5b8efff798038103d269b633813fc60c"
+   },
+   {
+    "attrs_json": null,
+    "body": "{\"items\":3,\"msg\":\"cart loaded\"}",
+    "component": "cartservice-7d9c6b5f44-x8k2p",
+    "service": "cartservice",
+    "severity": "INFO",
+    "span_id": null,
+    "t_ns": 1764000000007000000,
+    "trace_id": null
+   },
+   {
+    "attrs_json": "{\"http.resp.status\":500}",
+    "body": "request complete",
+    "component": "frontend-579b9bff58-t2dbm",
+    "service": "frontend",
+    "severity": null,
+    "span_id": null,
+    "t_ns": 1764000000008000000,
+    "trace_id": null
+   },
+   {
+    "attrs_json": null,
+    "body": "wrote /var/spool/<case>/x",
+    "component": "frontend-579b9bff58-t2dbm",
+    "service": "frontend",
+    "severity": "WARN",
+    "span_id": null,
+    "t_ns": 1764000000009000000,
+    "trace_id": null
+   }
+  ],
+  "metrics": [
+   {
+    "attrs_json": "{\"rpc.method\":\"AddItem\"}",
+    "component": "cartservice-7d9c6b5f44-x8k2p",
+    "metric_type": "counter",
+    "name": "app.cart.items_total{rpc.method=AddItem}",
+    "service": "cartservice",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "{item}",
+    "value": 12.0
+   },
+   {
+    "attrs_json": null,
+    "component": "cartservice-7d9c6b5f44-x8k2p",
+    "metric_type": "gauge",
+    "name": "container.cpu.utilization",
+    "service": "cartservice",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "1",
+    "value": 0.5
+   },
+   {
+    "attrs_json": null,
+    "component": "cartservice-7d9c6b5f44-x8k2p",
+    "metric_type": "gauge",
+    "name": "container.cpu.utilization",
+    "service": "cartservice",
+    "source_system": "otlp",
+    "t_ns": 1764000010000000000,
+    "unit": "1",
+    "value": 0.5
+   },
+   {
+    "attrs_json": "{\"http.response.status_code\":200,\"http.route\":\"/cart\"}",
+    "component": "frontend-579b9bff58-t2dbm",
+    "metric_type": "counter",
+    "name": "http.server.request.duration_count{http.response.status_code=200,http.route=/cart}",
+    "service": "frontend",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "s",
+    "value": 12.0
+   },
+   {
+    "attrs_json": "{\"http.response.status_code\":200,\"http.route\":\"/\"}",
+    "component": "frontend-579b9bff58-t2dbm",
+    "metric_type": "counter",
+    "name": "http.server.request.duration_count{http.response.status_code=200,http.route=/}",
+    "service": "frontend",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "s",
+    "value": 0.0
+   },
+   {
+    "attrs_json": "{\"http.response.status_code\":500,\"http.route\":\"/cart\"}",
+    "component": "frontend-579b9bff58-t2dbm",
+    "metric_type": "counter",
+    "name": "http.server.request.duration_count{http.response.status_code=500,http.route=/cart}",
+    "service": "frontend",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "s",
+    "value": 3.0
+   },
+   {
+    "attrs_json": "{\"http.response.status_code\":200,\"http.route\":\"/cart\"}",
+    "component": "frontend-579b9bff58-t2dbm",
+    "metric_type": "counter",
+    "name": "http.server.request.duration_sum{http.response.status_code=200,http.route=/cart}",
+    "service": "frontend",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "s",
+    "value": 0.84
+   },
+   {
+    "attrs_json": "{\"http.response.status_code\":500,\"http.route\":\"/cart\"}",
+    "component": "frontend-579b9bff58-t2dbm",
+    "metric_type": "counter",
+    "name": "http.server.request.duration_sum{http.response.status_code=500,http.route=/cart}",
+    "service": "frontend",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "s",
+    "value": 0.3
+   },
+   {
+    "attrs_json": null,
+    "component": "frontend-579b9bff58-t2dbm",
+    "metric_type": "gauge",
+    "name": "process.runtime.go.goroutines",
+    "service": "frontend",
+    "source_system": "otlp",
+    "t_ns": 1764000000000000000,
+    "unit": "{goroutine}",
+    "value": 42.0
+   }
+  ],
+  "spans": [
+   {
+    "attrs_json": "{\"http.request.method\":\"POST\",\"http.response.status_code\":500,\"http.route\":\"/cart\"}",
+    "component": "frontend-579b9bff58-t2dbm",
+    "end_ns": 1764000000042000000,
+    "kind": "server",
+    "operation": "POST /cart",
+    "parent_span_id": null,
+    "service": "frontend",
+    "span_id": "eee19b7ec3c1b174",
+    "start_ns": 1764000000000000000,
+    "status": "error",
+    "status_code": 500,
+    "trace_id": "5b8efff798038103d269b633813fc60c"
+   },
+   {
+    "attrs_json": "{\"rpc.grpc.status_code\":14,\"rpc.method\":\"AddItem\",\"rpc.system\":\"grpc\"}",
+    "component": "frontend-579b9bff58-t2dbm",
+    "end_ns": 1764000000040000000,
+    "kind": "client",
+    "operation": "hipstershop.CartService/AddItem",
+    "parent_span_id": "eee19b7ec3c1b174",
+    "service": "frontend",
+    "span_id": "aaa19b7ec3c1b175",
+    "start_ns": 1764000000001000000,
+    "status": "error",
+    "status_code": 14,
+    "trace_id": "5b8efff798038103d269b633813fc60c"
+   },
+   {
+    "attrs_json": "{\"rpc.grpc.status_code\":0}",
+    "component": "cartservice-7d9c6b5f44-x8k2p",
+    "end_ns": 1764000000039000000,
+    "kind": "server",
+    "operation": "hipstershop.CartService/AddItem",
+    "parent_span_id": "aaa19b7ec3c1b175",
+    "service": "cartservice",
+    "span_id": "bbb19b7ec3c1b176",
+    "start_ns": 1764000000002000000,
+    "status": "ok",
+    "status_code": 0,
+    "trace_id": "5b8efff798038103d269b633813fc60c"
+   }
+  ]
+ }
+}

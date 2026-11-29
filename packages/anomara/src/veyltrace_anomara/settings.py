@@ -28,10 +28,15 @@ __all__ = [
     "RobustZConfig",
     "SilenceConfig",
     "SloConfig",
+    "TsfmConfig",
     "anomara_config",
 ]
 
 NS_PER_S = 1_000_000_000
+#: A `tsfm.model` name: lower-case words joined by '-', the module under veyltrace_anomara.tsfm with
+#: '_' for '-' (03-anomara §3.9).
+TSFM_MODEL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 NS_PER_MS = 1_000_000
 #: `robust_z.epsilon.<family>` key matching any unit not listed for that family (03-anomara §3.2).
 ANY_UNIT = "*"
@@ -153,8 +158,23 @@ class SloConfig:
 
 
 @dataclass(frozen=True)
+class TsfmConfig:
+    """`tsfm.*` (03-anomara §3.9): the optional TSFM residual scorer, off unless `enabled`.
+
+    `weights_path` and `weights_sha256` may be null while the plugin is off; when it is on, both are
+    set and the weights folder must hash to `weights_sha256` (veyltrace_anomara.tsfm.weights_digest).
+    """
+
+    enabled: bool
+    model: str
+    weights_path: str | None
+    weights_sha256: str | None
+    max_context: int
+
+
+@dataclass(frozen=True)
 class AnomaraConfig:
-    """The validated Anomara section."""
+    """The validated Anomara section. `tsfm` is None when the section is absent (the default file)."""
 
     grid: GridConfig
     robust_z: RobustZConfig
@@ -163,6 +183,7 @@ class AnomaraConfig:
     bocpd: BocpdConfig
     onset: OnsetConfig
     slo: SloConfig
+    tsfm: TsfmConfig | None = None
 
 
 def _epsilon(section: Mapping[str, Any]) -> Mapping[str, Mapping[str, float]]:
@@ -313,6 +334,53 @@ def _slo(section: Mapping[str, Any]) -> SloConfig:
     )
 
 
+def _optional_text(section: Mapping[str, Any], key: str, where: str) -> str | None:
+    value: object = section.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        msg = f"{where}.{key} must be a non-empty string or null, got {value!r}"
+        raise ConfigError(msg)
+    return value
+
+
+def _tsfm(section: Mapping[str, Any]) -> TsfmConfig | None:
+    """The `tsfm` section, or None when it is absent (03-anomara §3.9; the default file has none)."""
+    if section.get("tsfm") is None:
+        return None
+    tc = _mapping(section, "tsfm", "anomara")
+    where = "anomara.tsfm"
+    expected = {"enabled", "model", "weights_path", "weights_sha256", "max_context"}
+    unknown = sorted(set(tc) - expected)
+    missing = sorted(expected - set(tc))
+    if unknown or missing:
+        msg = f"{where} must hold exactly {sorted(expected)}; unknown {unknown}, missing {missing}"
+        raise ConfigError(msg)
+    enabled: object = tc.get("enabled")
+    if not isinstance(enabled, bool):
+        msg = f"{where}.enabled must be true or false, got {enabled!r}"
+        raise ConfigError(msg)
+    model: object = tc.get("model")
+    if not isinstance(model, str) or not TSFM_MODEL_NAME.match(model):
+        msg = f"{where}.model must be a lower-case model name such as 'chronos-bolt-tiny', got {model!r}"
+        raise ConfigError(msg)
+    weights = _optional_text(tc, "weights_path", where)
+    digest = _optional_text(tc, "weights_sha256", where)
+    if digest is not None and not _SHA256.match(digest):
+        msg = f"{where}.weights_sha256 must be 64 lower-case hex digits, got {digest!r}"
+        raise ConfigError(msg)
+    if enabled and (weights is None or digest is None):
+        msg = f"{where}.enabled needs weights_path and weights_sha256 (pinned offline weights)"
+        raise ConfigError(msg)
+    return TsfmConfig(
+        enabled=enabled,
+        model=model,
+        weights_path=weights,
+        weights_sha256=digest,
+        max_context=_count(tc, "max_context", where),
+    )
+
+
 def anomara_config(section: Mapping[str, Any]) -> AnomaraConfig:
     """Validate the Anomara config section (`ctx.config`, or the EngineConfig core passes)."""
     grid = _mapping(section, "grid", "anomara")
@@ -325,4 +393,5 @@ def anomara_config(section: Mapping[str, Any]) -> AnomaraConfig:
         bocpd=_bocpd(section),
         onset=_onset(section),
         slo=_slo(section),
+        tsfm=_tsfm(section),
     )

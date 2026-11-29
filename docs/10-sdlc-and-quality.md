@@ -144,6 +144,7 @@ CI and humans call the same script, so a green local run predicts a green CI run
 | `--fixtures-stale` | `tests/test_fixture_consistency.py` with its opt-in flag: fixtures built from stale upstreams | the non-required `fixtures-stale` job; `--tests` skips these tests |
 | `--update-golden` (with `--package` or `--cascade`) | regenerate that package's fixtures from the current code | never in CI (refused when `CI` is set) |
 | `--cascade` (with `--update-golden`) | regenerate every producer in pipeline order, from `--package` if given | the fix for a red `fixtures-stale`: lead only, `cross-lane` label |
+| `--anomara-drift` | `scripts/observe/anomara_drift.py`: Anomara's synth goldens regenerated in a temporary directory and compared with the committed ones; byte drift is reported, a float more than 1e-13 apart (relative) or any other difference fails (#256 item 3) | manual only (most useful on a machine other than the recording host); no CI job, no default run |
 
 Conventions: exit 0 = pass, 1 = check failed, 2 = usage error; one summary line per check (`OK lint`, `FAIL tests (3 failed)`), so the tail is easy to paste into a PR; stdlib plus workspace dev tools only.
 

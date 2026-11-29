@@ -1,8 +1,9 @@
 """Engine entry point of Anomara (registered as `veyltrace.engines:anomara`; 03-anomara §2).
 
 Pipeline step 3: scores every `signal_cube.series` series with every enabled detector (`robust_z`,
-`nsigma`, `bocpd`, `silence`), one `anomalies` row each even below threshold (03 §4.1), then derives
-per-service onsets and `t_onset` into `onsets.json` (03 §4.2). Reads no answer key and never the
+`nsigma`, `bocpd`, `silence`, and `tsfm` only when the optional plugin is enabled), one `anomalies`
+row each even below threshold (03 §4.1), then derives per-service onsets and `t_onset` into
+`onsets.json` (03 §4.2; onsets never read `tsfm`). Reads no answer key and never the
 alert hint: `alert.json` is the only time anchor (AGENTS Never 1 of this package).
 """
 
@@ -17,16 +18,19 @@ from veyltrace_anomara.robust import Score, nsigma, robust_scale, robust_z
 from veyltrace_anomara.series import Series, covered_buckets, effective_step, grid, in_window, split_series
 from veyltrace_anomara.settings import AnomaraConfig, anomara_config
 from veyltrace_anomara.silence import silence
+from veyltrace_anomara.tsfm import Forecaster, load_model, tsfm_score
 from veyltrace_causalith.entry import entry_config, run_entry_services
 from veyltrace_contracts import models
 from veyltrace_contracts.registry import CONTRACTS
 from veyltrace_core.context import EngineResult, RunContext
 
-__all__ = ["DETECTORS", "ENGINE", "run"]
+__all__ = ["DETECTORS", "ENGINE", "TSFM", "run"]
 
 ENGINE = "anomara"
-#: The detectors written for every series (03 §4.1); `tsfm` (O-10) is not built yet.
+#: The detectors written for every series (03 §4.1).
 DETECTORS = ("robust_z", "nsigma", "bocpd", "silence")
+#: The optional plugin detector, written only when `tsfm.enabled` (03-anomara §3.9; O-10).
+TSFM = "tsfm"
 
 
 def _source_ends(series: list[Series]) -> dict[str, int]:
@@ -40,9 +44,10 @@ def _source_ends(series: list[Series]) -> dict[str, int]:
 
 
 def _score_all(
-    series: list[Series], alert: models.Alert, cfg: AnomaraConfig
+    series: list[Series], alert: models.Alert, cfg: AnomaraConfig, forecaster: Forecaster | None = None
 ) -> list[tuple[Series, dict[str, Score]]]:
-    """Every detector on every series; BOCPD runs once per grid step on the stacked series."""
+    """Every detector on every series; BOCPD runs once per grid step on the stacked series.
+    `tsfm` is scored only when a forecaster is loaded (the plugin is enabled)."""
     baseline, incident = alert.windows.baseline, alert.windows.incident
     span = (baseline[0], incident[1])
     ends = _source_ends(series)
@@ -57,6 +62,10 @@ def _score_all(
             "bocpd": Score.flat(cfg.bocpd.threshold),
             "silence": silence(s, step, baseline, incident, ends.get(s.source), cfg.silence),
         }
+        if forecaster is not None and cfg.tsfm is not None:
+            scores[TSFM] = tsfm_score(
+                s.t, s.x, baseline, incident, step, eps, cfg.robust_z, forecaster, cfg.tsfm.max_context
+            )
         in_b = in_window(s.t, baseline)
         if covered_buckets(s.t[in_b], step) >= cfg.robust_z.min_baseline_steps:
             med, scale = robust_scale(s.x[in_b], eps, cfg.robust_z)
@@ -97,8 +106,10 @@ def run(ctx: RunContext) -> EngineResult:
     entry_cfg = entry_config(ctx.config.section("causalith"))
     series = list(split_series(ctx.read_table("signal_cube.series")))
     edges = ctx.read_table("signal_cube.edges", columns=["caller", "callee"])
-    scored = _score_all(series, alert, cfg)
-    rows = [_row(s, d, scores[d]) for s, scores in scored for d in DETECTORS]
+    forecaster = load_model(cfg.tsfm) if cfg.tsfm is not None and cfg.tsfm.enabled else None
+    detectors = (*DETECTORS, TSFM) if forecaster is not None else DETECTORS
+    scored = _score_all(series, alert, cfg, forecaster)
+    rows = [_row(s, d, scores[d]) for s, scores in scored for d in detectors]
     services = per_service(
         manifest.services,
         [Scored(s, sc["robust_z"], sc["bocpd"], sc["silence"]) for s, sc in scored],
