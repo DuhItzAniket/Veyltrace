@@ -1,18 +1,24 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { RunStatus } from "../../../contracts/generated/ts/api";
+import type { ConfigLock, JsonValue } from "../../../contracts/generated/ts";
+import type { RunStatus, Verdict } from "../../../contracts/generated/ts/api";
+import caseFixture from "../fixtures/synth-confirmed/case.json";
 import { ApiError } from "../api";
 import {
   CONFIRMED,
   INCONCLUSIVE,
   NO_FAULT,
+  Raw,
+  confirmedConfigLock,
+  confirmedRunManifest,
   confirmedStatus,
   confirmedVerdict,
   renderAt,
   stubGateway,
 } from "../test/gateway";
 import { pollInterval } from "./RunView";
+import { mandatoryTrials } from "./Verdict";
 
 afterEach(() => {
   cleanup();
@@ -21,6 +27,15 @@ afterEach(() => {
 
 const banner = async () => within(await screen.findByRole("region", { name: "Verdict" }));
 
+/** The value of one fact in the banner's definition list. */
+function fact(
+  region: { getByText: (text: string, options: { selector: string }) => HTMLElement },
+  term: string,
+) {
+  const dt = region.getByText(term, { selector: "dt" });
+  return dt.nextElementSibling?.textContent ?? "";
+}
+
 describe("run view: status banner", () => {
   it("shows a CONFIRMED verdict with level, set, trials, AI mode and alert protocol", async () => {
     stubGateway();
@@ -28,11 +43,12 @@ describe("run view: status banner", () => {
     const b = await banner();
     expect(b.getByText("CONFIRMED")).toBeTruthy();
     expect(b.getByText("Root cause: payment (exception, logs)")).toBeTruthy();
-    expect(b.getByText(/Confidence high/)).toBeTruthy();
-    expect(b.getByText(/set size 1/)).toBeTruthy();
-    expect(b.getByText(/^6 of 8 trials passed for payment \(all trials run/)).toBeTruthy();
-    expect(b.getByText(/AI mode off/)).toBeTruthy();
-    expect(b.getByText(/alert protocol oracle/)).toBeTruthy();
+    expect(fact(b, "Confidence")).toBe("high");
+    expect(fact(b, "Set size")).toBe("1");
+    expect(fact(b, "AI mode")).toBe("AI off");
+    expect(fact(b, "Alert protocol")).toBe("oracle");
+    // Mandatory set from the run's config.lock.json: causentra.mandatory = [T1, T2, T3, T4].
+    expect(await b.findByText("4 of 4 mandatory trials passed for payment (T1, T2, T3, T4)")).toBeTruthy();
     expect(b.getByRole("link", { name: "0.752427184" }).getAttribute("href")).toBe("#def-margin");
   });
 
@@ -44,8 +60,8 @@ describe("run view: status banner", () => {
     expect(b.getByText("No single root cause established")).toBeTruthy();
     expect(b.getByText("frontend: leading candidate, not confirmed")).toBeTruthy();
     expect(b.getByText(/mandatory trial T1 failed: no_internal_anomaly/)).toBeTruthy();
-    const path = within(screen.getByRole("region", { name: "Propagation path" }));
-    expect(path.getByText("From the leading candidate, not confirmed")).toBeTruthy();
+    const graph = within(screen.getByRole("region", { name: "Propagation graph" }));
+    expect(await graph.findByText("From the leading candidate, not confirmed")).toBeTruthy();
   });
 
   it("reads NO_FAULT with an empty candidate set shown as empty", async () => {
@@ -56,7 +72,7 @@ describe("run view: status banner", () => {
     expect(b.getByText("No fault detected; the candidate set is empty")).toBeTruthy();
     const set = within(screen.getByRole("region", { name: "Candidate set" }));
     expect(set.getByText("empty")).toBeTruthy();
-    expect(screen.getByText("No propagation path")).toBeTruthy();
+    expect(await screen.findByText("No propagation path in the card.")).toBeTruthy();
     expect(b.queryByText(/trials passed/)).toBeNull();
   });
 
@@ -101,14 +117,23 @@ describe("run view: status banner", () => {
     });
     renderAt(`/runs/${CONFIRMED}`);
     const status = await screen.findByRole("status");
-    expect(status.textContent).toBe("Run running: step 4 (causync)");
+    expect(status.textContent).toBe("Running step 5 of 14 (causync)");
     expect(screen.queryByRole("region", { name: "Verdict" })).toBeNull();
+    const steps = within(screen.getByRole("list", { name: "Pipeline steps" })).getAllByRole("listitem");
+    expect(steps).toHaveLength(14);
+    expect(steps.map((li) => li.className)).toEqual([
+      ...Array<string>(4).fill("done"),
+      "current",
+      ...Array<string>(9).fill("pending"),
+    ]);
+    expect(steps[4]?.textContent).toContain("causync");
   });
 
   it("names the case of a finished run and stops announcing progress", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}`);
-    expect(await screen.findByText("067c1ba0c360")).toBeTruthy();
+    await screen.findByRole("region", { name: "Verdict" });
+    expect(screen.getByText(/^Case/, { selector: "p" }).textContent).toBe("Case 067c1ba0c360 of synth");
     expect(screen.queryByRole("status")).toBeNull();
   });
 });
@@ -138,7 +163,7 @@ describe("run view: candidate set", () => {
   });
 });
 
-describe("run view: ranked table, trial drawer, path and timeline", () => {
+describe("run view: ranked table and trial drawer", () => {
   it("ranks every pool candidate with one text badge per trial", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}`);
@@ -213,21 +238,6 @@ describe("run view: ranked table, trial drawer, path and timeline", () => {
     expect(atom.getByText("8 z")).toBeTruthy();
     expect(atom.getByText("payment|payment|log_error_rate|logs")).toBeTruthy();
   });
-
-  it("lists the card's propagation path and timeline", async () => {
-    stubGateway();
-    renderAt(`/runs/${CONFIRMED}`);
-    const path = within(await screen.findByRole("region", { name: "Propagation path" }));
-    expect(path.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "payment",
-      "checkout",
-      "frontend",
-    ]);
-    expect(path.queryByText(/not confirmed/)).toBeNull();
-    const timeline = within(screen.getByRole("region", { name: "Timeline" }));
-    expect(timeline.getByText(/cart-1 deploy change/)).toBeTruthy();
-    expect(timeline.getByRole("link", { name: "Ea59a066a7a" })).toBeTruthy();
-  });
 });
 
 describe("run view: evidence table", () => {
@@ -283,5 +293,98 @@ describe("run view: status polling", () => {
     stubGateway();
     renderAt("/runs/0123456789abcdef");
     expect((await screen.findByRole("alert")).textContent).toContain("not_found");
+  });
+});
+
+describe("run view: mandatory trials, AI provenance and telemetry", () => {
+  const lock = confirmedConfigLock as unknown as ConfigLock;
+  const [top] = confirmedVerdict.ranked;
+  if (top === undefined) throw new Error("fixture has no ranked rows");
+  const row = top as Verdict["ranked"][number];
+
+  it("takes the mandatory set from the locked config, adds T10 for a proposal, drops disabled trials", () => {
+    expect(mandatoryTrials(lock, row)).toEqual(["T1", "T2", "T3", "T4"]);
+    expect(mandatoryTrials(lock, { ...row, origin: "proposal" })).toEqual(["T1", "T2", "T3", "T4", "T10"]);
+    const causentra = lock.sections.causentra ?? {};
+    const trials = causentra.trials as Record<string, JsonValue>;
+    const disabled: ConfigLock = {
+      ...lock,
+      sections: { ...lock.sections, causentra: { ...causentra, trials: { ...trials, disabled: ["T2"] } } },
+    };
+    expect(mandatoryTrials(disabled, row)).toEqual(["T1", "T3", "T4"]);
+  });
+
+  it("falls back to all trials when the run's locked config does not load", async () => {
+    stubGateway({
+      [`/runs/${CONFIRMED}/config-lock`]: new Raw(
+        () =>
+          new Response(JSON.stringify({ error: { code: "run_not_found", message: "no route" } }), {
+            status: 404,
+          }),
+      ),
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    const b = await banner();
+    expect(await b.findByText(/^6 of 8 trials passed for payment \(all trials run/)).toBeTruthy();
+  });
+
+  it("states AI off and the case's sources", async () => {
+    stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const ai = within(await screen.findByRole("region", { name: "AI provenance" }));
+    expect(
+      await ai.findByText("AI off: no model ran; every candidate comes from the statistical slate."),
+    ).toBeTruthy();
+    const telemetry = within(screen.getByRole("region", { name: "Telemetry" }));
+    expect(await telemetry.findByText("system other")).toBeTruthy();
+    expect(telemetry.getAllByRole("listitem")).toHaveLength(4);
+    expect(telemetry.queryByText(/missing/)).toBeNull();
+  });
+
+  // Handmade from the CONFIRMED fixture: an AI replay run with a proposal candidate and a rejection.
+  it("shows the model, GGUF hash, cassette replay, proposal candidates and rejected proposals", async () => {
+    const [r1, ...rest] = confirmedVerdict.ranked;
+    if (r1 === undefined) throw new Error("fixture has no ranked rows");
+    stubGateway({
+      [`/runs/${CONFIRMED}`]: { ...confirmedStatus, ai_mode: "replay" },
+      [`/runs/${CONFIRMED}/run-manifest`]: {
+        ...confirmedRunManifest,
+        ai: {
+          mode: "replay",
+          provider: "ollama",
+          model: "qwen3.5:9b",
+          gguf_sha256: "a".repeat(64),
+          cassette_sha256: "b".repeat(64),
+          prompt_sha256: null,
+          schema_sha256: null,
+        },
+      },
+      [`/runs/${CONFIRMED}/verdict`]: {
+        ...confirmedVerdict,
+        ranked: [{ ...r1, origin: "proposal" }, ...rest],
+        proposals_accepted: ["P1"],
+        proposals_rejected: [{ proposal_id: "P2", reason: "claim_false" }],
+      },
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    const ai = within(await screen.findByRole("region", { name: "AI provenance" }));
+    expect(await ai.findByText(/^Replayed from cassette/)).toBeTruthy();
+    expect(ai.getByText("qwen3.5:9b")).toBeTruthy();
+    expect(ai.getAllByTitle("a".repeat(64))[0]?.textContent).toBe(`${"a".repeat(12)}…`);
+    expect(ai.getByText("P2").parentElement?.textContent).toBe("P2: claim_false");
+    expect(ai.getByText("payment")).toBeTruthy();
+    const b = await banner();
+    expect(
+      await b.findByText("4 of 5 mandatory trials passed for payment (T1, T2, T3, T4, T10)"),
+    ).toBeTruthy();
+  });
+
+  it("never shows the alert hint of the case manifest", async () => {
+    stubGateway({
+      "/cases/synth/067c1ba0c360": { ...caseFixture, t_alert_hint_ns: 1767226920000000000 },
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    await screen.findByText("system other");
+    expect(document.body.textContent).not.toContain("1767226920000000000");
   });
 });

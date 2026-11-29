@@ -233,8 +233,8 @@ class JobRunner:
             if report.is_file():
                 try:
                     detail = report_detail(json.loads(report.read_bytes()))
-                except ValueError as exc:
-                    error = f"unreadable replay report: {exc}"
+                except (OSError, ValueError) as exc:  # a bad report must not strand the job
+                    error = error or f"unreadable replay report: {exc}"
             detail["card_diff"] = card_diff(receipt.parent / _CARD, kept / _CARD)
         with self._lock:
             job.state, job.exit_code, job.error = ("done" if code is not None else "failed"), code, error

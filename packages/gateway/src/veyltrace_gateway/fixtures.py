@@ -6,12 +6,15 @@ the same way every time, with no dataset, no run and no model. This app serves t
 the console's unit tests already use, so the browser sees exactly what the tests see.
 
 What it serves, read-only and from memory: health, datasets, the case page and run list of each
-dataset with a `cases-<dataset>.json` / `runs-<dataset>.json`, and per run folder (one
-`status.json` each) the run status, `verdict`, `card`, `alert` and `evidence` (paged and filtered
-like the real route) with single atoms. `POST /runs` answers 200 with a fixture run of that
-dataset, case and AI mode, and 409 `fixtures_read_only` otherwise. Every other run artifact is
-404 `artifact_missing`; replay and live routes do not exist here. No job runner, no OTLP
-receiver, no writes anywhere.
+dataset with a `cases-<dataset>.json` / `runs-<dataset>.json`, a case manifest per folder with a
+`case.json`, and per run folder (one `status.json` each) the run status, every artifact file the
+folder holds (`ARTIFACTS`: verdict, card, alert, graph, onsets, changes, receipt, run manifest,
+config lock, proposals, agent trace and a recorded `GET /replay`), the series it holds
+(`series-<service>-<signal>.json`) and `evidence` (paged and filtered like the real route) with
+single atoms. `POST /runs` answers 200 with a fixture run of that dataset, case and AI mode, and
+409 `fixtures_read_only` otherwise. A run artifact the folder lacks is 404 `artifact_missing`;
+`POST /replay` and the live routes do not exist here. No job runner, no OTLP receiver, no writes
+anywhere.
 
 Every file is checked at start-up against the generated contract models and the API envelopes,
 so a fixture that drifted from the contracts stops start-up (exit 4) instead of reaching the
@@ -28,23 +31,63 @@ from typing import Annotated, Any, Final, cast
 
 from fastapi import APIRouter, FastAPI, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from veyltrace_contracts.models import Alert, Card, EvidenceRow, Verdict
+from veyltrace_contracts.models import (
+    Alert,
+    Card,
+    CaseManifest,
+    ChangesRow,
+    ConfigLock,
+    EvidenceRow,
+    Onsets,
+    Proposals,
+    Receipt,
+    RunManifest,
+    SignalCubeSeriesRow,
+    Verdict,
+)
 from veyltrace_core.config import load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.ids import is_atom_id, is_run_id
 from veyltrace_core.pipeline import code_commit
 from veyltrace_gateway import __version__
-from veyltrace_gateway.api_models import CasePage, DatasetSummary, EvidencePage, Health, RunRequest, RunStatus
+from veyltrace_gateway.api_models import (
+    AgentTrace,
+    CasePage,
+    DatasetSummary,
+    EvidencePage,
+    GraphView,
+    Health,
+    ReplayReport,
+    RunRequest,
+    RunStatus,
+)
 from veyltrace_gateway.app import API_PREFIX, ERRORS, HEALTH_PATH, LLM_SECTION, add_guards, build_health
 from veyltrace_gateway.errors import ApiError
 from veyltrace_gateway.settings import GatewaySettings
 
 __all__ = ["FixtureStore", "create_fixture_app", "load_fixtures"]
 
-#: Run artifacts a fixture folder may hold: file stem -> contract model.
-ARTIFACTS: Final[Mapping[str, type[BaseModel]]] = {"alert": Alert, "card": Card, "verdict": Verdict}
+#: Run artifacts a fixture folder may hold: file stem (= route segment) -> the body's type, the
+#: contract model or API envelope the real route answers with (06 §3.2).
+ARTIFACTS: Final[Mapping[str, Any]] = {
+    "agent-trace": AgentTrace,
+    "alert": Alert,
+    "card": Card,
+    "changes": list[ChangesRow],
+    "config-lock": ConfigLock,
+    "graph": GraphView,
+    "onsets": Onsets,
+    "proposals": Proposals,
+    "receipt": Receipt,
+    "replay": ReplayReport,
+    "run-manifest": RunManifest,
+    "verdict": Verdict,
+}
+_SERIES: Final = list[SignalCubeSeriesRow]
+_SERIES_PREFIX: Final = "series-"
+CASE: Final = "case.json"
 STATUS: Final = "status.json"
 EVIDENCE: Final = "evidence.json"
 DATASETS: Final = "datasets.json"
@@ -56,7 +99,9 @@ _RUNS: Final = "runs-{}.json"
 class FixtureRun:
     status: RunStatus
     artifacts: dict[str, Any] = field(default_factory=lambda: {})  # route segment -> JSON body
+    series: dict[tuple[str, str], Any] = field(default_factory=lambda: {})  # (service, signal) -> body
     evidence: list[EvidenceRow] | None = None
+    case: CaseManifest | None = None
 
 
 @dataclass
@@ -76,11 +121,13 @@ def _json(path: Path) -> Any:
         raise ConfigError(f"fixture {path}: {exc}") from exc
 
 
-def _valid[M: BaseModel](model: type[M], value: Any, path: Path) -> M:
+def _valid(model: Any, value: Any, path: Path) -> Any:
+    """`value` checked against `model` (a contract model, API envelope or `list[...]` of one)."""
     try:
-        return model.model_validate(value)
+        return TypeAdapter(model).validate_python(value)
     except ValidationError as exc:
-        raise ConfigError(f"fixture {path} is not a {model.__name__}: {exc}") from exc
+        name = model.__name__ if isinstance(model, type) else str(model)
+        raise ConfigError(f"fixture {path} is not a {name}: {exc}") from exc
 
 
 def _run(folder: Path) -> FixtureRun:
@@ -91,6 +138,14 @@ def _run(folder: Path) -> FixtureRun:
             body = _json(path)
             _valid(model, body, path)
             run.artifacts[stem] = body
+    for path in sorted(folder.glob(f"{_SERIES_PREFIX}*.json")):
+        rows = _valid(_SERIES, body := _json(path), path)
+        keys = {(r.service, r.signal) for r in rows}
+        if len(keys) != 1:
+            raise ConfigError(f"fixture {path} must hold one service's one signal, got {sorted(keys)}")
+        run.series[keys.pop()] = body
+    if (folder / CASE).is_file():
+        run.case = _valid(CaseManifest, _json(folder / CASE), folder / CASE)
     if (folder / EVIDENCE).is_file():
         page = _valid(EvidencePage, _json(folder / EVIDENCE), folder / EVIDENCE)
         run.evidence = page.items
@@ -151,6 +206,13 @@ def fixture_router(settings: GatewaySettings, store: FixtureStore) -> APIRouter:
         items = page.items[offset : offset + limit]
         return CasePage(items=items, total=len(page.items), limit=limit, offset=offset)
 
+    @router.get("/cases/{dataset}/{case_id}", response_model=CaseManifest)
+    def get_case(dataset: str, case_id: str) -> CaseManifest:
+        for run in store.by_id.values():
+            if run.case is not None and (run.case.dataset, run.case.case_id) == (dataset, case_id):
+                return run.case
+        raise ApiError(404, "case_not_found", f"no fixture case {dataset}/{case_id}")
+
     @router.get("/runs", response_model=list[RunStatus])
     def list_runs(dataset: str | None = None, case_id: str | None = None) -> list[RunStatus]:
         if dataset is not None and dataset not in store.runs:
@@ -193,6 +255,19 @@ def fixture_router(settings: GatewaySettings, store: FixtureStore) -> APIRouter:
         if found is None:
             raise ApiError(404, "atom_not_found", f"this fixture run has no atom {atom_id!r}")
         return found
+
+    @router.get("/runs/{run_id}/series")
+    def get_series(run_id: str, service: str | None = None, signal: str | None = None) -> JSONResponse:
+        run = _found(store, run_id)
+        rows = [
+            row
+            for (svc, sig), body in sorted(run.series.items())
+            if service in (None, svc) and signal in (None, sig)
+            for row in cast(list[Any], body)
+        ]
+        if not rows and not run.series:
+            raise ApiError(404, "artifact_missing", "this fixture run has no series")
+        return JSONResponse(rows)
 
     @router.get("/runs/{run_id}/{artifact}")
     def get_artifact(run_id: str, artifact: str) -> JSONResponse:

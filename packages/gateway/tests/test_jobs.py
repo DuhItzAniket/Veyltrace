@@ -317,3 +317,42 @@ def test_a_real_replay_of_a_finished_run_reports_every_check(setup: tuple[Any, J
     assert report["first_divergence"] is None and report["card_diff"] is None
     card = report["card_hash"]
     assert card["expected"] == card["actual"] and card["expected"] is not None
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        '{"checks": [{"id": "R1", "ok": tr',  # truncated
+        "[1, 2]",  # not an object
+        json.dumps({"checks": [{"id": "R1"}], "env_drift": "x", "first_divergence": 3}),  # bad fields
+    ],
+)
+def test_a_malformed_replay_report_still_finishes_the_job(
+    setup: tuple[Any, JobRunner, Path], monkeypatch: pytest.MonkeyPatch, written: str
+) -> None:
+    """A report Causivra could not finish never strands the job in "running" (#679 s7 review)."""
+    app, runner, root = setup
+    rid = "0123456789abcded"
+    run_dir = root / "synth" / CASE / rid
+    run_dir.mkdir(parents=True)
+    (run_dir / "receipt.json").write_text("{}\n", encoding="utf-8")
+
+    def broken_replay(argv: list[str]) -> int:
+        Path(argv[argv.index("--report") + 1]).write_text(written, encoding="utf-8")
+        return 2
+
+    monkeypatch.setattr(plugins, "names", lambda group: ("replay",))
+    monkeypatch.setattr(plugins, "load_one", lambda group, name: broken_replay)
+    assert _call(app, "POST", f"/api/v1/runs/{rid}/replay")[0] == 202
+    job = runner.replay(rid)
+    assert job is not None and job.finished.wait(WAIT_S)
+    status, body = _call(app, "GET", f"/api/v1/runs/{rid}/replay")
+    report = json.loads(body)
+    assert (status, report["state"], report["exit_code"], report["meaning"]) == (
+        200,
+        "done",
+        2,
+        "hash_mismatch",
+    )
+    assert (report["checks"], report["env_drift"], report["first_divergence"]) == ([], [], None)
+    assert report["error"] is not None and report["error"].startswith("unreadable replay report")

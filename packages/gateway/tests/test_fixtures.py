@@ -18,7 +18,7 @@ from veyltrace_gateway.settings import load_settings
 
 CONFIG = repo_root() / "config"
 FIXTURES = repo_root() / "console" / "src" / "fixtures"
-CONFIRMED, NO_FAULT = "72d3d6973cb2c78b", "cbc71a0d761a51e3"  # console/src/fixtures/README.md
+CONFIRMED, NO_FAULT = "30900e236dd01848", "6b03f0a625e826b4"  # console/src/fixtures/README.md
 
 
 def _call(app: Any, method: str, url: str, body: object | None = None) -> tuple[int, Any]:
@@ -121,3 +121,30 @@ def test_the_cli_flag_defaults_to_the_configured_directory() -> None:
     assert cli._parse(["--fixtures", "x"]).fixtures == "x"  # pyright: ignore[reportPrivateUsage]
     assert cli._parse([]).fixtures is None  # pyright: ignore[reportPrivateUsage]
     assert load_settings(CONFIG).fixtures_dir == "console/src/fixtures"
+
+
+def test_the_run_view_artifacts_are_served_as_captured(app: Any) -> None:
+    """Every artifact the console's run view reads (sections a-i) answers from its fixture file."""
+    for name in ("graph", "onsets", "changes", "receipt", "run-manifest", "config-lock"):
+        assert _call(app, "GET", f"/api/v1/runs/{CONFIRMED}/{name}") == (
+            200,
+            _file("synth-confirmed", f"{name}.json"),
+        )
+    ai = _file("synth-ai-record", "status.json")["run_id"]
+    for name in ("proposals", "agent-trace", "replay"):
+        assert _call(app, "GET", f"/api/v1/runs/{ai}/{name}") == (
+            200,
+            _file("synth-ai-record", f"{name}.json"),
+        )
+    series = _file("synth-confirmed", "series-frontend-latency_p99.json")
+    assert _call(app, "GET", f"/api/v1/runs/{CONFIRMED}/series?service=frontend&signal=latency_p99") == (
+        200,
+        series,
+    )
+    assert _call(app, "GET", f"/api/v1/runs/{CONFIRMED}/series?service=nope")[1] == []
+    assert _call(app, "GET", f"/api/v1/runs/{NO_FAULT}/series")[1]["error"]["code"] == "artifact_missing"
+    assert _call(app, "GET", "/api/v1/cases/synth/067c1ba0c360") == (
+        200,
+        _file("synth-confirmed", "case.json"),
+    )
+    assert _call(app, "GET", "/api/v1/cases/synth/000000000000")[1]["error"]["code"] == "case_not_found"
