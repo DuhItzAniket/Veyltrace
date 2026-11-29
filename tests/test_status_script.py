@@ -4,6 +4,7 @@ these pin the matching rules and the bottom-first stack order on hand-made input
 from __future__ import annotations
 
 import importlib.util
+import io
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -124,3 +125,12 @@ def test_a_merged_pr_that_is_part_of_the_issue_counts_as_progress() -> None:
     issue = {"number": 28, "title": "R-11 Bench", "state": "OPEN", "url": "u"}
     assert status.issue_state(issue, set()) == status.TODO
     assert status.issue_state(issue, refs) == status.DOING
+
+
+def test_stdout_report_is_utf8_on_a_cp1252_console(monkeypatch: Any) -> None:
+    """MISS-08: on a Windows console (cp1252) the report's emoji made `--out -` crash."""
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+    status.write_stdout("✅ done → next\n")
+    assert raw.getvalue() == "✅ done → next\n".encode()
