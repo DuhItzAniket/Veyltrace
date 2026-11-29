@@ -101,10 +101,12 @@ SPEC_ENGINE_DEPS["bench"] = ("veyltrace-causentra", "veyltrace-infralume")
 # the gateway passes it to create_otlp_app instead of the test stub (X-10, #43; G2 in docs/06-live-demo.md).
 # 06 §3.2, §7: the /health probe uses veyltrace_llm's settings, localhost guard and transport (no
 # prompt). 06 §3.4: the alert watcher calls Anomara's public detect_alert on the buffer, and
-# /live/series shows Anomara's entry SLIs with Causalith's shared entry rule (#679).
+# /live/series shows Anomara's entry SLIs with Causalith's shared entry rule (#679). 06 §4: the MCP
+# verify_hypothesis tool checks a caller's claims with FaultLoom's public validate (X-12, #679).
 SPEC_ENGINE_DEPS["gateway"] = (
     "veyltrace-anomara",
     "veyltrace-causalith",
+    "veyltrace-faultloom",
     "veyltrace-infralume",
     "veyltrace-llm",
 )

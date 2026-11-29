@@ -23,6 +23,11 @@ license = "Apache-2.0"
 # the OpenTelemetry Python SDK the workspace already resolves (opentelemetry-api 1.45.2, through
 # fastapi), against the "invalid protobuf" version-skew failure (stack_and_market §A1); OTLP's
 # protobuf wire format is stable, so the lab Collector (contrib 0.164.0) sends what it decodes.
+# mcp: the official MCP Python SDK behind `python -m veyltrace_gateway.mcp` (02 §8 API row; 06 §4,
+# X-12), pinned exactly like opentelemetry-proto, because its 2.x API changes between minors (the
+# server object was renamed in 2.0); 2.3.0 is the release of 2026-10-02. veyltrace-faultloom: its
+# public `validate` and `read_domain`, so verify_hypothesis refuses a claim with FaultLoom's own
+# rules before any run (06 §4, engines/06 §3.5); the claim pass itself runs inside run_case.
 # Minimums otherwise; uv.lock pins.
 dependencies = [
     "veyltrace-core",
@@ -31,12 +36,14 @@ dependencies = [
     "veyltrace-llm",
     "veyltrace-anomara",
     "veyltrace-causalith",
+    "veyltrace-faultloom",
     "opentelemetry-proto==1.45.2",
     "fastapi>=0.162.2",
     "uvicorn>=0.54.0",
     "pydantic>=2.9",
     "pyarrow>=17",
     "segno>=1.6",
+    "mcp==2.3.0",
 ]
 
 [tool.uv.sources]
@@ -46,6 +53,7 @@ veyltrace-infralume = { workspace = true }
 veyltrace-llm = { workspace = true }
 veyltrace-anomara = { workspace = true }
 veyltrace-causalith = { workspace = true }
+veyltrace-faultloom = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/veyltrace_gateway"]
@@ -70,9 +78,14 @@ packages = ["src/veyltrace_gateway"]
 # Anomara's public detect_alert on the buffer, and /live/series shows Anomara's entry-service SLIs
 # with Causalith's shared entry rule (watcher.py, live_series.py; 06 §3.4). Display and trigger
 # only: no run reads them from the gateway. numpy: the span-rate count of /live/series.
+# mcp and anyio: the MCP server (veyltrace_gateway.mcp; 06 §4) and the worker thread its tools wait
+# in (anyio ships with the SDK and starlette). veyltrace_faultloom.validation: FaultLoom's public
+# validate and read_domain, which verify_hypothesis checks a caller's claims with (06 §4).
 allow = [
+    "anyio",
     "fastapi",
     "google.protobuf",
+    "mcp",
     "numpy",
     "opentelemetry.proto",
     "pyarrow",
@@ -84,5 +97,6 @@ allow = [
     "veyltrace_anomara.settings",
     "veyltrace_anomara.slis",
     "veyltrace_causalith.entry",
+    "veyltrace_faultloom.validation",
     "veyltrace_infralume.otlp",
 ]
