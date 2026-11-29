@@ -8,7 +8,7 @@ import make_plan
 import pytest
 from vlab.faults import CATALOG, NO_FAULT
 from vlab.plan import parse
-from vlab.plan_gen import ALWAYS_L2, DEFAULT_SERVICES, REPS, grid, night, plan_document, share
+from vlab.plan_gen import ALWAYS_L2, DEFAULT_SERVICES, REPS, X11_FAULTS, grid, night, plan_document, share
 
 
 def test_same_seed_same_grid_and_different_seed_different_order() -> None:
@@ -19,10 +19,10 @@ def test_same_seed_same_grid_and_different_seed_different_order() -> None:
 
 def test_grid_is_balanced_per_service_and_fault() -> None:
     cases = Counter((e["fault"], e.get("target")) for e in grid(1))
-    for fault in CATALOG.values():
-        targets = fault.targets if fault.fault_id == "F13" else DEFAULT_SERVICES
+    for fault_id in X11_FAULTS:
+        targets = CATALOG[fault_id].targets if fault_id == "F13" else DEFAULT_SERVICES
         for target in targets:
-            assert cases[(fault.fault_id, target)] == REPS
+            assert cases[(fault_id, target)] == REPS
     faults = sum(n for (f, _), n in cases.items() if f != NO_FAULT)
     assert 0.09 <= cases[(NO_FAULT, None)] / faults <= 0.11
 

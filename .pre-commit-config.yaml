@@ -2,7 +2,8 @@
 #   uv run pre-commit install
 # Never bypass with --no-verify (AGENTS §4.7).
 # Fixtures and generated contract code are byte-exact artefacts: no fixer may touch them (03 §1).
-exclude: '(^|/)fixtures/|^contracts/generated/'
+# So are vendored upstream files, which lab/up.py checks against SHA256SUMS (05 §4).
+exclude: '(^|/)fixtures/|^contracts/generated/|^lab/otel/upstream/'
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -11,6 +12,9 @@ repos:
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: check-yaml
+        # Compose's !reset / !override merge tags; `docker compose config` and
+        # lab/tests/test_otel_profile.py parse this file instead.
+        exclude: '^lab/otel/compose\.veyllab\.yaml$'
       - id: check-json
 
   # ruff runs from the workspace venv, so the hook uses exactly the version pinned in uv.lock

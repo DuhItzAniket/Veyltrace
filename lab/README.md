@@ -3,14 +3,28 @@
 A fault-injection testbed that fits one 16 GB Windows laptop (Docker Desktop + WSL2), used for the live demo and to collect the VeylLab dataset.
 
 - Profiles: `ob` (Online Boutique v0.10.7 on kind, Chaos Mesh 2.8.7, OTel Collector contrib v0.164.0) and `otel` (OpenTelemetry Demo 3.1.0 on Compose). Never both at once.
-- Fault catalog F01–F16: CPU, memory, disk, network delay and loss, pod kill, container restart, pod failure, error injection, exceptions via flags, config regression, bad deploy, dependency slowdown, no-fault, multi-fault, benign noise; decoy changes.
-- Per case: reset, 3 min warm-up, 10 min baseline, 10 min fault, 2 min recovery (≈ 25 min); kept only if user-facing latency or errors moved.
+- Fault catalog F01–F16 (`vlab/faults.py`; 05 §6). On `ob`:
+  - CPU, memory and disk;
+  - network delay and loss;
+  - pod kill, container restart and pod failure;
+  - HTTP error injection;
+  - config regression (CPU cut or Service port);
+  - bad deploy (locally built image variants in `ob/variants/`);
+  - dependency slowdown (delay or CPU stress on redis).
+- Plan features: no-fault controls, multi-fault cases (`roots`), benign load spikes (`noise`) and decoy changes (`decoy`).
+- `otel` profile: `up.py --profile otel` starts the demo's core services from files vendored at tag 3.1.0 (`otel/upstream/`), with the overlay `otel/compose.veyllab.yaml` (images by digest, only the frontend on 127.0.0.1:8080, browser users off) and a Collector layer `otel/collector-extras.yaml` that writes the same spool files as `ob`. Checked live once on 2026-11-29. Its faults are not built yet, so plans accept only `ob`; exceptions via flags (F10) wait for them. `vlab/flags.py` already labels such cases.
+- Status: the faults added for v1.0 have not run on a live cluster yet. `plans/v1-catalog.yaml` is their first live check (ADR 20261129-ak-lab-catalog-completion).
+- Campaign setup builds the plan's image variants and measures a reference p95 per load profile.
+- Per case: reset (every 10th case recreates the namespace), 3 min warm-up, a ≈ 30 s baseline check against the reference p95, 10 min baseline, 10 min fault, 2 min recovery (≈ 25 min). A case is kept only if user-facing latency or errors moved.
 - Spec and setup (`.wslconfig`, memory budget, capture format, release plan): [docs/05-fault-lab-and-dataset.md](../docs/05-fault-lab-and-dataset.md)
 
 ```sh
 uv run python lab/up.py --profile ob
+uv run python lab/up.py --profile otel          # or --down; never together with ob
 uv run python lab/campaign.py --plan lab/plans/<plan>.yaml --dry-run
+uv run python lab/make_plan.py --seed <s> --laptop <n> --night <k> [--grid full]
 uv run python lab/package.py --dataset veyllab-ob --captures lab/captures/<capture_id>
+uv run python lab/release.py --dataset veyllab-ob   # local release draft in lab/captures/release/
 ```
 
-Captures and answer keys stay in `lab/captures/` (git-ignored).
+Captures, answer keys and release builds stay in `lab/captures/` (git-ignored). `lab/release.py` builds the VeylLab layout (Parquet per case, separate answer keys, Croissant, datasheet, NOTICE) and never uploads; below 120 validated cases the build is marked a draft (05 §10, §12).

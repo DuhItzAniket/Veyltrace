@@ -104,6 +104,40 @@ def cpu_limits(pins: Mapping[str, Any], field: str = "limits") -> dict[str, str]
     return limits
 
 
+def _manifest_docs(pins: Mapping[str, Any]) -> list[dict[str, Any]]:
+    path = manifest_path(pins)
+    if not path.is_file():
+        return []
+    with path.open(encoding="utf-8") as fh:
+        return [doc for doc in yaml.safe_load_all(fh) if isinstance(doc, dict)]
+
+
+def service_target_ports(pins: Mapping[str, Any]) -> dict[str, int]:
+    """targetPort of each Service in the vendored OB manifest ({} if absent). F11's target-port
+    variant breaks the one named after its target and restores exactly this value."""
+    ports: dict[str, int] = {}
+    for doc in _manifest_docs(pins):
+        if doc.get("kind") == "Service":
+            (port,) = doc["spec"]["ports"]  # every OB Service exposes one port
+            ports[str(doc["metadata"]["name"])] = int(port["targetPort"])
+    return ports
+
+
+def vendored_images(pins: Mapping[str, Any]) -> dict[str, str]:
+    """``name@digest`` of each Deployment's first container as the overlay deploys it ({} if the
+    manifest is absent). F12 builds its variant on this image and reverts to it."""
+    with (OB_DIR / "overlay" / "kustomization.yaml").open(encoding="utf-8") as fh:
+        digests = {str(i["name"]): str(i["digest"]) for i in yaml.safe_load(fh).get("images", [])}
+    images: dict[str, str] = {}
+    for doc in _manifest_docs(pins):
+        if doc.get("kind") == "Deployment":
+            ref = str(doc["spec"]["template"]["spec"]["containers"][0]["image"])
+            name = ref.rsplit(":", 1)[0] if ":" in ref.rsplit("/", 1)[-1] else ref
+            if name in digests:
+                images[str(doc["metadata"]["name"])] = f"{name}@{digests[name]}"
+    return images
+
+
 #: The Collector manifest `lab/up.py` applies; capture campaigns always use it unchanged.
 COLLECTOR_FILE = OB_DIR / "collector.yaml"
 #: The live-mode exporter to the gateway's OTLP receiver (06 §3.3); 0.164.0 names the otlphttp

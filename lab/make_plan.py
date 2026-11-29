@@ -5,6 +5,8 @@
     uv run python lab/campaign.py --plan lab/captures/night-1.yaml
 
 Every laptop runs this with the same seed and its own ``--laptop`` number, so shares never overlap.
+``--grid x11`` (default) is the frozen X-11 grid; ``--grid full`` adds the faults, variants, F15
+multi-fault cases, F16 noise and decoys completed for v1.0 (05 §6), for v1.1 collection.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from pathlib import Path
 
 import yaml
 from vlab.plan import parse
-from vlab.plan_gen import PER_NIGHT, grid, night, plan_document, share
+from vlab.plan_gen import GRIDS, PER_NIGHT, grid, night, plan_document, share
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -27,9 +29,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--laptop", type=int, required=True, help="this laptop's number, 1..laptops")
     ap.add_argument("--night", type=int, required=True, help="1-based")
     ap.add_argument("--per-night", type=int, default=PER_NIGHT)
+    ap.add_argument("--grid", choices=GRIDS, default=GRIDS[0], help="x11 (frozen) or full (v1.1)")
     ap.add_argument("--out", type=Path, help="default: print to stdout")
     args = ap.parse_args(argv)
-    full = grid(args.seed)
+    full = grid(args.seed, name=args.grid)
     mine = share(full, laptops=args.laptops, laptop=args.laptop)
     entries = night(mine, night=args.night, per_night=args.per_night)
     if not entries:
@@ -48,7 +51,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     faults = Counter(e["fault"] for e in entries)
     nights = -(-len(mine) // args.per_night)
     print(
-        f"make_plan: grid {len(full)} cases; laptop {args.laptop}/{args.laptops} has {len(mine)} "
+        f"make_plan: grid {args.grid} {len(full)} cases; laptop {args.laptop}/{args.laptops} has {len(mine)} "
         f"({nights} nights); night {args.night}: {len(entries)} cases {dict(sorted(faults.items()))}",
         file=sys.stderr,
     )
