@@ -1,6 +1,6 @@
 {
   "name": "veyltrace-console",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Veyltrace console: React + TypeScript UI over the local gateway API (docs/06-gateway-and-console.md §5).",
   "license": "Apache-2.0",
