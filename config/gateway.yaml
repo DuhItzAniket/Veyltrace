@@ -9,10 +9,13 @@ api:
   # and a paired bearer token (`python -m veyltrace_gateway pair`); without a token it exits 4.
   host: "127.0.0.1"
   port: 8000
-  # Origins allowed by CORS (06 §3.6): the Vite dev server, and the Tauri 2 webview of the phone
-  # app calling a remote gateway (tauri://localhost on macOS/iOS, http(s)://tauri.localhost on
-  # Windows/Android). The built console and the desktop app are served same-origin and need none.
-  cors_origins: ["http://127.0.0.1:5173", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
+  # Origins allowed by CORS, and by the Origin guard on POSTs (06 §3.6): the Vite dev server. The
+  # built console and the desktop app are served same-origin and need none.
+  cors_origins: ["http://127.0.0.1:5173"]
+  # The Tauri 2 webview origins of the phone app calling a remote gateway (tauri://localhost on
+  # macOS/iOS, http(s)://tauri.localhost on Windows/Android). Every Tauri 2 app on a machine shares
+  # them, so they are added to cors_origins only while the bearer token is on (06 §3.6; a priori).
+  app_origins: ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
   # The built console (pnpm -C console build), served same-origin at / with an SPA fallback
   # (06 §3.6). Relative to the parent of the config directory (the repo root in a checkout);
   # --console-dist overrides it; null serves no console. A missing directory serves a 404 page.

@@ -18,7 +18,7 @@ Fixes go into the next release. There are no backports.
 - **Pairing rotates.** Each `pair` replaces the token, and every device paired before must pair again. To revoke all devices, pair once more and do not share the new token.
 - **Where the token goes.** Clients send it only in the `Authorization: Bearer` header. It never goes in a URL, and the gateway never logs it. The console keeps it in that device's browser or webview storage (localStorage).
 - **What it is not.** There are no accounts, roles or tenants. Anyone who holds the token has full access to the API: they can read every run and start runs and replays.
-- **Exempt routes.** `GET /api/v1/health` and the console's static files need no token, so a client can check a gateway before pairing. They hold no run data.
+- **Exempt routes.** `GET /api/v1/health` and the console's static files need no token, so a client can check a gateway before pairing. They hold no run data. Everything else, `/openapi.json` included, needs the token while auth is on.
 
 ## When the token is required
 
@@ -34,8 +34,9 @@ When the token is required and no token is paired, the gateway refuses to start 
 
 - Both listeners, the API and the OTLP receiver, bind `127.0.0.1` by default. The desktop app binds the same way unless you turn on Engine > Listen on the local network.
 - On loopback, a request whose `Host` header is not in `api.allowed_hosts` gets 400. This blocks DNS-rebinding attacks from web pages.
-- CORS allows only the origins in `api.cors_origins`: the Vite dev server and the app webviews.
-- **The OTLP receiver has no authentication.** Keep `live.otlp_host` on loopback.
+- CORS allows only the origins in `api.cors_origins` (the Vite dev server) and, while the token is on, the phone app's webview origins in `api.app_origins`. Every Tauri 2 app shares those origins, so a gateway without a token does not trust them.
+- A POST (or any request other than GET, HEAD and OPTIONS) that a browser sends from another site gets 403. CORS alone would only hide the answer, so without this check any web page could start runs or replays on a loopback gateway that has no token.
+- **The OTLP receiver has no authentication.** It binds loopback only: a non-loopback `live.otlp_host` is refused (exit 4), even with `--allow-lan`. Forward remote telemetry through an OpenTelemetry Collector on the same machine.
 - **The MCP server's streamable HTTP transport has no authentication.** It accepts only loopback host names; its default transport is stdio.
 
 ## Using the gateway from another device

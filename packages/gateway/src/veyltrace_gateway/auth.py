@@ -8,10 +8,17 @@ multi-tenant auth that 02 §11 leaves out of v1.0.
   only its SHA-256 is kept, at `${VEYLTRACE_DATA}/gateway/token.sha256` (never in the repo or
   `runs/`). Requests are checked with `hmac.compare_digest` on the hashes.
 - `GET /api/v1/health` is exempt, so a client can probe the gateway before it is paired; the
-  console's static files are exempt too (they hold no run data).
+  console's static files are exempt too (they hold no run data). FastAPI's `/openapi.json` is
+  guarded like the API.
 - The Host-header allowlist applies while the bind is loopback: CORS does not stop a page whose
   own name resolves to 127.0.0.1 (DNS rebinding), a Host check does. A request without a Host
   header is not a browser request and passes.
+- The Origin guard refuses a state-changing request (any method but GET, HEAD, OPTIONS) that a
+  browser sent from another site. CORS only stops a page from *reading* the answer: a no-cors
+  POST with no body or a text/plain body still reaches the route and would start a run or a
+  replay on a loopback gateway without a token. Browsers always send `Origin` on such a POST, so
+  one that is neither this origin nor in the CORS list (or `Sec-Fetch-Site: cross-site` without an
+  allowed `Origin`) is refused; requests without either header (curl, the CLI, MCP clients) pass.
 """
 
 from __future__ import annotations
@@ -34,6 +41,7 @@ __all__ = [
     "TOKEN_FILE",
     "BearerAuth",
     "HostAllowlist",
+    "OriginGuard",
     "load_token_sha256",
     "mint_token",
     "resolve_token",
@@ -165,15 +173,70 @@ class HostAllowlist:
         await self._app(scope, receive, send)
 
 
+#: Methods that never change state (RFC 9110 §9.2.1 safe methods); everything else is guarded.
+_SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _netloc(origin: str) -> str | None:
+    """`scheme://host[:port]` of an Origin header -> `host[:port]` lower case; None if malformed."""
+    scheme, sep, rest = origin.partition("://")
+    if not sep or not scheme or not rest or "/" in rest:
+        return None
+    return rest.lower()
+
+
+class OriginGuard:
+    """Refuse (403 `cross_origin`) a state-changing request that a browser sent from another site.
+
+    Same origin means the Origin's host and port equal the Host header (a TLS-terminating proxy
+    may change the scheme, so the scheme is not compared); `allowed` are the CORS origins.
+    """
+
+    def __init__(self, app: ASGIApp, *, allowed: tuple[str, ...]) -> None:
+        self._app, self._allowed = app, frozenset(o.lower().rstrip("/") for o in allowed)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        unsafe = scope["type"] == "http" and str(scope.get("method", "")).upper() not in _SAFE_METHODS
+        if unsafe and not self._permitted(scope):
+            await _send_error(
+                send, 403, "cross_origin",
+                "a state-changing request from another site is refused (06 §3.6)", [],
+            )  # fmt: skip
+            return
+        await self._app(scope, receive, send)
+
+    def _permitted(self, scope: Scope) -> bool:
+        raw_origin = _header(scope, b"origin")
+        if raw_origin is None:
+            site = _header(scope, b"sec-fetch-site")
+            return site is None or site.strip().lower() != b"cross-site"
+        origin = raw_origin.decode("latin-1").strip().lower().rstrip("/")
+        if origin in self._allowed:
+            return True
+        host = _header(scope, b"host")
+        netloc = _netloc(origin)
+        return host is not None and netloc is not None and netloc == host.decode("latin-1").strip().lower()
+
+
 class BearerAuth:
-    """Require `Authorization: Bearer <token>` on `/api/...` except the exempt paths (401 otherwise).
+    """Require `Authorization: Bearer <token>` on `/api/...` except the exempt paths, and on the
+    paths in `also` (FastAPI's `/openapi.json`), with 401 otherwise.
 
     CORS preflights (OPTIONS) pass, because a browser never sends credentials on them; the CORS
     middleware outside this one answers them.
     """
 
-    def __init__(self, app: ASGIApp, *, token_sha256: str, prefix: str, exempt: frozenset[str]) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        token_sha256: str,
+        prefix: str,
+        exempt: frozenset[str],
+        also: frozenset[str] = frozenset(),
+    ) -> None:
         self._app, self._hash, self._prefix, self._exempt = app, token_sha256, prefix, exempt
+        self._also = also
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and self._guarded(scope) and not self._authorized(scope):
@@ -188,7 +251,7 @@ class BearerAuth:
         path = str(scope.get("path", ""))
         if scope.get("method") == "OPTIONS" or path in self._exempt:
             return False
-        return path == self._prefix or path.startswith(self._prefix + "/")
+        return path == self._prefix or path.startswith(self._prefix + "/") or path in self._also
 
     def _authorized(self, scope: Scope) -> bool:
         raw = _header(scope, b"authorization")

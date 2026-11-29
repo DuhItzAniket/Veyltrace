@@ -131,16 +131,16 @@ The gateway and console read these artifacts for display only and never write th
 
 **Binding.**
 - Both listeners bind `127.0.0.1` by default.
-- A non-loopback `api.host` or `live.otlp_host` needs the explicit start flag `--allow-lan`. Without it, the CLI exits with a config error (exit 4) before it opens a socket.
+- A non-loopback `api.host` needs the explicit start flag `--allow-lan`. Without it, the CLI exits with a config error (exit 4) before it opens a socket.
 - A non-loopback API bind also needs a paired token (below). `--allow-lan` without one exits 4.
-- The OTLP receiver has no auth, so keep `live.otlp_host` on loopback (see the last bullet).
+- The OTLP receiver has no auth, so a non-loopback `live.otlp_host` exits 4 even with `--allow-lan`. Telemetry from other machines goes through an OpenTelemetry Collector on this machine that forwards to the loopback receiver.
 
 **Bearer token** (`veyltrace_gateway.auth`). One token per install, for a single user. It keeps other people on the network out; it is not the multi-tenant auth that [02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) leaves out.
 - `python -m veyltrace_gateway pair` mints the token with `secrets.token_urlsafe(32)` and stores only its SHA-256, in `${VEYLTRACE_DATA}/gateway/token.sha256` (never in the repo or `runs/`). A malformed file exits 4.
 - Pairing always rotates the token, because the old token cannot be shown again. Devices paired before must pair again.
 - The token is required whenever the API can be reached from another machine: on any non-loopback bind, and on a loopback bind whose `api.allowed_hosts` holds a name that is not loopback (one `tailscale serve` or a same-host reverse proxy forwards, below). Otherwise, on loopback, it is required only with `api.auth_required: true`. In every case a missing token exits 4.
 - While auth is on, every `/api/...` request needs `Authorization: Bearer <token>`. Requests are checked with `hmac.compare_digest` on the hashes. A missing or wrong token gets 401 `unauthorized` with `WWW-Authenticate: Bearer`.
-- `GET /api/v1/health` is exempt, so a client can probe a gateway before pairing. The console's static files are exempt too, because they hold no run data. CORS preflights pass, since browsers send no credentials on them.
+- `GET /api/v1/health` is exempt, so a client can probe a gateway before pairing. The console's static files are exempt too, because they hold no run data. CORS preflights pass, since browsers send no credentials on them. FastAPI's `/openapi.json`, which sits outside `/api`, needs the token like the API.
 - `create_app` refuses settings that need auth when it gets no token, so no entry point can serve a LAN bind unauthenticated.
 - The token never goes in a URL, and it is never logged. Only `pair` prints it, on purpose.
 - The event streams (`/runs/{run_id}/events`, `/live/events`) are `/api` routes too, so with auth on they need the header. A browser `EventSource` cannot send headers, so the console must read these streams with `fetch` and a streamed response body (parsing `text/event-stream` itself and resending `Last-Event-ID` on reconnect), not with `EventSource`.
@@ -167,7 +167,8 @@ The gateway and console read these artifacts for display only and never write th
 - Self-signed certificates pinned by fingerprint are not supported: the webviews give no reliable way to pin them.
 
 **CORS.**
-- CORS allows only `api.cors_origins`: the Vite dev origin `http://127.0.0.1:5173` and the Tauri 2 webview origins of the phone app calling a remote gateway (`tauri://localhost` on macOS and iOS, `http://tauri.localhost` and `https://tauri.localhost` on Windows and Android).
+- CORS allows only `api.cors_origins` (the Vite dev origin `http://127.0.0.1:5173`) and, while the bearer token is on, `api.app_origins`: the Tauri 2 webview origins of the phone app calling a remote gateway (`tauri://localhost` on macOS and iOS, `http://tauri.localhost` and `https://tauri.localhost` on Windows and Android). Every Tauri 2 app shares these origins, so an open loopback gateway does not trust them.
+- **Origin guard** (`veyltrace_gateway.auth.OriginGuard`). CORS only stops a page from reading an answer: a cross-site no-cors POST with no body or a `text/plain` body still reaches the route. So every request other than GET, HEAD and OPTIONS whose `Origin` is neither this origin (its host and port equal the `Host` header) nor an allowed CORS origin, or that carries `Sec-Fetch-Site: cross-site` without an allowed `Origin`, gets 403 `cross_origin`. Requests without either header (curl, the CLI, MCP clients) pass. This stops a page on any site from starting runs, snapshots or replays on the default loopback gateway, which has no token.
 - Allowed methods are GET and POST, and allowed headers are `Authorization`, `Content-Type` and `Last-Event-ID` (not CORS-safelisted; the console sends it on every `/live/events` connect).
 - A 401 carries the CORS headers, so the console can read it.
 - The served console and the desktop app (which loads `http://127.0.0.1:<port>/`) are same-origin and need no CORS.
@@ -309,7 +310,8 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | Key | Default | Unit | Rationale |
 |---|---|---|---|
 | `api.host` / `api.port` | `127.0.0.1` / 8000 | — | loopback (§3.6) |
-| `api.cors_origins` | `[http://127.0.0.1:5173, tauri://localhost, http://tauri.localhost, https://tauri.localhost]` | — | Vite dev server; Tauri 2 phone webview origins (§3.6) |
+| `api.cors_origins` | `[http://127.0.0.1:5173]` | — | Vite dev server; also the origins the Origin guard accepts on POST (§3.6) |
+| `api.app_origins` | `[tauri://localhost, http://tauri.localhost, https://tauri.localhost]` | — | a priori; Tauri 2 phone webview origins, added to CORS only while the bearer token is on (§3.6) |
 | `api.console_dist` | `console/dist` | path | §3.6; relative to the config directory's parent; `--console-dist` overrides; `null` serves no console |
 | `api.allowed_hosts` | `[127.0.0.1, localhost, "[::1]"]` | — | a priori; Host-header allowlist while bound to loopback (DNS rebinding, §3.6); lower case, no port; a non-loopback (forwarded) name turns the bearer token on |
 | `api.auth_required` | `false` | bool | require the bearer token on loopback too; a non-loopback bind or a forwarded name in `api.allowed_hosts` always does (§3.6) |

@@ -33,7 +33,9 @@ Headers = list[tuple[bytes, bytes]]
 
 
 def _settings(**changes: Any) -> GatewaySettings:
-    return dataclasses.replace(load_settings(CONFIG), **{"console_dist": None, **changes})
+    return dataclasses.replace(
+        load_settings(CONFIG), **{"console_dist": None, "health_probe": False, **changes}
+    )
 
 
 async def _call(app: Any, method: str, path: str, headers: Headers) -> tuple[int, dict[bytes, bytes], bytes]:
@@ -185,9 +187,55 @@ def test_cors_preflight_allows_last_event_id(lan_app: Any) -> None:
     assert b"last-event-id" in allowed and b"authorization" in allowed
 
 
-def test_tauri_origins_are_allowed() -> None:
-    origins = load_settings(CONFIG).cors_origins
-    assert {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"} <= set(origins)
+def test_openapi_schema_needs_the_token_when_auth_is_on(lan_app: Any) -> None:
+    """Final review of #679: /openapi.json sits outside /api, so the prefix rule alone missed it."""
+    assert _request(lan_app, "/openapi.json")[0] == 401
+    assert _request(lan_app, "/openapi.json", [_bearer()])[0] == 200
+
+
+TAURI = {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"}
+
+
+def test_tauri_origins_are_allowed_only_while_the_token_is_on(tmp_path: Path, lan_app: Any) -> None:
+    """Final review of #679: every Tauri 2 app shares these origins, so an open loopback gateway
+    must not let another installed Tauri app read runs or start them."""
+    settings = load_settings(CONFIG)
+    assert set(settings.app_origins) >= TAURI and not TAURI & set(settings.cors_origins)
+    preflight = [(b"origin", b"tauri://localhost"), (b"access-control-request-method", b"GET")]
+    open_app = create_app(_settings(), config_dir=CONFIG, runs=tmp_path)
+    assert (
+        b"access-control-allow-origin" not in _request(open_app, "/api/v1/datasets", preflight, "OPTIONS")[1]
+    )
+    lan = _request(lan_app, "/api/v1/datasets", preflight, "OPTIONS")[1]
+    assert lan[b"access-control-allow-origin"] == b"tauri://localhost"
+
+
+HOST = (b"host", b"127.0.0.1:8000")
+
+
+@pytest.mark.parametrize(
+    ("headers", "refused"),
+    [
+        ([HOST, (b"origin", b"https://evil.example")], True),
+        ([HOST, (b"origin", b"null")], True),
+        ([HOST, (b"origin", b"tauri://localhost")], True),  # app origins need the token
+        ([HOST, (b"sec-fetch-site", b"cross-site")], True),
+        ([HOST, (b"origin", b"http://127.0.0.1:8000")], False),  # the served console
+        ([HOST, (b"origin", VITE.encode())], False),
+        ([HOST], False),  # curl, the CLI
+        ([HOST, (b"sec-fetch-site", b"same-origin")], False),
+    ],
+)
+def test_cross_site_posts_are_refused_on_an_open_gateway(
+    tmp_path: Path, headers: Headers, refused: bool
+) -> None:
+    """Final review of #679 (CSRF): a page on any site could POST /live/diagnose, /live/snapshot or
+    /runs/{id}/replay as a no-cors simple request; CORS only hides the answer."""
+    app = create_app(_settings(), config_dir=CONFIG, runs=tmp_path)
+    for path in ("/api/v1/live/diagnose", "/api/v1/live/snapshot", "/api/v1/runs/0123456789abcdef/replay"):
+        status, _, body = _request(app, path, [*headers, (b"content-type", b"text/plain")], "POST")
+        assert (status == 403 and b"cross_origin" in body) is refused, (path, status, body)
+    assert _request(app, "/api/v1/datasets", headers)[0] == 200  # reads stay CORS's job
 
 
 def test_loopback_without_auth_needs_no_token(tmp_path: Path) -> None:
@@ -435,7 +483,9 @@ def test_pair_warns_about_a_loopback_url(data_root: Path, capsys: pytest.Capture
     assert json.loads(captured.out)["url"] == "http://127.0.0.1:8000"
     assert "loopback" in captured.err and "--url" in captured.err and "--host" in captured.err
     assert pair.main(["--json", "--url", "https://box.tail1234.ts.net"]) == 0
-    assert capsys.readouterr().err == ""
+    # No warning; not `err == ""`, because a health-probe thread of an earlier test may log to
+    # stderr while this one runs (seen once in the #679 final review).
+    assert "loopback" not in capsys.readouterr().err
     assert pair.loopback_warning("http://[::1]:8101") is not None
     assert pair.loopback_warning("http://192.168.1.5:8101") is None
 

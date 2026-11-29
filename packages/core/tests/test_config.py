@@ -161,7 +161,7 @@ def test_relentra_investigate_keys_enter_the_lock_only_in_investigate_mode(cfg_d
     assert back.environment["relentra.investigate"]["budget"]["max_turns"] == 3
     sections = {name: dict(body) for name, body in json.loads(investigate.lock_bytes())["sections"].items()}
     sections["relentra"]["mode"] = "brief"
-    with pytest.raises(ConfigError, match="relentra.investigate enters the lock only"):
+    with pytest.raises(ConfigError, match=r"relentra\.investigate enters the lock only"):
         ResolvedConfig(sections=sections)
 
 

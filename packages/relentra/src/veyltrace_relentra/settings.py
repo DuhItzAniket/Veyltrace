@@ -216,7 +216,9 @@ def _positive(config: Mapping[str, Any], dotted: str) -> float:
 def _sql(config: Mapping[str, Any]) -> SqlLimits:
     memory = _get(config, "investigate.tools.sql.memory_limit")
     if not isinstance(memory, str) or not memory:
-        raise ConfigError(f"relentra.investigate.tools.sql.memory_limit must be a size such as '512MB', got {memory!r}")
+        raise ConfigError(
+            f"relentra.investigate.tools.sql.memory_limit must be a size such as '512MB', got {memory!r}"
+        )
     return SqlLimits(
         max_rows=_count(config, "investigate.tools.sql.max_rows"),
         max_cols=_count(config, "investigate.tools.sql.max_cols"),

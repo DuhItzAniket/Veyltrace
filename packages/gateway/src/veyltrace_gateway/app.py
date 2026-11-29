@@ -8,10 +8,11 @@ created, from config and the code commit; only `ai.reachable` (and so `status`) 
 refreshed in a background thread) and the live buffer. A request handler never calls an LLM,
 waits on the network or starts a run.
 
-Middleware, outermost first: the Host-header allowlist (loopback binds only), the console's static
-files, CORS, then the bearer token (when auth is on). So a rebinding page is refused before
-anything else, the console loads without a token, and a 401 still carries CORS headers the browser
-can read.
+Middleware, outermost first: the Host-header allowlist (loopback binds only), the Origin guard
+(state-changing requests from another site), the console's static files, CORS, then the bearer
+token (when auth is on). So a rebinding page is refused before anything else, a cross-site POST
+cannot start a run on an open loopback gateway, the console loads without a token, and a 401 still
+carries CORS headers the browser can read.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from veyltrace_core.errors import ConfigError
 from veyltrace_core.pipeline import code_commit, runs_root
 from veyltrace_gateway import __version__
 from veyltrace_gateway.api_models import ErrorBody, Health, HealthAI, HealthLive
-from veyltrace_gateway.auth import BearerAuth, HostAllowlist
+from veyltrace_gateway.auth import BearerAuth, HostAllowlist, OriginGuard
 from veyltrace_gateway.buffer import LiveBuffer
 from veyltrace_gateway.cases import case_router
 from veyltrace_gateway.errors import add_error_handlers
@@ -52,6 +53,7 @@ __all__ = [
     "add_guards",
     "build_health",
     "console_dist_path",
+    "cors_allowed",
     "create_app",
     "health_now",
     "repo_path",
@@ -64,7 +66,8 @@ LLM_SECTION: Final = "llm"
 #: 401 is the bearer-token refusal (§3.6), sent only while auth is on.
 ERRORS: Final[dict[int | str, dict[str, Any]]] = {c: {"model": ErrorBody} for c in (401, 404, 409, 422, 503)}
 #: Paths the console's static files never answer: the API and FastAPI's own schema route.
-_NOT_STATIC: Final = ("/api", "/openapi.json")
+_OPENAPI_PATH: Final = "/openapi.json"
+_NOT_STATIC: Final = ("/api", _OPENAPI_PATH)
 #: Last-Event-ID is not CORS-safelisted: the console resends it on every `/live/events` connect
 #: (`0` on the first, to list the session log), so a cross-origin console (phone app, Vite) needs it.
 _CORS_HEADERS: Final = ["Authorization", "Content-Type", "Last-Event-ID"]
@@ -124,11 +127,16 @@ def add_guards(
     # add_middleware wraps from the inside out: the last one added runs first (module docstring).
     if token_sha256 is not None:
         app.add_middleware(
-            BearerAuth, token_sha256=token_sha256, prefix="/api", exempt=frozenset({HEALTH_PATH})
+            BearerAuth,
+            token_sha256=token_sha256,
+            prefix="/api",
+            exempt=frozenset({HEALTH_PATH}),
+            also=frozenset({_OPENAPI_PATH}),
         )
+    origins = cors_allowed(settings, token_sha256)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=list(settings.cors_origins),
+        allow_origins=list(origins),
         allow_methods=["GET", "POST"],
         allow_headers=_CORS_HEADERS,
     )
@@ -136,9 +144,16 @@ def add_guards(
     if dist is not None:
         label = settings.console_dist or str(dist)
         app.add_middleware(ConsoleStatic, dist=dist, label=label, passthrough=_NOT_STATIC)
+    app.add_middleware(OriginGuard, allowed=origins)
     if is_loopback(settings.host):
         app.add_middleware(HostAllowlist, allowed=settings.allowed_hosts)
     add_error_handlers(app)
+
+
+def cors_allowed(settings: GatewaySettings, token_sha256: str | None) -> tuple[str, ...]:
+    """`api.cors_origins`, plus `api.app_origins` while the bearer token is on (06 §3.6)."""
+    extra = settings.app_origins if token_sha256 is not None else ()
+    return tuple(dict.fromkeys((*settings.cors_origins, *extra)))
 
 
 def create_app(

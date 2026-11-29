@@ -100,6 +100,9 @@ class GatewaySettings:
     host: str
     port: int
     cors_origins: tuple[str, ...]
+    #: Origins of the phone app's webview (Tauri 2), added to CORS only while the bearer token is on:
+    #: every Tauri 2 app shares them, so an open loopback gateway must not trust them (§3.6).
+    app_origins: tuple[str, ...]
     default_ai_mode: AIMode
     live_enabled: bool
     page_limit_max: int
@@ -155,6 +158,9 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         raise ConfigError(f"gateway.api.port must be an int in 1..{_MAX_PORT}, got {port!r}")
     if not isinstance(origins, list | tuple) or not all(isinstance(o, str) and o for o in origins):
         raise ConfigError(f"gateway.api.cors_origins must be a list of origins, got {origins!r}")
+    apps = _get(body, "api.app_origins")
+    if not isinstance(apps, list | tuple) or not all(isinstance(o, str) and o for o in apps):
+        raise ConfigError(f"gateway.api.app_origins must be a list of origins, got {apps!r}")
     if mode not in AI_MODES:
         raise ConfigError(f"gateway.jobs.default_ai_mode must be one of {AI_MODES}, got {mode!r}")
     if not isinstance(live, bool):
@@ -166,6 +172,7 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         host=host,
         port=port,
         cors_origins=tuple(cast(list[str], origins)),
+        app_origins=tuple(cast(list[str], apps)),
         default_ai_mode=cast(AIMode, mode),
         live_enabled=live,
         page_limit_max=limit_max,

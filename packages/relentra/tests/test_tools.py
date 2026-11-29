@@ -32,13 +32,17 @@ def run_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="module")
 def data(run_dir: Path) -> ToolData:
     return load_tool_data(
-        make_context("relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE})
+        make_context(
+            "relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE}
+        )
     )
 
 
 @pytest.fixture(scope="module")
 def limits(run_dir: Path) -> ToolLimits:
-    ctx = make_context("relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE})
+    ctx = make_context(
+        "relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE}
+    )
     return investigate_settings(ctx.config).tools
 
 

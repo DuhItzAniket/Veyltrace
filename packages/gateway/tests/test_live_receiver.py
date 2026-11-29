@@ -168,14 +168,16 @@ def test_health_reports_receiving_from_the_buffer() -> None:
     assert not _call(app, "/api/v1/health")[1]["live"]["receiving"]
 
 
-def test_cli_refuses_a_lan_otlp_listener_without_the_flag(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("flags", [[], ["--allow-lan"]])
+def test_cli_refuses_a_lan_otlp_listener_even_with_the_flag(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, flags: list[str]
 ) -> None:
+    """Final review of #679: the receiver has no auth, so --allow-lan must not open it to the LAN."""
     settings = load_settings(CONFIG)
     lan = replace(settings, live_enabled=True, live=replace(settings.live, otlp_host="0.0.0.0"))
     monkeypatch.setattr(cli, "load_settings", lambda: lan)
-    assert cli.main([]) == ConfigError.exit_code
-    assert "--allow-lan" in capsys.readouterr().err
+    assert cli.main(flags) == ConfigError.exit_code
+    assert "OpenTelemetry Collector" in capsys.readouterr().err
 
 
 def test_cli_stops_when_the_otlp_port_is_taken_or_is_the_api_port(

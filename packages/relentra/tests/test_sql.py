@@ -27,7 +27,9 @@ def run_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _tool(run_dir: Path, **changes: int) -> SqlTool:
-    ctx = make_context("relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE})
+    ctx = make_context(
+        "relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE}
+    )
     limits: SqlLimits = dataclasses.replace(investigate_settings(ctx.config).tools.sql, **changes)
     slate = io.read_model("slate", run_dir, models.Slate)
     onsets = io.read_model("onsets", run_dir, models.Onsets)

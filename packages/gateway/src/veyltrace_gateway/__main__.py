@@ -6,8 +6,9 @@ veyltrace_gateway pair`: mint the bearer token and print the pairing URL, token 
 
 Binds `api.host:api.port` from `config/gateway.yaml` (default 127.0.0.1:8000) and, with
 `live.enabled`, the OTLP receiver on `live.otlp_host:live.otlp_port` (default 127.0.0.1:4319). A
-non-loopback host is refused before any socket is opened unless `--allow-lan` is given, and such a
-bind (or `api.auth_required`) also needs a paired token; both refusals exit 4. With
+non-loopback API host is refused before any socket is opened unless `--allow-lan` is given, and such a
+bind (or `api.auth_required`) also needs a paired token; a non-loopback `live.otlp_host` is always
+refused, because the receiver has no auth. Each refusal exits 4. With
 `api.tls_cert`/`api.tls_key` the API speaks HTTPS. The receiver runs in a daemon thread, so Ctrl+C
 on the API server stops both. The receiver decodes OTLP through Infralume's converter
 `veyltrace_infralume.otlp` (06 §3.3, O-07), imported at start-up; while it is not installed,
@@ -57,6 +58,18 @@ _CONVERTER_PACKAGES: Final = ("veyltrace_infralume", CONVERTER_MODULE)
 _LOG: Final = get_logger(__name__)
 #: `--fixtures` without a directory: use `api.fixtures_dir`.
 FIXTURES_DEFAULT: Final = ""
+
+
+def check_otlp_bind(host: str) -> None:
+    """The OTLP receiver has no auth (06 §3.6), so it binds loopback only, even with --allow-lan:
+    otherwise anyone on the network could fill the live buffer and fire the alert watcher. Remote
+    telemetry goes through an OpenTelemetry Collector on this machine that forwards to it."""
+    if not is_loopback(host):
+        msg = (
+            f"gateway.live.otlp_host {host!r} is not loopback; the OTLP receiver has no auth, so run "
+            "an OpenTelemetry Collector on this machine and let it forward to 127.0.0.1"
+        )
+        raise ConfigError(msg)
 
 
 class _ModuleConverter:
@@ -173,7 +186,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         token = resolve_token(settings)
         tls = tls_files(settings)
         if settings.live_enabled and args.fixtures is None:
-            check_bind(settings.live.otlp_host, allow_lan=args.allow_lan)
+            check_otlp_bind(settings.live.otlp_host)
             if settings.live.otlp_port == settings.port:
                 raise ConfigError(f"gateway.live.otlp_port {settings.port} is also the API port")
             converter = load_converter()
