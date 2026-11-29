@@ -45,7 +45,7 @@ Over plain HTTP, anyone on the same network can read the token and the data. Cho
 1. **Tailscale.** Keep the gateway on loopback, run `tailscale serve` to give it HTTPS on your MagicDNS name, and add that name to `api.allowed_hosts`. This turns the token on. Pair with `--url https://<name>.ts.net`.
 2. **A reverse proxy with a real certificate** (for example Caddy) on the same machine. Keep the gateway on loopback and add the proxy's name to `api.allowed_hosts`.
 3. **The gateway's own TLS.** Set `api.tls_cert` and `api.tls_key` (PEM files; relative paths are under `${VEYLTRACE_DATA}`, so keys never sit in the repository). A phone must trust the certificate's CA. Fingerprint pinning of self-signed certificates is not supported.
-4. **Plain HTTP with `--allow-lan`**, on a network you trust only, such as your home LAN. The gateway prints a warning at start-up, and the phone app's Connection screen warns about `http://`.
+4. **Plain HTTP with `--allow-lan`**, on a network you trust only, such as your home LAN. The gateway prints a warning at start-up. The app's Connection screen does not warn about `http://`, so the choice of network is yours.
 
 Never forward the gateway's port to the internet. It is built for one person's own devices, not as a public service.
 
@@ -53,7 +53,7 @@ Never forward the gateway's port to the internet. It is built for one person's o
 
 - **No cluster writes.** The gateway and the engines have no Kubernetes or Docker client and expose no remediation actions.
 - **No data leaves the machine by default.** The LLM client talks only to `localhost` unless `VEYLTRACE_ALLOW_REMOTE_LLM=1` is set. Engines 1–7 and 9 import no network or LLM code, and a CI test checks this.
-- **Untrusted input.** Path parameters are validated before they touch the filesystem. MCP inputs are checked against closed enums and are never put into SQL, paths or shell commands. Relentra's `investigate` SQL tool runs one `SELECT` over the run's own views, with a table and function allow-list.
+- **Untrusted input.** Path parameters are validated before they touch the filesystem. MCP inputs are checked against closed enums and are never put into SQL, paths or shell commands. Relentra's `investigate` SQL tool runs one `SELECT` over the run's own views, with a table allow-list and a function deny-list.
 - **Receipts.** Receipts can optionally be signed in the minisign format (off by default). The secret key is read from the file that `VEYLTRACE_MINISIGN_SECRET_KEY` names and is never stored in the repository.
 - **App builds.** The installers are not code-signed. Install only builds you made yourself or downloaded from this repository's releases. The Android app asks only for the `INTERNET` permission and has backups off, so the token is not copied to a cloud backup.
 

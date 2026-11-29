@@ -1,6 +1,6 @@
 # 02 · Architecture (master spec)
 
-> **Status:** v2.0, checked against the v1.0.0 code (#679) · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-11-29
+> **Status:** v2.0, checked against the integrated #679 code · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-11-29
 > This file wins every disagreement between docs. If another doc contradicts it, fix the other doc (or open an ADR to change this one).
 > Evidence for the design choices is in [the v2 research report](../reports/Veyltrace%20v2%20SOTA%20root%20cause%20analysis.md) and its [notes](../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/). Citations below use `[note §Q]`.
 

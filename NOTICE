@@ -37,7 +37,9 @@ console/pnpm-lock.yaml), among them:
     Apache ECharts 6.1.0, Apache License 2.0, with ZRender 6.1.0 (BSD-3-Clause) and
         tslib 2.3.0 (0BSD)
     Cytoscape.js 3.34.4, MIT
-    openapi-fetch 0.17.0, MIT
+
+openapi-fetch 0.17.0 (MIT) is a declared dependency in console/package.json but is not
+imported by console/src, so it is not bundled into console/dist.
 
 Each package's licence file is in its folder under console/node_modules after
 `pnpm -C console install`.

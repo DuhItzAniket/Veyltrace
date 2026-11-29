@@ -155,6 +155,7 @@ Results stay frozen at `results-v1`. Nothing below produced or changes a reporte
 | Stream | Built for v1.0.0 | Not built or not checked |
 |---|---|---|
 | S1 gateway ([06](06-gateway-and-console.md)) | console served same-origin; single-user bearer token with `pair` and a QR code; loopback Host allowlist; optional TLS; LLM health probe; replay report detail; `--fixtures`; alert watcher, `/live/series`, `/live/events` and protobuf OTLP; the MCP server (X-12) | replay of a derived `verify_hypothesis` run (06 OQ-9); the watcher on the lab's real stream |
+| S2 MCP server (X-12) | built with the gateway; see S1 | — |
 | S3 Causivra ([10](engines/10-causivra.md)) | `replay --full`; minisign receipt signing, off by default; the card fields named on a narrative-only mismatch | — |
 | S4 Relentra ([08](engines/08-relentra.md)) | `investigate` mode with seven read-only tools and budgets, off by default | its experiments (not run) |
 | S5 Observe ([01](engines/01-infralume.md), [03](engines/03-anomara.md)) | `veyllab` adapter; Anomara TSFM plugin (lazy, off by default); `check.py --anomara-drift`; Nezha collection-start counts (#514) | the fixes of #245, #256 and #514 |
