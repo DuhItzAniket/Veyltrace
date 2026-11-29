@@ -188,7 +188,8 @@ code,
 .muted {
   color: var(--text-muted);
 }
-ul.plain {
+ul.plain,
+ol.plain {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -233,6 +234,13 @@ input {
 .btn-primary:hover:not(:disabled) {
   background: var(--brand-strong);
   filter: brightness(0.94);
+}
+.btn-run {
+  color: var(--link);
+  border-color: var(--brand-strong);
+}
+.btn-run:hover:not(:disabled) {
+  background: var(--brand-weak);
 }
 .btn-ghost {
   border-color: transparent;
@@ -695,6 +703,10 @@ tbody th {
 }
 td.num {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Service ids such as cart/cart-1 stay on one line in the ranked table. */
+.stack-table tbody th[scope="row"] {
   white-space: nowrap;
 }
 tr.is-top > * {
@@ -1828,9 +1840,6 @@ details.disclosure[open] > summary {
 }
 
 @media (max-width: 760px) {
-  .graph-canvas {
-    height: 300px;
-  }
   dl.rows.hashes {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.1rem 0;

@@ -91,7 +91,7 @@ function liveEvents(): Raw {
         case_id: "aaaaaaaaaaaa",
         t_trigger_ns: T0,
         trigger: "watcher",
-        rows: 1200,
+        rows: { spans: 1200, metrics: 0 },
       },
     ],
     [
@@ -159,7 +159,7 @@ describe("live view, receiver on", () => {
     expect(tiles.getByText("receiving")).toBeTruthy();
     expect(tiles.getByText("32,000")).toBeTruthy();
     expect(tiles.getByText("settling")).toBeTruthy();
-    expect(tiles.getByText("11 checks · 1 alerts · last 78 ms")).toBeTruthy();
+    expect(tiles.getByText("11 checks · 1 alert · last 78 ms")).toBeTruthy();
     expect(tiles.getByText("2 duplicate · 1 rejected · 3 dropped")).toBeTruthy();
   });
 
@@ -186,6 +186,7 @@ describe("live view, receiver on", () => {
     const feed = within(await screen.findByRole("region", { name: "Events" }));
     expect(await feed.findByText(/SLO breach on/)).toBeTruthy();
     expect(feed.getByText(/by the alert watcher/)).toBeTruthy();
+    expect(feed.getByText(/written, 1,200 spans/)).toBeTruthy();
     expect(feed.getByText(/queued with AI off/)).toBeTruthy();
     expect(feed.getAllByRole("listitem")).toHaveLength(3); // the step "start" event is not listed
     const stream = calls.find((c) => c.url.pathname === "/api/v1/live/events");

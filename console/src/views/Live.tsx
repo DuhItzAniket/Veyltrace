@@ -152,6 +152,20 @@ function useLiveEvents(enabled: boolean): { items: FeedItem[]; state: StreamStat
   return { items, state };
 }
 
+/** `rows` of snapshot_written: rows per source (`{spans: 1200, ...}`), shown as the non-empty ones. */
+function rowsText(value: unknown): string {
+  if (typeof value === "number") return `${count(value)} rows`;
+  if (typeof value !== "object" || value === null) return "rows not reported";
+  const parts = Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > 0)
+    .map(([source, n]) => `${count(n)} ${source}`);
+  return parts.length === 0 ? "no rows" : parts.join(", ");
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${count(n)} ${n === 1 ? one : many}`;
+}
+
 function names(value: unknown): string {
   return Array.isArray(value) ? value.map(String).join(", ") : "";
 }
@@ -185,8 +199,7 @@ function FeedEntry({ item }: { item: FeedItem }) {
         </Chip>
         <div>
           <p>
-            Snapshot <code>{text(d.snapshot_id).slice(0, 12)}</code> written,{" "}
-            {typeof d.rows === "number" ? `${count(d.rows)} rows` : "rows unknown"}
+            Snapshot <code>{text(d.snapshot_id).slice(0, 12)}</code> written, {rowsText(d.rows)}
           </p>
           <p className="muted small">
             {d.trigger === "watcher" ? "by the alert watcher" : "by Diagnose now"}
@@ -316,7 +329,7 @@ function StatusTiles({ status }: { status: LiveStatus }) {
         foot={
           w.state === "off"
             ? "not running"
-            : `${count(w.checks)} checks · ${count(w.alerts)} alerts${w.last_check_ms === null ? "" : ` · last ${num(w.last_check_ms)} ms`}`
+            : `${plural(w.checks, "check", "checks")} · ${plural(w.alerts, "alert", "alerts")}${w.last_check_ms === null ? "" : ` · last ${num(w.last_check_ms)} ms`}`
         }
       >
         <Chip tone={wTone} shape={wShape}>

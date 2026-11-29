@@ -114,7 +114,8 @@ function CaseRow(props: {
           </label>
           <button
             type="button"
-            className="btn btn-primary"
+            // Secondary: one green call to action per row would make the list mostly green.
+            className="btn btn-run"
             aria-label={`Run ${c.case_id}`}
             disabled={start.isPending}
             onClick={() => {

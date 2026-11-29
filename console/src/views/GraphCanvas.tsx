@@ -10,13 +10,12 @@ import { useEffect, useRef } from "react";
 import type { Tokens } from "../tokens";
 import { type GraphModel, type NodeView, layoutShape } from "./graphModel";
 
-const LEVEL_H = 110; // px between layout levels at zoom 1 (a priori: a label and an arrow fit)
+const LEVEL_H = 90; // px between layout levels at zoom 1 (a priori: a label and an arrow fit)
 const SLOT_W = 170; // px per node on the widest level at zoom 1 (a priori: a long service id fits)
 
-/** The canvas height for a graph of `depth` levels (bounded, so a deep graph scrolls the page). */
-export function canvasHeight(depth: number): number {
-  return Math.min(560, Math.max(240, depth * LEVEL_H + 40));
-}
+const PAD = 24; // px around the drawing
+const MIN_H = 200; // canvas height bounds (a priori: a deep graph is shrunk, the page scrolls)
+const MAX_H = 560;
 
 const SHAPE: Record<NodeView["kind"], cytoscape.Css.NodeShape> = {
   entry: "round-rectangle",
@@ -115,25 +114,35 @@ export default function GraphCanvas({ model, tokens }: { model: GraphModel; toke
         name: "breadthfirst",
         roots: model.roots,
         directed: true,
-        // A box sized by the graph, not the frame: the frame is wide, and spreading a small graph
-        // across it would shrink the labels when it is fitted.
-        boundingBox: { x1: 0, y1: 0, w: shape.breadth * SLOT_W, h: (shape.depth - 1) * LEVEL_H + 1 },
+        // Laid out in a box sized by the graph, not the frame: spread over a wide frame, a small
+        // graph would be fitted at a zoom with unreadable labels.
+        boundingBox: { x1: 0, y1: 0, w: shape.breadth * SLOT_W, h: shape.depth * LEVEL_H },
+        spacingFactor: 1,
         nodeDimensionsIncludeLabels: true,
         padding: 24,
         animate: false,
         depthSort: (a, b) => (a.id() < b.id() ? -1 : a.id() > b.id() ? 1 : 0),
       },
       // Fit, not explore: the page scrolls, the graph does not steal the wheel or touch.
-      maxZoom: 1.3, // a small graph is enlarged to fill the frame, but not past a readable size
+      maxZoom: 1.15, // a small graph is enlarged a little, not past a readable size
       userZoomingEnabled: false,
       userPanningEnabled: false,
       boxSelectionEnabled: false,
       autoungrabify: true,
       autounselectify: true,
     });
-    const observer = new ResizeObserver(() => {
+    // The frame takes the drawing's height at the zoom that fits its width, so there is no band of
+    // empty canvas above and below a small graph, and a narrow phone frame gets a shorter canvas.
+    const bounds = cy.elements().boundingBox();
+    const size = () => {
+      const zoom = Math.min(1.15, (container.clientWidth - 2 * PAD) / Math.max(1, bounds.w));
+      container.style.height = `${String(Math.round(Math.min(MAX_H, Math.max(MIN_H, bounds.h * zoom + 2 * PAD))))}px`;
       cy.resize();
-      cy.fit(undefined, 24);
+      cy.fit(undefined, PAD);
+    };
+    size();
+    const observer = new ResizeObserver(() => {
+      size();
     });
     observer.observe(container);
     return () => {
@@ -141,7 +150,5 @@ export default function GraphCanvas({ model, tokens }: { model: GraphModel; toke
       cy.destroy();
     };
   }, [model, tokens]);
-  return (
-    <div ref={box} className="graph-canvas" style={{ height: canvasHeight(layoutShape(model).depth) }} />
-  );
+  return <div ref={box} className="graph-canvas" />;
 }

@@ -22,7 +22,7 @@ import {
   stubGateway,
 } from "../test/gateway";
 import { checkFor, claimKey, claimMatrix } from "./claims";
-import { buildGraph } from "./graphModel";
+import { buildGraph, layoutShape } from "./graphModel";
 import { narratorText } from "./IncidentCard";
 import { REPLAY_MEANING, replayPoll } from "./Receipt";
 import { annotations, choosePanels, groupMarkers, toLines } from "./timelineModel";
@@ -389,5 +389,13 @@ describe("receipt and replay (i)", () => {
     expect(replayPoll({ ...(base as object), state: "running" } as never)).toBe(2000);
     expect(replayPoll({ ...(base as object), state: "done" } as never)).toBe(false);
     expect(replayPoll(undefined)).toBe(false);
+  });
+});
+
+describe("graph canvas sizing", () => {
+  it("counts the breadthfirst levels and the widest one from the roots", () => {
+    const model = buildGraph(confirmedGraph as never, ["payment"], confirmedCard.path);
+    // frontend; catalog, checkout, recommend; cart, payment; the unreached external node joins level 0
+    expect(layoutShape(model)).toEqual({ depth: 3, breadth: 3 });
   });
 });
