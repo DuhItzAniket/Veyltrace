@@ -169,8 +169,11 @@ CORE_NOT_ENGINE_FACING = ("veyltrace_core.cli", "veyltrace_core.testing")
 #: The only call site of duckdb.connect (M0 lead decision 2026-11-06 §2.3).
 DUCK_MODULE = "veyltrace_core.duck"
 #: Anomara's lazy, off-by-default TSFM plugin (AGENTS §4.3; critic gap: chronos imports transformers).
+#: Under this prefix these are both exempt from the deny-list and allowed without an allow-list entry
+#: (torch cannot be on an allow-list, which the deny-list wins over); the fresh-interpreter check
+#: proves no entry point loads them at import time (03-anomara §3.9).
 TSFM_PREFIX = "veyltrace_anomara.tsfm"
-TSFM_ALLOWED = ("torch", "transformers")
+TSFM_ALLOWED = ("torch", "transformers", "chronos")
 #: Infralume's dataset fetcher: stdlib urllib only (AGENTS §4.3).
 FETCH_PREFIX = "veyltrace_infralume.fetch"
 FETCH_ALLOWED = ("urllib.request",)
@@ -590,6 +593,8 @@ def _module_import_problems(package: str, mod: SourceModule, allowed: tuple[str,
     """Banned imports and imports outside `allowed` in one module."""
     problems: list[str] = []
     banned = _banned_imports(package, mod.name)
+    if package == "anomara" and _matches(mod.name, (TSFM_PREFIX,)):
+        allowed = (*allowed, *TSFM_ALLOWED)
     for line, base, names in _imports(mod):
         candidates = [base, *(f"{base}.{n}" for n in names)]
         hits = [c for c in candidates if c and _matches(c, banned)]
@@ -816,6 +821,11 @@ def test_import_exemptions_are_scoped() -> None:
     assert _module_import_problems("signalyth", entry, allowed) == []
     tsfm = _snippet("import torch", "veyltrace_anomara.tsfm.chronos", "anomara")
     assert _module_import_problems("anomara", tsfm, ("torch",)) == []
+    assert _module_import_problems("anomara", tsfm, ()) == []  # no allow-list entry needed there
+    outside = _snippet("import chronos", "veyltrace_anomara.api", "anomara")
+    assert _module_import_problems("anomara", outside, ()) != []
+    torch_outside = _snippet("import torch", "veyltrace_anomara.robust", "anomara")
+    assert _module_import_problems("anomara", torch_outside, ("torch",)) != []
     fetch = _snippet("import urllib.request", "veyltrace_infralume.fetch.hf", "infralume")
     assert _module_import_problems("infralume", fetch, _first_party_allowed("infralume")) == []
     api = _snippet("import urllib.request", "veyltrace_infralume.api", "infralume")

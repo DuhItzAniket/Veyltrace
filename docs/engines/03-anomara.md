@@ -6,7 +6,7 @@
 
 Anomara answers, for every series: how far does the incident window deviate from the baseline, in which direction, and when did it start? It then rolls series onsets up to services and picks one incident onset `t_onset`. Separately, it exports the public function `detect_alert(telemetry)`, which core's alert step calls under the detected-alert protocol to find the first sustained SLO breach on the entry service(s) ([02 §5.1](../02-architecture.md)).
 
-**In scope**: detectors `robust_z`, `nsigma`, `bocpd`, `silence`; per-service onsets; `t_onset`; `detect_alert`. The optional `tsfm` plugin is not built and is cut to v1.1 (§3.9).
+**In scope**: detectors `robust_z`, `nsigma`, `bocpd`, `silence`; per-service onsets; `t_onset`; `detect_alert`. The optional `tsfm` plugin (§3.9) is built for v1.0.0 after the results freeze, off by default and not evaluated.
 
 **Out of scope**: writing `alert.json`, applying `alert.shift_s` and clamping windows (core's alert step); ranking services (Causatrix); evidence atoms (FaultLoom); clock alignment (Causync); the `NO_FAULT` threshold, which Causentra applies from calibration ([02 §6.9](../02-architecture.md)).
 
@@ -149,15 +149,20 @@ def detect_alert(telemetry: TelemetryTables, manifest: CaseManifest,
 
 Like an online watcher, each decision uses only the trailing baseline, the bucket itself and the next `slo.persist_steps − 1` observed buckets that confirm it, so the scan cannot look ahead to the injection. `detect_alert` depends only on telemetry and config, never on windows, so re-running it gives the same answer in every pipeline run of the case.
 
-### 3.9 Optional TSFM plugin (`tsfm`): not built, cut to v1.1 (lead decision 23 Nov 2026; ADR 20261124-as-observe-cuts-v1-1)
+### 3.9 Optional TSFM plugin (`tsfm`): built, off by default, not evaluated
 
-Nothing in this section exists in v1.0: there is no `veyltrace_anomara.tsfm` module, no `tsfm` extra and no `tsfm` rows in `anomalies`. No `tsfm.*` key exists in `config/anomara.yaml`, so an override naming one is a ConfigError. The design below is kept as the v1.1 plan (task O-10).
+The plugin was cut to v1.1 on 23 Nov 2026 (ADR 20261124-as-observe-cuts-v1-1) and then built for the v1.0.0 code after the results freeze (#679, O-10). No experiment in `results-v1` uses it: the default `config/anomara.yaml` has no `tsfm` section, so default runs write the same `anomalies` rows and the same config hash as before.
 
-Zero-shot time-series foundation models only tie classical detectors on TSB-AD-U (best zero-shot VUS-PR 0.319 vs 0.332–0.353), and none has been tested inside microservice RCA ([novel_building_blocks §Q1][nbb]). The plugin is meant for that ablation; it was cut-list item 1 ([07 §1.1](../07-roadmap.md)).
+Zero-shot time-series foundation models only tie classical detectors on TSB-AD-U (best zero-shot VUS-PR 0.319 vs 0.332–0.353), and none has been tested inside microservice RCA ([novel_building_blocks §Q1][nbb]). The plugin exists for that ablation; it was cut-list item 1 ([07 §1.1](../07-roadmap.md)).
 
-- Models planned: Chronos-Bolt-tiny (9M parameters) or Toto 2.0 4M; both Apache-2.0 ([novel_building_blocks §Q1][nbb]). Never Moirai 2.0 or TimesFM 3.0 (non-commercial licences).
-- `torch` and the model package would be imported **inside** `veyltrace_anomara.tsfm.score()` only when `tsfm.enabled` is true, as an optional extra (`tsfm`) of the package, not installed by `uv sync --all-packages`. CPU only, one thread, `torch.use_deterministic_algorithms(True)`, offline (weights read from a local path whose SHA-256 is pinned in config; no hub access).
-- Planned score: context = baseline grid points (≤ `tsfm.max_context`), horizon = incident grid length. `score = max_t |x_t − q50_t| / max((q90_t − q10_t)/2.563, s_floor)` (2.563 = width of a Gaussian 10–90% interval in σ units; `s_floor` = §3.2 floor terms without MAD/IQR). Persistence, threshold 3.0, onset and direction as in §3.2. Detector name `tsfm`.
+- **Model.** Chronos-Bolt-tiny (9M parameters, Apache-2.0; [novel_building_blocks §Q1][nbb]) is the one registered model, `tsfm.model = chronos-bolt-tiny`. Never Moirai 2.0 or TimesFM 3.0 (non-commercial licences).
+- **Registration.** A model `a-b-c` is the `MODEL` (a `TsfmModel`) of the module `veyltrace_anomara.tsfm.a_b_c`, declared in the `veyltrace.tsfm_models` entry-point group of the package's `pyproject.toml`. The engine resolves it by module name, as Causatrix resolves its rankers; engines never import `importlib.metadata`. A loaded model answers `Forecaster.quantiles(context, horizon) → (3, horizon)` with the q10, q50 and q90 rows.
+- **Laziness and the extra.** `torch` and `chronos` (which imports `transformers`) are imported only inside the model's `load()`, which `run()` calls only when `tsfm.enabled` is true. They come from the optional extra `tsfm` (`chronos-forecasting>=1.5`, `torch>=2.2`, pinned in `uv.lock`), which `uv sync --all-packages` and CI never install: use `uv sync --all-packages --extra tsfm`. `tests/test_isolation.py` allows these imports only under `veyltrace_anomara.tsfm`, and its fresh-interpreter check imports every entry point without loading them.
+- **Pinned offline weights.** `tsfm.weights_path` is a relative POSIX path under `VEYLTRACE_DATA`, resolved like every path key. Before loading, the weights must hash to `tsfm.weights_sha256`: for a file, the SHA-256 of its bytes; for a folder, the SHA-256 of one line `<relative posix path>\0<file sha256>\n` per file, in code-point order of the paths. `uv run python -m veyltrace_anomara.tsfm.digest <path>` prints it. A missing path or a different digest is a ConfigError. Nothing is downloaded and weights are never committed.
+- **Run settings.** CPU only, one thread (`torch.set_num_threads(1)`), `torch.use_deterministic_algorithms(True)`, `local_files_only`.
+- **Score.** Per series, on the §3.1 grid over `[baseline start, incident end)`: the context is the baseline buckets up to the last one (NaN where a bucket is unobserved), at most `tsfm.max_context` of them. The horizon is every bucket after it, so a gap between the windows is forecast and then skipped. Over the observed incident buckets, `z_t = (x_t − q50_t) / max((q90_t − q10_t)/2.563, s_floor)`, where 2.563 is the width of a Gaussian 10–90% interval in σ units and `s_floor = max(ε(family, unit), η·|median_B|)` (the §3.2 floor terms without MAD/IQR). The score is the max of §3.2's persistent `z̃` (`robust_z.persist_steps`). Threshold (`robust_z.threshold`, 3.0), onset and direction are as in §3.2, with `score_norm = log1p(score)`. A short baseline or no observed incident bucket gives a flat row without calling the model. Detector name `tsfm`.
+- **Outputs.** With the plugin on, each series gets one more `anomalies` row (`detector = tsfm`, already in the 03 §4.1 enum). Onsets (§3.6–§3.7) never read it, so `onsets.json` and the other rows are unchanged. Whether a downstream ranker reads `tsfm` rows is that ablation's choice; no committed experiment config does.
+- **Enabling it.** An override cannot add the section, because overrides may only name keys present in the file (core config rule). Add the section, commented out at the end of `config/anomara.yaml`, to a copy of `config/` and point `VEYLTRACE_CONFIG_DIR` (or `make_context(config_dir=)`) at it.
 
 ## 4. Configuration — `config/anomara.yaml`
 
@@ -198,12 +203,12 @@ Zero-shot time-series foundation models only tie classical detectors on TSB-AD-U
 | `slo.latency_metric_pattern` | `latency\|duration\|response_time` | regex, case-insensitive | same patterns as Signalyth rule 5 |
 | `slo.error_metric_pattern` | `^error$\|error\|fail\|5xx` | regex, case-insensitive | same patterns as Signalyth rule 6 |
 | `slo.counter_name_patterns` | `[_total$, _count$, _sum$, _bucket$]` | regex list, case-insensitive | mirrors Signalyth `metrics.counter_name_patterns` |
-| `tsfm.enabled` | `false` | — | v1.1; not in `config/anomara.yaml` ([02 §6.3](../02-architecture.md)) |
-| `tsfm.model` | `chronos-bolt-tiny` | — | v1.1; not in `config/anomara.yaml` (Apache-2.0, 9M, [novel_building_blocks §Q1][nbb]) |
-| `tsfm.weights_path`, `tsfm.weights_sha256` | unset | — | v1.1; not in `config/anomara.yaml` (pinned offline weights) |
-| `tsfm.max_context` | `512` | points | v1.1; not in `config/anomara.yaml` (a priori) |
+| `tsfm.enabled` | section absent (off) | — | optional section, commented out in `config/anomara.yaml` (§3.9); when present, all five `tsfm.*` keys are required ([02 §6.3](../02-architecture.md)) |
+| `tsfm.model` | `chronos-bolt-tiny` | — | Apache-2.0, 9M ([novel_building_blocks §Q1][nbb]); a lower-case name `a-b-c` |
+| `tsfm.weights_path`, `tsfm.weights_sha256` | null | relative POSIX path under `VEYLTRACE_DATA`; 64 hex | pinned offline weights; both required when `enabled` |
+| `tsfm.max_context` | `512` | grid points | a priori |
 
-Validation (a ConfigError before any series is scored): `bocpd.lambda` > 1; `bocpd.threshold` in (0, 1]; `t_onset.clamp_s` is an integer pair with low ≤ 0 ≤ high; `robust_z.epsilon.other."*"` must be set; every `*_s` key is an integer ≥ 1.
+Validation (a ConfigError before any series is scored): `bocpd.lambda` > 1; `bocpd.threshold` in (0, 1]; `t_onset.clamp_s` is an integer pair with low ≤ 0 ≤ high; `robust_z.epsilon.other."*"` must be set; every `*_s` key is an integer ≥ 1; a `tsfm` section holds exactly the five `tsfm.*` keys, and `enabled: true` needs both weights keys.
 
 Anomara also reads `causalith.entry.*` (hints, exclude) for the shared entry rule, in `run()` and in `detect_alert`; those keys are documented in [05-causalith §4](05-causalith.md).
 
@@ -211,9 +216,9 @@ Anomara also reads `causalith.entry.*` (hints, exclude) for the shared entry rul
 
 - Series processed in `series_id` order; grids epoch-aligned; argmax ties → earliest time.
 - Medians and quantiles exact (numpy `method="linear"`); no RNG anywhere.
-- BOCPD as in §3.4. The TSFM plugin (v1.1, not built) would be excluded from the default determinism gate and get its own two-run check.
+- BOCPD as in §3.4. The TSFM plugin is off in the default determinism gate. It has its own two-run checks in `packages/anomara/tests/test_tsfm.py`. With a fake model, the engine is run twice and the `anomalies` bytes must match; this test always runs. With the real model, the same score is computed twice; that test is skipped unless the `tsfm` extra is installed and `VEYLTRACE_TSFM_WEIGHTS` names a weights folder under `VEYLTRACE_DATA`. Identical torch output is claimed only per machine, as for #256.
 - **Known limitation (#256):** determinism is bit-exact on one machine; `bocpd` and `robust_z` scores can differ in the last digits between platforms (62 of 284 rows on synth-01 between an arm64 Mac and the machine that produced the goldens).. The v1.0 claim (lead decision on #256) is per-machine determinism, with scores that agree across platforms to about the 15th significant digit. `uv run python scripts/check.py --anomara-drift` (`scripts/observe/anomara_drift.py`) regenerates the synth goldens on the machine it runs on and compares them with the committed ones: byte differences are reported, and a float more than 1e-13 apart (relative), or any other difference, fails it. It is not in a default run or a CI job. The fix (exact sums or rounding before writing) is deferred to v1.1.
-- Allowed imports: `numpy`, `pyarrow`, stdlib, `veyltrace_core`, `veyltrace_contracts`; `veyltrace_causalith.entry` (pure function). The package uses neither `scipy` nor `duckdb`; span grouping in `detect_alert` is plain Python and numpy. `torch` and the model package are reserved for the v1.1 `tsfm` module, imported lazily (the single exception in [02 §9](../02-architecture.md)). Banned per AGENTS §4.3. No path under `bench/` or `lab/` is ever opened (02 §9 rule 3).
+- Allowed imports: `numpy`, `pyarrow`, stdlib, `veyltrace_core`, `veyltrace_contracts`; `veyltrace_causalith.entry` (pure function). The package uses neither `scipy` nor `duckdb`; span grouping in `detect_alert` is plain Python and numpy. `torch` and `chronos` (with `transformers`) are imported only by the lazy model loaders under `veyltrace_anomara.tsfm` (the single exception in [02 §9](../02-architecture.md)). Banned per AGENTS §4.3. No path under `bench/` or `lab/` is ever opened (02 §9 rule 3).
 
 ## 6. Missing data and failure behaviour
 
@@ -249,13 +254,13 @@ Anomara also reads `causalith.entry.*` (hints, exclude) for the shared entry rul
 
 ## 8. Performance budget
 
-Per RE2 case: ≤ 4 s and ≤ 0.5 GB (*estimate*, allocation of the 30 s / 3 GB budget). Robust statistics over ~500 series × 1,200 points took about 9 ms in a NumPy benchmark ([rcaeval_facts §Engineering][rf-eng]). BOCPD on grids of ≈ 96–150 steps with up to a few thousand series stays within budget (*estimate*). One measured data point, not the O-11 acceptance run: on one RE2-TT case on a fast machine (Apple M4, 23 Nov 2026) the Anomara step takes 2.8 s, most of it in `bocpd.run_length_posterior`. The slowest-laptop measurement is open (§10, O-11). TSFM (v1.1) is outside the budget (ablation only).
+Per RE2 case: ≤ 4 s and ≤ 0.5 GB (*estimate*, allocation of the 30 s / 3 GB budget). Robust statistics over ~500 series × 1,200 points took about 9 ms in a NumPy benchmark ([rcaeval_facts §Engineering][rf-eng]). BOCPD on grids of ≈ 96–150 steps with up to a few thousand series stays within budget (*estimate*). One measured data point, not the O-11 acceptance run: on one RE2-TT case on a fast machine (Apple M4, 23 Nov 2026) the Anomara step takes 2.8 s, most of it in `bocpd.run_length_posterior`. The slowest-laptop measurement is open (§10, O-11). TSFM (§3.9, off by default) is outside the budget (ablation only) and has not been timed.
 
 ## 9. Evaluation hooks and ablations
 
 | Arm | Bench measures |
 |---|---|
-| detector set: `robust_z` alone, `+bocpd` onset, `nsigma` alone (chosen downstream; Anomara always writes all four detectors); `+tsfm` not run in v1.0 | AC@k via Causatrix; onset error on synth and lab |
+| detector set: `robust_z` alone, `+bocpd` onset, `nsigma` alone (chosen downstream; Anomara always writes all four detectors); `+tsfm` built after the results freeze, not run in `results-v1` | AC@k via Causatrix; onset error on synth and lab |
 | scale-floor terms switched off one at a time | accuracy change (no published ablation exists, [rcaeval_facts §Anomaly scoring methods][rf-methods]) |
 | `robust_z.persist_steps` ∈ {1, 3} | spike robustness |
 | detected vs oracle protocol | `detect_alert` time minus injection time (bench, needs the answer key), no-alert count |
@@ -267,7 +272,7 @@ Per RE2 case: ≤ 4 s and ≤ 0.5 GB (*estimate*, allocation of the 30 s / 3 GB 
 |---|---|---|---|
 | O-00 | done | stub, synth fixtures | e2e on `synth-01` |
 | O-04 | done | robust z + floor, N-Sigma, BOCPD onset, silence, `t_onset`, `detect_alert`; `veyltrace_causalith.entry` | golden; onset error on synth ≤ 1 step (bench) |
-| O-10 | cut to v1.1 (lead decision 23 Nov 2026; ADR 20261124-as-observe-cuts-v1-1) | TSFM plugin (§3.9), not built | ablation arm runs on RE2-OB |
+| O-10 | built for v1.0.0 after the results freeze (#679); not evaluated | TSFM plugin (§3.9), off by default | ablation arm runs on RE2-OB (not run) |
 | O-11 | measurement open (#36): `scripts/observe/perf_check.py` exists; the slowest-laptop run is not posted yet | performance pass | ≤ 30 s and ≤ 3 GB per RE2 case (deterministic path), measured on the slowest laptop |
 | O-12 | Phase 4 | docs, fixtures | reviewed by lead |
 
@@ -279,7 +284,7 @@ Per RE2 case: ≤ 4 s and ≤ 0.5 GB (*estimate*, allocation of the 30 s / 3 GB 
 | 2 | *Resolved in 03 §4.2 (2026-10-30):* `per_service[].external_onset_source?` and `internal_onset_source?` added, so consumers apply `alignment` offsets per source (§3.6). | — |
 | 3 | *Resolved in code:* the entry rule is kept in `veyltrace_causalith.entry` (intra-lane import); `run()` and `detect_alert` both call it. | — |
 | 4 | Detected protocol with no breach: `detect_alert` returns `None`; 04 counts the case as a miss. *Resolved in 03 §13.2 (2026-10-30):* `bench_result.run_outcome = no_alert`. | as 04 states |
-| 5 | *Resolved:* `tests/test_isolation.py` exempts `veyltrace_anomara.tsfm` for `torch`/`transformers` (rule in 02 §9, 2026-10-30). The plugin itself is cut to v1.1 (§3.9). | — |
+| 5 | *Resolved:* `tests/test_isolation.py` exempts `veyltrace_anomara.tsfm` for `torch`/`transformers` (rule in 02 §9, 2026-10-30). Under that prefix they and `chronos` need no allow-list entry (§3.9). | — |
 | 6 | *Resolved:* 02 §3 lists `alert` and `detect_alert()` reading telemetry (2026-10-30), and 03's catalog lists the core alert step (`detect_alert`) as a `telemetry.*` consumer. | — |
 | 7 | *Resolved:* the `detect_alert` signature is frozen (the `DetectAlert` protocol in `veyltrace_core.adapters`); changes need lead approval. | — |
 
@@ -289,7 +294,7 @@ Per RE2 case: ≤ 4 s and ≤ 0.5 GB (*estimate*, allocation of the 30 s / 3 GB 
 - Scale floor, log compression, BARO/PRISM scorers: [rcaeval_facts §Anomaly scoring methods][rf-methods]
 - Onset, persistence, internal-before-external rates: [rcaeval_facts §Onset and precedence][rf-onset]; BOCPD: [§Anomaly scoring methods][rf-methods]
 - Statistics cost on CPU: [rcaeval_facts §Engineering][rf-eng]
-- TSFM evidence and licences (v1.1 plan, §3.9): [novel_building_blocks §Q1][nbb]
+- TSFM evidence and licences (§3.9): [novel_building_blocks §Q1][nbb]
 - Silence-as-health failure: [verified_agents §Q2][va]
 - Onset-shift sensitivity: [benchmarks_and_testbed §Q2][bt]
 - Adams & MacKay, "Bayesian Online Changepoint Detection", arXiv 0710.3742 · BARO, FSE 2024 (arXiv 2405.09330)
