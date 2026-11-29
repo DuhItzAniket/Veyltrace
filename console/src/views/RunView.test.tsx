@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConfigLock, JsonValue } from "../../../contracts/generated/ts";
@@ -48,7 +48,9 @@ describe("run view: status banner", () => {
     expect(fact(b, "AI mode")).toBe("AI off");
     expect(fact(b, "Alert protocol")).toBe("oracle");
     // Mandatory set from the run's config.lock.json: causentra.mandatory = [T1, T2, T3, T4].
-    expect(await b.findByText("4 of 4 mandatory trials passed for payment (T1, T2, T3, T4)")).toBeTruthy();
+    expect(
+      await b.findByText("4 of 4 mandatory trials passed for payment (all of T1, T2, T3, T4)"),
+    ).toBeTruthy();
     expect(b.getByRole("link", { name: "0.752427184" }).getAttribute("href")).toBe("#def-margin");
   });
 
@@ -201,8 +203,11 @@ describe("run view: ranked table and trial drawer", () => {
     const [secondT1] = table.getAllByRole("button", { name: "T1 fail" });
     if (secondT1 === undefined) throw new Error("no failed T1 badge");
     fireEvent.click(secondT1);
-    const trial = within(await screen.findByRole("region", { name: "Trial T1 of payment/payment-2" }));
-    expect(trial.getByText("fail: explained_by_callee:payment")).toBeTruthy();
+    const trial = within(await screen.findByRole("dialog", { name: "Trial T1 of payment/payment-2" }));
+    expect(
+      trial.getByText("fail: a callee is as anomalous and started no later (payment) (explained_by_callee)"),
+    ).toBeTruthy();
+    expect(trial.getByText(/^Origin: the candidate has its own anomaly/)).toBeTruthy();
   });
 
   it("names a service ranked twice once in the evidence candidate filter", async () => {
@@ -230,13 +235,39 @@ describe("run view: ranked table and trial drawer", () => {
     const [checkoutT1] = table.getAllByRole("button", { name: "T1 fail" });
     if (checkoutT1 === undefined) throw new Error("no failed T1 badge");
     fireEvent.click(checkoutT1);
-    const trial = within(await screen.findByRole("region", { name: "Trial T1 of checkout" }));
-    expect(trial.getByText("fail: explained_by_callee:payment")).toBeTruthy();
+    const trial = within(await screen.findByRole("dialog", { name: "Trial T1 of checkout" }));
+    expect(
+      trial.getByText("fail: a callee is as anomalous and started no later (payment) (explained_by_callee)"),
+    ).toBeTruthy();
+    expect(trial.getByText(/^Origin: the candidate has its own anomaly/)).toBeTruthy();
     fireEvent.click(trial.getByRole("link", { name: "Ed5c1d9ce83" }));
-    const atom = within(await screen.findByRole("region", { name: "Atom Ed5c1d9ce83" }));
+    const atom = within(await screen.findByRole("dialog", { name: "Atom Ed5c1d9ce83" }));
     expect(await atom.findByText("internal_anomaly")).toBeTruthy();
     expect(atom.getByText("8 z")).toBeTruthy();
     expect(atom.getByText("payment|payment|log_error_rate|logs")).toBeTruthy();
+  });
+
+  it("keeps focus in the trial dialog and returns it to the badge on Escape", async () => {
+    stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const table = within(await screen.findByRole("table", { name: "Ranked candidates" }));
+    const [badge] = table.getAllByRole("button", { name: "T1 fail" });
+    if (badge === undefined) throw new Error("no failed T1 badge");
+    badge.focus();
+    fireEvent.click(badge);
+    const dialog = await screen.findByRole("dialog", { name: "Trial T1 of checkout" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    within(dialog).getAllByRole("link").at(-1)?.focus();
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Trial T1 of checkout" })).toBeNull();
+    });
+    expect(document.activeElement).toBe(badge);
   });
 });
 
@@ -268,7 +299,7 @@ describe("run view: evidence table", () => {
     renderAt(`/runs/${CONFIRMED}?ev_candidate=payment&ev_kind=internal_anomaly`);
     const region = within(await screen.findByRole("region", { name: "Evidence" }));
     fireEvent.click(await region.findByRole("link", { name: "Ed5c1d9ce83" }));
-    const atom = within(await screen.findByRole("region", { name: "Atom Ed5c1d9ce83" }));
+    const atom = within(await screen.findByRole("dialog", { name: "Atom Ed5c1d9ce83" }));
     expect(await atom.findByText("internal_anomaly")).toBeTruthy();
     expect(atom.getByText("8 z")).toBeTruthy();
     expect(atom.getByText("payment|payment|log_error_rate|logs")).toBeTruthy();
@@ -374,9 +405,7 @@ describe("run view: mandatory trials, AI provenance and telemetry", () => {
     expect(ai.getByText("P2").parentElement?.textContent).toBe("P2: claim_false");
     expect(ai.getByText("payment")).toBeTruthy();
     const b = await banner();
-    expect(
-      await b.findByText("4 of 5 mandatory trials passed for payment (T1, T2, T3, T4, T10)"),
-    ).toBeTruthy();
+    expect(await b.findByText("4 of 5 mandatory trials passed for payment (T10 not run)")).toBeTruthy();
   });
 
   it("never shows the alert hint of the case manifest", async () => {

@@ -14,7 +14,15 @@ import {
   useNavigate,
 } from "react-router";
 
-import { ApiError, NO_GATEWAY_EVENT, UNAUTHORIZED_EVENT, api, gatewayOrigin } from "./api";
+import {
+  ApiError,
+  NO_GATEWAY_EVENT,
+  UNAUTHORIZED_EVENT,
+  api,
+  gatewayOrigin,
+  pageHasNoGateway,
+  resolvedOrigin,
+} from "./api";
 import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
 import { Live } from "./views/Live";
@@ -75,47 +83,59 @@ function HealthChip() {
     };
   }, []);
   const h = health.data;
-  const statusWord =
-    health.error !== null
+  const origin = gatewayOrigin();
+  // The phone app's first start: nothing is set up yet, which is not a failure (no red ✖).
+  const unset = origin === "" && pageHasNoGateway();
+  const statusWord = unset
+    ? "not set up"
+    : health.error !== null
       ? "unreachable"
       : h === undefined
         ? "checking"
         : h.status === "ok"
           ? "ok"
           : "degraded";
-  const chip =
-    health.error !== null ? (
-      <Chip tone="bad" shape="✖">
-        <span className="chip-label">Gateway unreachable</span>
-      </Chip>
-    ) : h === undefined ? (
-      <Chip tone="neutral" shape="○">
-        <span className="chip-label">Checking gateway…</span>
-      </Chip>
-    ) : h.status === "ok" ? (
-      <Chip tone="ok" shape="●">
-        <span className="chip-label">Gateway ok</span>
-      </Chip>
-    ) : (
-      <Chip tone="warn" shape="▲">
-        <span className="chip-label">Gateway degraded</span>
-      </Chip>
-    );
-  const origin = gatewayOrigin();
+  const chip = unset ? (
+    <Chip tone="neutral" shape="○">
+      <span className="chip-label">No gateway set</span>
+    </Chip>
+  ) : health.error !== null ? (
+    <Chip tone="bad" shape="✖">
+      <span className="chip-label">Gateway unreachable</span>
+    </Chip>
+  ) : h === undefined ? (
+    <Chip tone="neutral" shape="○">
+      <span className="chip-label">Checking gateway…</span>
+    </Chip>
+  ) : h.status === "ok" ? (
+    <Chip tone="ok" shape="●">
+      <span className="chip-label">Gateway ok</span>
+    </Chip>
+  ) : (
+    <Chip tone="warn" shape="▲">
+      <span className="chip-label">Gateway degraded</span>
+    </Chip>
+  );
   return (
     <details className="health" ref={box}>
       <summary aria-label={`Gateway health: ${statusWord}`}>{chip}</summary>
       <div className="health-panel">
         <h2>Gateway</h2>
-        {health.error !== null && (
+        {unset ? (
           <p>
-            {health.error.message}. <Link to="/connection">Check the connection</Link>.
+            No gateway is set on this device yet. <Link to="/connection">Connect to one</Link>.
           </p>
+        ) : (
+          health.error !== null && (
+            <p>
+              {health.error.message}. <Link to="/connection">Check the connection</Link>.
+            </p>
+          )
         )}
         <dl className="rows">
           <dt>Address</dt>
           <dd>
-            <code>{origin === "" ? window.location.origin : origin}</code>
+            <code>{resolvedOrigin() === "" ? "none" : resolvedOrigin()}</code>
           </dd>
           {h !== undefined && (
             <>

@@ -10,6 +10,26 @@ import { ApiError, api } from "../api";
 import { checkFor, claimKey, claimMatrix, holdsText } from "./claims";
 import { AtomLink, AtomTextLink, Chip, Failure } from "./ui";
 
+/** Why Relentra ended without a complete reply, by the agent-trace state that says so (08 §3.1,
+ * §3.3). The last such state of the trace is shown next to a failed or budget-exhausted status. */
+export const TRACE_REASONS: Record<string, string> = {
+  provider_error: "the model could not be reached, or its runtime answered with an error",
+  validation_failed: "the model's reply did not match the answer schema, also after the repair call",
+  budget_context: "even the smallest prompt did not fit the model's context budget",
+  budget_turns: "the turn budget ran out",
+  budget_tokens: "the token budget ran out",
+  budget_wall: "the time budget ran out",
+};
+
+/** The last agent-trace state that explains an unfinished run, if any. */
+export function traceReason(lines: { type: string; state?: string | null }[]): string | undefined {
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const state = lines[i]?.state;
+    if (lines[i]?.type === "state" && state != null && state in TRACE_REASONS) return state;
+  }
+  return undefined;
+}
+
 /** claim_check atoms; the gateway's largest page (api.page_limit_max). */
 const CLAIM_LIMIT = 1000;
 
@@ -146,6 +166,15 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
   const checks = useClaimChecks(runId);
   const atoms = checks.data?.items ?? [];
   const p = proposals.data;
+  const unfinished = p !== undefined && (p.status === "failed" || p.status === "budget_exhausted");
+  const trace = useQuery({
+    queryKey: ["agent-trace", runId],
+    queryFn: () => api.agentTrace(runId),
+    enabled: unfinished,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const reason = trace.data === undefined ? undefined : traceReason(trace.data.lines);
   const absent = proposals.error instanceof ApiError && proposals.error.status === 404;
   return (
     <section aria-label="Proposals" className="card">
@@ -185,6 +214,20 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
               {p.budget_used.tokens_in === 1 ? "token" : "tokens"} in, {p.budget_used.tokens_out} out
             </dd>
           </dl>
+          {unfinished && (
+            <div role="status" className="notice notice-warn">
+              <span className="shape" aria-hidden="true">
+                ▲
+              </span>
+              <p>
+                Relentra {p.status === "failed" ? "failed" : "ran out of budget"}
+                {reason === undefined
+                  ? "."
+                  : `: ${TRACE_REASONS[reason] ?? reason} (agent trace: ${reason}).`}{" "}
+                The verdict rests on the statistical slate alone.
+              </p>
+            </div>
+          )}
           {p.proposals.length === 0 && (
             <p className="empty">The investigator proposed nothing ({p.status}).</p>
           )}

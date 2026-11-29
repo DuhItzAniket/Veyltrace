@@ -39,6 +39,19 @@ export function gatewayOrigin(c: Connection = current): string {
   return c.origin !== "" ? c.origin : BUILD_ORIGIN;
 }
 
+/** True in the phone app's webview (`tauri://localhost`, `http(s)://tauri.localhost`): its own
+ * origin holds only the bundled console, never a gateway, so "same origin" means "not set yet". */
+export function pageHasNoGateway(loc: Pick<Location, "protocol" | "hostname"> = window.location): boolean {
+  return loc.protocol === "tauri:" || loc.hostname === "tauri.localhost";
+}
+
+/** The origin requests really go to, for display; "" when none is set and the page has no gateway. */
+export function resolvedOrigin(c: Connection = current): string {
+  const origin = gatewayOrigin(c);
+  if (origin !== "") return origin;
+  return pageHasNoGateway() ? "" : window.location.origin;
+}
+
 function headers(c: Connection, extra: Record<string, string> = {}): Record<string, string> {
   return c.token === "" ? extra : { ...extra, authorization: `Bearer ${c.token}` };
 }

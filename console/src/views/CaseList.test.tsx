@@ -52,6 +52,47 @@ describe("case list", () => {
     expect(row.getByText("events missing")).toBeTruthy();
   });
 
+  it("warns before an AI record run when the gateway cannot reach the model", async () => {
+    // Final review of #679: such a run showed `done` with no sign that the model was unreachable.
+    stubGateway({ "/health": { ...health, status: "degraded", ai: { ...health.ai, reachable: false } } });
+    renderAt("/");
+    await screen.findByText("Gateway degraded");
+    const row = within((await screen.findByText("067c1ba0c360")).closest("tr") as HTMLElement);
+    const select = row.getByLabelText<HTMLSelectElement>("AI mode for 067c1ba0c360");
+    expect(within(select).getByRole("option", { name: "AI record (model unreachable)" })).toBeTruthy();
+    expect(row.queryByText(/cannot reach the model/)).toBeNull();
+    fireEvent.change(select, { target: { value: "record" } });
+    expect(row.getByText(/cannot reach the model/)).toBeTruthy();
+  });
+
+  it("opens a benchmark dataset before the live one, and counts one case in the singular", async () => {
+    stubGateway({
+      "/datasets": [
+        { dataset: "live", cases: 1 },
+        { dataset: "synth", cases: 1 },
+      ],
+      "/cases": {
+        items: [
+          {
+            case_id: "0123456789ab",
+            dataset: "synth",
+            system: "ob",
+            sources: { metrics: true, logs: true, traces: true, events: true },
+            runs: [],
+          },
+        ],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      },
+    });
+    renderAt("/");
+    expect(await screen.findByText("0123456789ab")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLSelectElement>("Dataset").value).toBe("synth");
+    expect(screen.getByText("1 case")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "live (1 case)" })).toBeTruthy();
+  });
+
   it("defaults the AI mode of a new run to the gateway's default from /health", async () => {
     stubGateway({ "/health": { ...health, ai: { ...health.ai, default_mode: "record" } } });
     renderAt("/");

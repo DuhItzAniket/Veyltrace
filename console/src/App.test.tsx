@@ -110,7 +110,7 @@ describe("connection", () => {
     stubGateway();
     renderAt("/connection");
     fireEvent.click(await screen.findByRole("button", { name: "Test connection" }));
-    expect((await screen.findByText(/^Connected: gateway 0\.1\.0/)).textContent).toContain("status ok");
+    expect((await screen.findByText(/^Connected: gateway 1\.0\.0/)).textContent).toContain("status ok");
   });
 
   it("tests a connection whose token the gateway refuses, without leaving the screen", async () => {

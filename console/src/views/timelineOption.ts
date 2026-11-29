@@ -32,7 +32,36 @@ export interface PanelData {
 }
 
 export const PANEL_HEIGHT = 150; // px per panel (a priori: readable on a 360 px phone)
-const TOP = 50; // px above the first grid, for the panel title and the mark labels
+const TOP = 64; // px above the first grid, for the panel title and two rows of mark labels
+// Mark labels closer than this share of the time span would overlap on a phone ("change" at
+// 00:18 and "alert · onset" at 00:22 drew as "chaalert · onset"), so they alternate between two
+// rows LABEL_ROW_PX apart (a priori: a 390 px chart, 11 px labels of up to ~14 characters).
+const LABEL_CLOSE_SHARE = 0.2;
+const LABEL_ROW_PX = 14;
+const LABEL_DISTANCE_PX = 4;
+// Axis ticks as clock times at every level: at a midnight boundary ECharts would print the year.
+const TIME_TICKS = {
+  year: "{HH}:{mm}",
+  month: "{HH}:{mm}",
+  day: "{HH}:{mm}",
+  hour: "{HH}:{mm}",
+  minute: "{HH}:{mm}",
+  second: "{HH}:{mm}:{ss}",
+  millisecond: "{HH}:{mm}:{ss}",
+  none: "{HH}:{mm}:{ss}",
+};
+
+/** Label row (0 or 1) of each marker, in time order: a marker close to the one before it takes
+ * the other row, so neighbouring labels never print on top of each other. */
+export function labelRows(times: readonly number[], span: number): number[] {
+  const rows: number[] = [];
+  times.forEach((t, i) => {
+    const prev = times[i - 1];
+    const close = prev !== undefined && span > 0 && (t - prev) / span < LABEL_CLOSE_SHARE;
+    rows.push(close ? 1 - (rows[i - 1] ?? 0) : 0);
+  });
+  return rows;
+}
 const GAP = 72; // px between grids, for the x labels and the next panel title
 const BOTTOM = 28;
 
@@ -56,6 +85,15 @@ export function timelineOption(
   reducedMotion: boolean,
 ): TimelineOption {
   const grouped = groupMarkers(marks.markers);
+  const xs = [
+    ...data.flatMap((d) => d.lines.flatMap((l) => l.points.map((p) => p[0]))),
+    ...grouped.map((m) => m.t_ns / 1e6),
+  ];
+  const span = xs.length === 0 ? 0 : Math.max(...xs) - Math.min(...xs);
+  const rows = labelRows(
+    grouped.map((m) => m.t_ns / 1e6),
+    span,
+  );
   const grids: GridComponentOption[] = data.map((_, i) => ({
     left: 64,
     right: 20,
@@ -89,7 +127,7 @@ export function timelineOption(
               markArea: {
                 silent: true,
                 itemStyle: { color: t.surface2, opacity: 0.6 },
-                label: { show: i === 0, color: t.textMuted, fontSize: 11, position: "insideTop" },
+                label: { show: false },
                 data: marks.bands.map((b) => [
                   { name: b.name, xAxis: b.start_ns / 1e6 },
                   { xAxis: b.end_ns / 1e6 },
@@ -99,7 +137,7 @@ export function timelineOption(
                 silent: true,
                 symbol: ["none", "none"],
                 animation: !reducedMotion,
-                data: grouped.map((m) => ({
+                data: grouped.map((m, k) => ({
                   name: m.label,
                   xAxis: m.t_ns / 1e6,
                   lineStyle: { ...markStyle(m.kinds, t), width: m.kinds.includes("alert") ? 1.6 : 1.2 },
@@ -110,6 +148,7 @@ export function timelineOption(
                     color: markStyle(m.kinds, t).color,
                     fontSize: 11,
                     position: "end",
+                    distance: LABEL_DISTANCE_PX + (rows[k] ?? 0) * LABEL_ROW_PX,
                   },
                 })),
               },
@@ -118,6 +157,33 @@ export function timelineOption(
       });
     });
   });
+  // The window names ride on a data-less series whose transparent markArea sits above the lines (z 5
+  // over the line series' z 3; a markArea is drawn under its own series), so no line covers them.
+  if (data.length > 0 && marks.bands.length > 0)
+    series.push({
+      type: "line",
+      name: "windows",
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: [],
+      silent: true,
+      tooltip: { show: false },
+      markArea: {
+        silent: true,
+        z: 5,
+        itemStyle: { color: "transparent" },
+        label: {
+          show: true,
+          color: t.textMuted,
+          fontSize: 11,
+          position: "insideTopLeft",
+          backgroundColor: t.bg,
+          padding: [1, 3],
+          borderRadius: 2,
+        },
+        data: marks.bands.map((b) => [{ name: b.name, xAxis: b.start_ns / 1e6 }, { xAxis: b.end_ns / 1e6 }]),
+      },
+    });
   return {
     useUTC: true,
     animation: !reducedMotion,
@@ -138,7 +204,7 @@ export function timelineOption(
       gridIndex: i,
       axisLine,
       axisTick: { lineStyle: { color: t.border } },
-      axisLabel: { ...axisLabel, show: true },
+      axisLabel: { ...axisLabel, show: true, formatter: TIME_TICKS },
       splitLine: { show: false },
     })),
     yAxis: data.map((d, i) => ({
@@ -147,7 +213,7 @@ export function timelineOption(
       scale: true,
       name: `${d.panel.service} · ${d.signal ?? "no series"}${d.lines[0]?.unit ? ` (${d.lines[0].unit})` : ""}`,
       nameLocation: "end",
-      nameGap: 24,
+      nameGap: 38, // above the two rows of mark labels
       nameTextStyle: { ...axisLabel, color: t.text, fontWeight: 600, align: "left" },
       axisLine,
       axisLabel,

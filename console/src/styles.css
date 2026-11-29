@@ -238,6 +238,8 @@ input {
 .btn-run {
   color: var(--link);
   border-color: var(--brand-strong);
+  /* "Starting…" is wider than "Run": a fixed floor keeps the table from jumping on click. */
+  min-width: 6.5rem;
 }
 .btn-run:hover:not(:disabled) {
   background: var(--brand-weak);
@@ -759,6 +761,15 @@ tr.is-top > * {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+}
+/* A one-line warning under a control: text in --warn (AA on --bg) with a shape, never colour alone. */
+.field-note {
+  margin: 0.3rem 0 0;
+  font-size: 0.85rem;
+  max-width: 28rem;
+}
+.warn-text {
+  color: var(--warn);
 }
 .pager {
   display: flex;
@@ -1688,60 +1699,10 @@ details.disclosure[open] > summary {
   }
 }
 
-@media (max-width: 760px) {
-  :root {
-    --target: 44px;
-    --header-h: 56px;
-  }
-  .app-header-inner {
-    flex-wrap: wrap;
-    gap: 0 0.75rem;
-    padding-top: 0.4rem;
-  }
-  .brand-sub {
-    display: none;
-  }
-  .nav {
-    order: 3;
-    width: 100%;
-    margin: 0 calc(-1 * var(--gutter));
-    padding: 0 var(--gutter) 0.3rem;
-    overflow-x: auto;
-  }
-  .theme-switch label {
-    min-height: 36px;
-  }
-  .theme-switch .label-text {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .page {
-    padding-top: 1rem;
-  }
-  h2 {
-    font-size: 1.3rem;
-  }
-  .card {
-    padding: 1rem;
-  }
-  .banner {
-    padding: 1rem 1rem 1rem 1.25rem;
-  }
-  .banner h3 {
-    font-size: 1.35rem;
-  }
-  .badge {
-    min-height: 36px;
-  }
-  .btn-small {
-    min-height: 40px;
-  }
-
-  /* Stacked tables (cases, ranked candidates) become one card per row; cells carry their column
-     name, and the row header is the card title. Other tables scroll inside their frame. */
+@media (max-width: 960px) {
+  /* Stacked tables (cases, ranked candidates) become one card per row up to 960 px (below that the
+     ranked table's eight columns and 18rem of badges scrolled sideways and cut a badge). Cells carry
+     their column name, and the row header is the card title. Other tables scroll in their frame. */
   .stack-table,
   .stack-table tbody {
     display: block;
@@ -1822,6 +1783,60 @@ details.disclosure[open] > summary {
   .stack-table .badges {
     min-width: 0;
   }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --target: 44px;
+    --header-h: 56px;
+  }
+  .app-header-inner {
+    flex-wrap: wrap;
+    gap: 0 0.75rem;
+    padding-top: 0.4rem;
+  }
+  .brand-sub {
+    display: none;
+  }
+  .nav {
+    order: 3;
+    width: 100%;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 0 var(--gutter) 0.3rem;
+    overflow-x: auto;
+  }
+  .theme-switch label {
+    min-height: 36px;
+  }
+  .theme-switch .label-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .page {
+    padding-top: 1rem;
+  }
+  h2 {
+    font-size: 1.3rem;
+  }
+  .card {
+    padding: 1rem;
+  }
+  .banner {
+    padding: 1rem 1rem 1rem 1.25rem;
+  }
+  .banner h3 {
+    font-size: 1.35rem;
+  }
+  .badge {
+    min-height: 36px;
+  }
+  .btn-small {
+    min-height: 40px;
+  }
+
   .facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

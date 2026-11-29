@@ -11,11 +11,13 @@ import type {
   VerdictRanked,
   VerdictRankedTrials,
 } from "../../../contracts/generated/ts/api";
+import { TRIAL_TEXT, trialResultText } from "./trials";
 import { AiModeChip, AtomLink, Drawer, Field, STATUS_SHAPE } from "./ui";
 
 type TrialId = VerdictRankedTrials["id"];
 
 const BADGE: Record<VerdictRankedTrials["result"], string> = { pass: "●", fail: "✖", untestable: "○" };
+const MISSED: Record<string, string> = { fail: "failed", untestable: "untestable", absent: "not run" };
 const TRIALS: TrialId[] = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"];
 
 function Headline({ verdict }: { verdict: Verdict }) {
@@ -69,9 +71,19 @@ function TrialsLine({ top, lock }: { top: VerdictRanked; lock: ConfigLock | unde
   }
   const mandatory = mandatoryTrials(lock, top);
   const passed = top.trials.filter((t) => mandatory.includes(t.id) && t.result === "pass").length;
+  // Name the ones that did not pass: listing every mandatory id reads as if all of them passed.
+  const missed = mandatory.filter((id) => top.trials.find((t) => t.id === id)?.result !== "pass");
+  const detail =
+    missed.length === 0
+      ? `all of ${mandatory.join(", ")}`
+      : missed
+          .map(
+            (id) => `${id} ${MISSED[top.trials.find((t) => t.id === id)?.result ?? "absent"] ?? "not run"}`,
+          )
+          .join(", ");
   return (
     <>
-      {passed} of {mandatory.length} mandatory trials passed for {top.service} ({mandatory.join(", ")})
+      {passed} of {mandatory.length} mandatory trials passed for {top.service} ({detail})
     </>
   );
 }
@@ -318,8 +330,9 @@ export function TrialPanel({ verdict }: { verdict: Verdict }) {
         <span className="shape" aria-hidden="true">
           {BADGE[trial.result]}
         </span>
-        <p>{trial.reason === null ? trial.result : `${trial.result}: ${trial.reason}`}</p>
+        <p>{trialResultText(trial.result, trial.reason)}</p>
       </div>
+      <p className="muted">{TRIAL_TEXT[trial.id]}</p>
       <h4>Atoms</h4>
       {trial.atoms.length === 0 ? (
         <p className="muted">No atoms.</p>
@@ -345,6 +358,7 @@ export function Glossary() {
     ["margin", "Margin: (V_top − V_runner-up) / V_top."],
     ["alpha", "α: the miscoverage level of the conformal set."],
     ["q_hat", "q̂: the conformal threshold from calibration; null means +∞."],
+    ...TRIALS.map((t): [string, string] => [t, `${t}. ${TRIAL_TEXT[t] ?? ""}`]),
   ];
   return (
     <section aria-label="Verdict fields" className="card glossary">

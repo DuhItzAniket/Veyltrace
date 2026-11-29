@@ -17,7 +17,9 @@ vi.mock("../views/GraphCanvas", () => ({
 vi.mock("../views/TimelineChart", () => ({
   default: ({ option }: { option: TimelineOption }) => (
     <div data-testid="timeline-chart">
-      {Array.isArray(option.series) ? option.series.length : 0} lines drawn
+      {/* The data-less "windows" series only carries the window names above the lines. */}
+      {Array.isArray(option.series) ? option.series.filter((x) => x.name !== "windows").length : 0} lines
+      drawn
     </div>
   ),
 }));

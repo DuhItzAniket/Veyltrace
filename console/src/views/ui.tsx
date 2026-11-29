@@ -142,10 +142,14 @@ export function AiModeChip({ mode }: { mode: RunStatus["ai_mode"] }) {
 }
 
 /**
- * A side sheet (full screen on a phone) for the trial and atom details. Focus moves to its heading
- * when it opens; Escape, the close button or the scrim close it. Sheets can stack (an atom opened
- * from a trial); the newest is on top and Escape closes only that one.
+ * A side sheet (full screen on a phone) for the trial and atom details: a modal dialog. Focus moves
+ * to its heading when it opens, Tab and Shift+Tab stay inside it, and on close focus returns to the
+ * control that opened it. Escape, the close button or the scrim close it. Sheets can stack (an atom
+ * opened from a trial); the newest is on top, and Escape and the focus trap act only on that one.
  */
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function Drawer(props: { label: string; title: ReactNode; onClose: () => void; children: ReactNode }) {
   const { label, title, onClose, children } = props;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -153,12 +157,36 @@ export function Drawer(props: { label: string; title: ReactNode; onClose: () => 
   useEffect(() => {
     close.current = onClose;
   });
+  // The opener, captured before focus moves into the sheet, gets focus back when the sheet closes.
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (opener?.isConnected === true) opener.focus();
+    };
+  }, []);
   useEffect(() => {
     heading.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
       const drawers = document.querySelectorAll(".drawer");
-      if (drawers[drawers.length - 1] === heading.current?.closest(".drawer")) close.current();
+      const sheet = heading.current?.closest(".drawer");
+      if (sheet == null || drawers[drawers.length - 1] !== sheet) return;
+      if (e.key === "Escape") {
+        close.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusable = Array.from(sheet.querySelectorAll<HTMLElement>(FOCUSABLE));
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (first === undefined || last === undefined) return;
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === heading.current || !sheet.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !sheet.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -169,7 +197,7 @@ export function Drawer(props: { label: string; title: ReactNode; onClose: () => 
     <>
       {/* Pointer shortcut only; keyboard users have Escape and the Close button. */}
       <div className="scrim" aria-hidden="true" onClick={onClose} />
-      <section aria-label={label} className="drawer">
+      <section role="dialog" aria-modal="true" aria-label={label} className="drawer">
         <div className="drawer-head">
           <h3 ref={heading} tabIndex={-1}>
             {title}

@@ -21,12 +21,14 @@ import {
   renderAt,
   stubGateway,
 } from "../test/gateway";
+import aiProposals from "../fixtures/synth-ai-record/proposals.json";
 import { checkFor, claimKey, claimMatrix } from "./claims";
 import { buildGraph, layoutShape } from "./graphModel";
 import { narratorText } from "./IncidentCard";
+import { traceReason } from "./Proposals";
 import { REPLAY_MEANING, replayPoll } from "./Receipt";
 import { annotations, choosePanels, groupMarkers, toLines } from "./timelineModel";
-import { timelineOption } from "./timelineOption";
+import { labelRows, timelineOption } from "./timelineOption";
 import { readTokens } from "../tokens";
 
 afterEach(() => {
@@ -197,6 +199,22 @@ describe("timeline (f)", () => {
     expect(series[1]?.markLine?.data.every((d) => !d.label.show)).toBe(true);
   });
 
+  it("puts close marker labels on alternate rows and prints clock-time ticks", () => {
+    // Final review of #679: at 390 px "change" (00:18) and "alert · onset" (00:22) overlapped.
+    expect(labelRows([0, 4, 8, 100], 100)).toEqual([0, 1, 0, 0]);
+    expect(labelRows([0, 50], 100)).toEqual([0, 0]);
+    const panel = { service: "p", roles: ["root"], signals: ["x"] };
+    const lines = [{ seriesId: "s", name: "x", unit: null, points: [[0, 1] as [number, number]] }];
+    const option = timelineOption(
+      [{ panel, signal: "x", lines }],
+      { bands: [], markers: [] },
+      readTokens(),
+      true,
+    );
+    const axes = option.xAxis as { axisLabel: { formatter: Record<string, string> } }[];
+    expect(axes[0]?.axisLabel.formatter.year).toBe("{HH}:{mm}");
+  });
+
   it("draws the chart lazily and lists the marks in the table view", async () => {
     const calls = stubGateway();
     renderAt(`/runs/${CONFIRMED}`);
@@ -224,7 +242,7 @@ describe("incident card (h)", () => {
     const sentence = card.getByText(/^Its strongest internal signal/).closest("li");
     if (sentence === null) throw new Error("no summary sentence");
     fireEvent.click(within(sentence).getByRole("link", { name: "Cited atom Ed5c1d9ce83" }));
-    expect(await screen.findByRole("region", { name: "Atom Ed5c1d9ce83" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Atom Ed5c1d9ce83" })).toBeTruthy();
     expect(
       card.getByRole("link", { name: "payment logs anomaly (incident): atom Ed5c1d9ce83" }).textContent,
     ).toBe("8 z");
@@ -270,6 +288,25 @@ describe("claim matrix (d) and proposals (g)", () => {
     expect(checkFor(claim as never, "nowhere", aiEvidence.items as never)).toBeUndefined();
   });
 
+  it("says why Relentra failed, from the agent trace", async () => {
+    // Final review of #679: a run whose model was unreachable showed only "proposed nothing".
+    stubGateway({
+      [`/runs/${AI_RECORD}/proposals`]: { ...aiProposals, status: "failed", proposals: [] },
+      [`/runs/${AI_RECORD}/agent-trace`]: {
+        chain_ok: true,
+        lines: [
+          { seq: 0, type: "state", state: "start" },
+          { seq: 1, type: "state", state: "provider_error" },
+        ],
+      },
+    });
+    renderAt(`/runs/${AI_RECORD}`);
+    const panel = await region("Proposals");
+    expect(await panel.findByText(/^Relentra failed: the model could not be reached/)).toBeTruthy();
+    expect(panel.getByText(/agent trace: provider_error/)).toBeTruthy();
+    expect(traceReason([{ type: "state", state: "validated" }])).toBeUndefined();
+  });
+
   it("shows an empty matrix and 'AI off' proposals for an AI-off run", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}`);
@@ -306,7 +343,9 @@ describe("claim matrix (d) and proposals (g)", () => {
     });
     expect(cell.textContent).toContain("yes");
     fireEvent.click(cell);
-    const atom = await region(`Atom ${cell.getAttribute("title") ?? ""}`);
+    const atom = within(
+      await screen.findByRole("dialog", { name: `Atom ${cell.getAttribute("title") ?? ""}` }),
+    );
     expect(await atom.findByText("claim_check")).toBeTruthy();
   });
 });

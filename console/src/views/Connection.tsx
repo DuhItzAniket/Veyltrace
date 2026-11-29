@@ -9,7 +9,7 @@ import { type SyntheticEvent, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
-import { ApiError, api, connection, gatewayOrigin, setConnection } from "../api";
+import { ApiError, api, connection, gatewayOrigin, pageHasNoGateway, setConnection } from "../api";
 import { type Connection as Saved, normaliseOrigin, parsePairing, saveConnection } from "../connection";
 import { ThemeSwitch } from "./ThemeSwitch";
 
@@ -120,7 +120,11 @@ export function Connection() {
           <div className="card-head">
             <h3 id="gateway-heading">Gateway</h3>
             <span className="muted small">
-              {saved.origin === "" ? "this page's origin" : saved.origin}
+              {saved.origin !== ""
+                ? saved.origin
+                : pageHasNoGateway()
+                  ? "no gateway set"
+                  : `this page (${window.location.origin})`}
               {saved.token === "" ? "" : " · token saved"}
             </span>
           </div>
@@ -132,7 +136,9 @@ export function Connection() {
               inputMode="url"
               autoComplete="url"
               spellCheck={false}
-              placeholder="Same origin as this page"
+              placeholder={
+                pageHasNoGateway() ? "http://192.168.1.4:8000" : `${window.location.origin} (this page)`
+              }
               value={origin}
               aria-invalid={invalid}
               aria-describedby="origin-help"
@@ -144,7 +150,11 @@ export function Connection() {
             <small id="origin-help">
               {invalid
                 ? "Enter an http:// or https:// URL, for example https://laptop.tailnet.ts.net:8000."
-                : `Requests go to ${target === "" ? "this page's origin" : target}/api/v1.`}
+                : target !== ""
+                  ? `Requests go to ${target}/api/v1.`
+                  : pageHasNoGateway()
+                    ? "No gateway set yet: enter the address that the pair command or the desktop app's Pair a phone window shows."
+                    : `Empty: requests go to this page's own origin, ${window.location.origin}/api/v1.`}
             </small>
           </div>
           <div className="field">

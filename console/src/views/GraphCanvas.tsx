@@ -8,6 +8,7 @@ import cytoscape from "cytoscape";
 import { useEffect, useRef } from "react";
 
 import type { Tokens } from "../tokens";
+import { arcSameLevelEdges } from "./graphArc";
 import { type GraphModel, type NodeView, layoutShape } from "./graphModel";
 
 const LEVEL_H = 90; // px between layout levels at zoom 1 (a priori: a label and an arrow fit)
@@ -71,6 +72,14 @@ function style(t: Tokens): cytoscape.StylesheetJson {
         "arrow-scale": 0.9,
       },
     },
+    {
+      selector: "edge.level",
+      style: {
+        "curve-style": "unbundled-bezier",
+        "control-point-distances": "data(bend)",
+        "control-point-weights": 0.5,
+      },
+    },
     { selector: "edge.unknown", style: { "line-style": "dotted" } },
     {
       selector: "edge.anomalous",
@@ -131,6 +140,7 @@ export default function GraphCanvas({ model, tokens }: { model: GraphModel; toke
       autoungrabify: true,
       autounselectify: true,
     });
+    arcSameLevelEdges(cy);
     // The frame takes the drawing's height at the zoom that fits its width, so there is no band of
     // empty canvas above and below a small graph, and a narrow phone frame gets a shorter canvas.
     const bounds = cy.elements().boundingBox();

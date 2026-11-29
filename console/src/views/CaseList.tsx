@@ -13,6 +13,12 @@ import { AiModeChip, Chip, Failure, Pager, RunStateChip, StatusChip } from "./ui
 
 const PAGE = 50; // cases per page (a priori: one screen of rows)
 const AI_MODES: RunRequest["ai_mode"][] = ["off", "record", "replay"];
+const LIVE_DATASET = "live"; // the gateway's snapshot dataset (veyltrace_gateway.snapshot)
+
+/** "1 case", "2 cases". */
+function cases_(n: number): string {
+  return `${String(n)} ${n === 1 ? "case" : "cases"}`;
+}
 const UNKNOWN = "unknown until the first run";
 
 /** The case's finished runs and every queued, running or failed run the gateway reports for it
@@ -74,8 +80,10 @@ function CaseRow(props: {
   c: CaseSummary;
   states: Map<string, RunStatus>;
   defaultMode: RunRequest["ai_mode"];
+  /** /health `ai.reachable`: false when the gateway's probe found no model runtime. */
+  aiReachable: boolean | null | undefined;
 }) {
-  const { c, states, defaultMode } = props;
+  const { c, states, defaultMode, aiReachable } = props;
   const navigate = useNavigate();
   const [chosen, setMode] = useState<RunRequest["ai_mode"] | null>(null);
   const mode = chosen ?? defaultMode;
@@ -119,6 +127,7 @@ function CaseRow(props: {
               {AI_MODES.map((m) => (
                 <option key={m} value={m}>
                   AI {m}
+                  {m === "record" && aiReachable === false ? " (model unreachable)" : ""}
                 </option>
               ))}
             </select>
@@ -136,6 +145,14 @@ function CaseRow(props: {
             {start.isPending ? "Starting…" : "Run"}
           </button>
         </div>
+        {mode === "record" && aiReachable === false && (
+          <p className="field-note warn-text">
+            <span className="shape" aria-hidden="true">
+              ▲
+            </span>{" "}
+            The gateway cannot reach the model, so an AI record run proposes nothing and Relentra fails.
+          </p>
+        )}
         {start.error !== null && <Failure error={start.error} />}
       </td>
     </tr>
@@ -146,9 +163,15 @@ export function CaseList() {
   const [params, setParams] = useSearchParams();
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api.datasets() });
-  // Default: the first dataset with cases (the live dataset is listed first and starts empty).
+  // Default: the first dataset with cases other than `live` (listed first; its snapshots have an
+  // unknown system and no runs, a poor first page), then `live`, then the first one.
   const dataset =
-    params.get("dataset") ?? (datasets.data?.find((d) => d.cases > 0) ?? datasets.data?.[0])?.dataset;
+    params.get("dataset") ??
+    (
+      datasets.data?.find((d) => d.cases > 0 && d.dataset !== LIVE_DATASET) ??
+      datasets.data?.find((d) => d.cases > 0) ??
+      datasets.data?.[0]
+    )?.dataset;
   const offset = Number(params.get("offset") ?? "0");
   const cases = useQuery({
     queryKey: ["cases", dataset, offset],
@@ -176,9 +199,7 @@ export function CaseList() {
         <div>
           <h2 id="cases-heading">Cases</h2>
           <p className="muted">
-            {page === undefined
-              ? "Each case with its runs and their verdicts."
-              : `${String(page.total)} cases`}
+            {page === undefined ? "Each case with its runs and their verdicts." : cases_(page.total)}
           </p>
         </div>
         <div className="toolbar">
@@ -192,7 +213,7 @@ export function CaseList() {
             >
               {datasets.data.map((d) => (
                 <option key={d.dataset} value={d.dataset}>
-                  {d.dataset} ({d.cases} cases)
+                  {d.dataset} ({cases_(d.cases)})
                 </option>
               ))}
             </select>
@@ -220,7 +241,13 @@ export function CaseList() {
               </thead>
               <tbody>
                 {page.items.map((c) => (
-                  <CaseRow key={c.case_id} c={c} states={states} defaultMode={defaultMode} />
+                  <CaseRow
+                    key={c.case_id}
+                    c={c}
+                    states={states}
+                    defaultMode={defaultMode}
+                    aiReachable={health.data?.ai.reachable}
+                  />
                 ))}
               </tbody>
             </table>
