@@ -406,7 +406,7 @@ Parameter types follow FaultLoom's `Param` ([engines/06 §3.5](engines/06-faultl
 | Field | Type | Notes |
 |---|---|---|
 | `schema_version`, `case_id` | str | `schema_version` is `1.1.x` (`proposals[].rank` in 1.1.0, CCR #409) |
-| `status` | str | `complete \| budget_exhausted \| failed \| skipped` (`skipped`: no LLM call, because the slate is empty, `relentra.enabled` is false or `mode = investigate` in v1.0; [08 §3.1](engines/08-relentra.md) step 4) |
+| `status` | str | `complete \| budget_exhausted \| failed \| skipped` (`skipped`: no LLM call, because the slate is empty or `relentra.enabled` is false; since v1.0.0 (#679) `mode = investigate` runs the investigator instead of skipping, [08 §3.1](engines/08-relentra.md) step 4) |
 | `mode` | str | `brief \| investigate \| external` (`external`: hypotheses not produced by Relentra. The MCP `verify_hypothesis` tool writes them into a derived run `runs/<dataset>/<case_id>/<run_id>-x<12 hex>/` ([06 §4](06-gateway-and-console.md#4-mcp-server)), and bench writes them for planted proposals) |
 | `model`? | {`provider`, `name`, `gguf_sha256`?, `params`: {`temperature`, `seed`, `top_k`?, `top_p`?, `presence_penalty`?, `thinking`?: bool, `max_tokens`}} | null for `mode = external` and for `status = skipped`; `provider` ∈ `ollama \| llamacpp \| openai_compat \| fake`; `seed` is an integer in [0, 2³¹ − 1) |
 | `budget_used` | {`turns`, `tokens_in`, `tokens_out`, `wall_ms`} | `wall_ms` is a float; it comes from the cassette in replay, so replays match |

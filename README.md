@@ -66,7 +66,7 @@ uv run veyltrace replay runs/synth/<case_id>/<run_id>/receipt.json
 
 ## Use it
 
-**Desktop app** (Windows and Linux built and tested; macOS not built yet): the installer bundles the engine, so it needs no Python or uv. It starts the gateway on loopback and shows the console. How it works and how to build it: [apps/veyltrace/README.md](apps/veyltrace/README.md). The installers are unsigned, so Windows SmartScreen and macOS Gatekeeper warn on first start.
+**Desktop app** (Windows and Linux built and tested, with a console older than the release's; macOS not built yet): the installer bundles the engine, so it needs no Python or uv. It starts the gateway on loopback and shows the console. How it works and how to build it: [apps/veyltrace/README.md](apps/veyltrace/README.md). The installers are unsigned, so Windows SmartScreen and macOS Gatekeeper warn on first start.
 
 **From a checkout:** build the console once, then start the gateway, which serves the API and the console on one origin:
 

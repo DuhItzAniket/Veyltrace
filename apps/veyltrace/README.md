@@ -124,10 +124,10 @@ target's own interpreter.
 
 | Platform | Where | Output | Status |
 |---|---|---|---|
-| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested here |
-| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg |
+| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested here, with the console of 7bfb7d4c, which predates the last console changes of #679 (see [Sizes](#sizes)); not rebuilt at the release commit yet |
+| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built in WSL2 Ubuntu 24.04; smoke test passes; the .deb installs and starts the engine under WSLg; built at d3075ad8, with a console older than the release's (see [Sizes](#sizes)) |
 | macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
-| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | built here; installed and tested on a phone (Android 15), see [Phone app](#phone-app) |
+| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | built here; installed and tested on a phone (Android 15), see [Phone app](#phone-app); built at 7bfb7d4c, with a console older than the release's (see [Sizes](#sizes)) |
 | iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built here (no Mac); the `apps` workflow builds both; not yet run or tested |
 
 The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
@@ -323,7 +323,13 @@ Attaching any build to a release is a separate, manual step.
 
 ## Sizes
 
-Windows x64 (measured 2026-11-29, commit 7bfb7d4c, the final console of #679):
+The installers and APKs below were built from the apps branch at 7bfb7d4c (Linux: d3075ad8),
+before the last console commits of #679 were merged: the live view's RED charts, event feed and
+Diagnose now (27db02a0 and the commits after it), and the app fix 22361900. They bundle that older
+console. No installer has been built at the release commit yet; rebuild before attaching one to a
+release.
+
+Windows x64 (measured 2026-11-29, commit 7bfb7d4c):
 
 | Item | Size |
 |---|---|
@@ -331,7 +337,7 @@ Windows x64 (measured 2026-11-29, commit 7bfb7d4c, the final console of #679):
 | NSIS installer | 67.20 MiB |
 | Installed (per-user, silent install in 21 s) | 293.9 MB, 7,771 files |
 | Shell executable | 3.4 MB |
-| Console build (with the Inter faces) | 1.58 MB |
+| Console build (with the Inter faces) | 1.58 MB (the console of 7bfb7d4c) |
 | `build_runtime.py` (CPython archive cached, uv cache warm) | 39 s |
 | `pnpm bundle` (Rust release build warm) | 4 min |
 | Launch to engine ready (installed; first launch after install / warm) | 2.2 s / 1.6 s |

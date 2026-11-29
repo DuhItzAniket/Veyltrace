@@ -58,7 +58,7 @@ What changes, by stream (#679):
   - the remaining faults and decoys;
   - the OTel Demo profile;
   - `lab/release.py`, the datasheet and Croissant metadata;
-  - kind on the second laptop and a smoke capture.
+  - kind on the second laptop and a smoke capture (planned, not done: the first live run waits for the kind and Helm downloads, [05 §14.1](../05-fault-lab-and-dataset.md)).
 
   Publishing the VeylLab dataset is a later decision of the lead.
 - **Console:**
@@ -70,9 +70,9 @@ What changes, by stream (#679):
   - desktop on Windows, macOS and Linux runs a bundled CPython sidecar of the gateway;
   - Android and iOS are clients.
 
-  Windows, Linux and Android are built locally. macOS and iOS are built on GitHub macOS runners, unsigned.
+  Windows, Linux and Android are built locally. macOS and iOS are to be built on GitHub macOS runners, unsigned; the workflow exists but has not run, so those builds are not made or tested yet.
 
-Still out of v1.0.0 (open issues or later work, unchanged in the paper): #571, #514 (fix), #245, #256 (fix), #576 (fix), #540, #448/#450 (changes every config hash), the VeylLab and investigate experiments, Mondrian conformal, the FSE'26 adapter, and the v1.2 AI arms.
+Still out of v1.0.0 (open issues or later work, unchanged in the paper): the `ob` live run and smoke capture, the macOS and iOS builds, the `otel` faults (F10), #571, #514 (fix), #245, #256 (fix), #576 (fix), #540, #448/#450 (changes every config hash), the VeylLab and investigate experiments, Mondrian conformal, the FSE'26 adapter, and the v1.2 AI arms.
 
 ## Alternatives considered
 

@@ -3,7 +3,7 @@
 A fault-injection testbed that fits one 16 GB Windows laptop (Docker Desktop + WSL2), used for the live demo and to collect and build the VeylLab dataset. Collection beyond the demo captures has not been done, and no reported result uses a lab capture.
 
 - Profiles: `ob` (Online Boutique v0.10.7 on kind, Chaos Mesh 2.8.7, OTel Collector contrib v0.164.0; `--live-export` also sends the Collector's OTLP to the gateway's live receiver, live demo only) and `otel` (OpenTelemetry Demo 3.1.0 on Compose). Never both at once.
-- Fault catalog F01–F16 (`vlab/faults.py`; 05 §6). On `ob`:
+- Fault catalog F01–F09 and F11–F16 on `ob` (`vlab/faults.py`; 05 §6); F10 and the other `otel` faults are not built yet:
   - CPU, memory and disk;
   - network delay and loss;
   - pod kill, container restart and pod failure;
