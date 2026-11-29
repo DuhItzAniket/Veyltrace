@@ -77,6 +77,12 @@ These tests cover the decisions:
 
 Revisit after the first live run of the v1-catalog plan.
 
+**Live check, 2026-11-29** ([05 §14.1](../05-fault-lab-and-dataset.md#141-live-validation-note-2026-11-29-ob-catalog-completion)):
+
+- IOChaos on the read-only-rootfs redis did not inject. The overlay now sets `readOnlyRootFilesystem: false` on redis-cart in every case; with that, F03 injected (no SLI impact at L2).
+- HTTPChaos inside kind on Docker Desktop does not inject: the WSL2 kernel 6.18.58.1 has no legacy ebtables, which HTTPChaos needs. F09 stays in the catalog for kernels that have it.
+- The campaign now confirms `AllInjected` and times out stuck chaos deletes (05 §14.1).
+
 ## Evidence
 
 - [05 §6–§8](../05-fault-lab-and-dataset.md), [03 §13.1](../03-contracts.md#131-answer_key--key-case_id), the vendored manifest `lab/ob/upstream/kubernetes-manifests.yaml` (redis `/data` mount, Service ports).
