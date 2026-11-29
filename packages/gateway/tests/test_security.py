@@ -172,6 +172,19 @@ def test_cors_preflight_allows_the_authorization_header(lan_app: Any) -> None:
     assert refused.get(b"access-control-allow-origin") == VITE.encode()  # a 401 the browser can read
 
 
+def test_cors_preflight_allows_last_event_id(lan_app: Any) -> None:
+    """The console's /live/events fetch sends Last-Event-ID, which is not CORS-safelisted."""
+    preflight = [
+        (b"origin", b"tauri://localhost"),
+        (b"access-control-request-method", b"GET"),
+        (b"access-control-request-headers", b"authorization,last-event-id"),
+    ]
+    status, headers, _ = _request(lan_app, "/api/v1/live/events", preflight, "OPTIONS")
+    assert status == 200
+    allowed = headers[b"access-control-allow-headers"].lower()
+    assert b"last-event-id" in allowed and b"authorization" in allowed
+
+
 def test_tauri_origins_are_allowed() -> None:
     origins = load_settings(CONFIG).cors_origins
     assert {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"} <= set(origins)

@@ -181,12 +181,21 @@ export const api = {
   startReplay: (runId: string) => post("/api/v1/runs/{run_id}/replay", { run_id: runId }),
   /** 404 `replay_not_found` until a replay was requested (replays live in gateway memory). */
   replay: (runId: string) => get("/api/v1/runs/{run_id}/replay", { run_id: runId }),
+  /** 503 `live_disabled` when the gateway runs without `live.enabled` (06 §3.4). */
+  liveStatus: () => get("/api/v1/live/status", {}),
+  /** The entry services' RED series of the buffer (display only, 06 §3.4). */
+  liveSeries: () => get("/api/v1/live/series", {}),
+  /** "Diagnose now": snapshot the last `beforeMin` minutes (gateway default when omitted), queue the runs. */
+  liveDiagnose: (beforeMin?: number) =>
+    post("/api/v1/live/diagnose", {}, beforeMin === undefined ? {} : { before_min: beforeMin }),
 };
 
 /** One server-sent event: its `event:` name and its `data:` text (06 §3.2 run events). */
 export interface SseMessage {
   event: string;
   data: string;
+  /** The message's `id:` field, when it has one (the live stream numbers its events). */
+  id?: string;
 }
 
 /**
@@ -199,6 +208,7 @@ export function parseSse(buffer: string): { messages: SseMessage[]; rest: string
   const messages: SseMessage[] = [];
   for (const block of blocks) {
     let event = "message";
+    let id: string | undefined;
     const data: string[] = [];
     for (const line of block.split("\n")) {
       if (line === "" || line.startsWith(":")) continue;
@@ -207,29 +217,32 @@ export function parseSse(buffer: string): { messages: SseMessage[]; rest: string
       const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
       if (field === "event") event = value;
       else if (field === "data") data.push(value);
+      else if (field === "id") id = value;
     }
-    if (data.length > 0 || event !== "message") messages.push({ event, data: data.join("\n") });
+    if (data.length > 0 || event !== "message") {
+      const message: SseMessage = { event, data: data.join("\n") };
+      if (id !== undefined) message.id = id;
+      messages.push(message);
+    }
   }
   return { messages, rest };
 }
 
-/**
- * Read `GET /runs/{id}/events` until it ends, calling `onMessage` per event. Uses fetch rather than
- * EventSource, which cannot send the Authorization header (the token never goes in a URL). Rejects
- * when the stream cannot be opened or breaks, so the caller can fall back to polling.
- */
-export async function streamRunEvents(
-  runId: string,
+/** Read one event stream until it ends (fetch + a streamed body; module comment of streamRunEvents). */
+async function streamEvents(
+  path: string,
   onMessage: (message: SseMessage) => void,
   signal: AbortSignal,
+  lastEventId?: string,
+  onOpen?: () => void,
 ): Promise<void> {
   const c = current;
-  const response = await fetch(url(c, fill("/api/v1/runs/{run_id}/events", { run_id: runId })), {
-    headers: headers(c, { accept: "text/event-stream" }),
-    signal,
-  });
+  const extra: Record<string, string> = { accept: "text/event-stream" };
+  if (lastEventId !== undefined) extra["last-event-id"] = lastEventId;
+  const response = await fetch(url(c, path), { headers: headers(c, extra), signal });
   if (!response.ok) throw await failure(response, c);
   if (response.body === null) throw new Error("the event stream has no body");
+  onOpen?.();
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {
@@ -240,4 +253,31 @@ export async function streamRunEvents(
     parsed.messages.forEach(onMessage);
   }
   parseSse(`${buffer}\n\n`).messages.forEach(onMessage);
+}
+
+/**
+ * Read `GET /runs/{id}/events` until it ends, calling `onMessage` per event. Uses fetch rather than
+ * EventSource, which cannot send the Authorization header (the token never goes in a URL). Rejects
+ * when the stream cannot be opened or breaks, so the caller can fall back to polling.
+ */
+export function streamRunEvents(
+  runId: string,
+  onMessage: (message: SseMessage) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  return streamEvents(fill("/api/v1/runs/{run_id}/events", { run_id: runId }), onMessage, signal);
+}
+
+/**
+ * Read `GET /live/events` (06 §3.4) until it ends or breaks. `lastEventId` is sent as the
+ * `Last-Event-ID` header on a reconnect, so the gateway replays the events missed meanwhile; the
+ * caller keeps the last id it saw and reconnects (EventSource would do this, but cannot send the token).
+ */
+export function streamLiveEvents(
+  onMessage: (message: SseMessage) => void,
+  signal: AbortSignal,
+  lastEventId?: string,
+  onOpen?: () => void,
+): Promise<void> {
+  return streamEvents("/api/v1/live/events", onMessage, signal, lastEventId, onOpen);
 }

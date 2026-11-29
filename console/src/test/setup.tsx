@@ -21,3 +21,7 @@ vi.mock("../views/TimelineChart", () => ({
     </div>
   ),
 }));
+
+vi.mock("../views/LiveChart", () => ({
+  default: ({ label }: { label: string }) => <div data-testid="live-chart">{label}</div>,
+}));

@@ -3,7 +3,7 @@
 // jobs.default_ai_mode from /health). Dataset and page live in the URL so the view can be shared.
 // On a phone the table turns into one card per case (styles.css, `.case-table`).
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import type { CaseSummary, RunRequest, RunStatus } from "../../../contracts/generated/ts/api";
@@ -23,7 +23,17 @@ function runIds(c: CaseSummary, states: Map<string, RunStatus>): string[] {
 }
 
 /** One run: id, job state, AI mode and, once done, the verdict status read from its verdict. */
-function RunEntry({ runId, status }: { runId: string; status: RunStatus | undefined }) {
+/** One run in a list: its link and chips. `children` (a live run's current step) stays inside the
+ * same list item, so a screen reader announces it with its run. */
+export function RunEntry({
+  runId,
+  status,
+  children,
+}: {
+  runId: string;
+  status: RunStatus | undefined;
+  children?: ReactNode;
+}) {
   const done = status?.state === "done";
   const verdict = useQuery({
     queryKey: ["verdict", runId],
@@ -55,6 +65,7 @@ function RunEntry({ runId, status }: { runId: string; status: RunStatus | undefi
           </>
         )}
       </Link>
+      {children}
     </li>
   );
 }
@@ -114,7 +125,8 @@ function CaseRow(props: {
           </label>
           <button
             type="button"
-            className="btn btn-primary"
+            // Secondary: one green call to action per row would make the list mostly green.
+            className="btn btn-run"
             aria-label={`Run ${c.case_id}`}
             disabled={start.isPending}
             onClick={() => {
@@ -134,7 +146,9 @@ export function CaseList() {
   const [params, setParams] = useSearchParams();
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api.datasets() });
-  const dataset = params.get("dataset") ?? datasets.data?.[0]?.dataset;
+  // Default: the first dataset with cases (the live dataset is listed first and starts empty).
+  const dataset =
+    params.get("dataset") ?? (datasets.data?.find((d) => d.cases > 0) ?? datasets.data?.[0])?.dataset;
   const offset = Number(params.get("offset") ?? "0");
   const cases = useQuery({
     queryKey: ["cases", dataset, offset],

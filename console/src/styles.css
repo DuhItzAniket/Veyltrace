@@ -188,7 +188,8 @@ code,
 .muted {
   color: var(--text-muted);
 }
-ul.plain {
+ul.plain,
+ol.plain {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -233,6 +234,13 @@ input {
 .btn-primary:hover:not(:disabled) {
   background: var(--brand-strong);
   filter: brightness(0.94);
+}
+.btn-run {
+  color: var(--link);
+  border-color: var(--brand-strong);
+}
+.btn-run:hover:not(:disabled) {
+  background: var(--brand-weak);
 }
 .btn-ghost {
   border-color: transparent;
@@ -697,6 +705,10 @@ td.num {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Service ids such as cart/cart-1 stay on one line in the ranked table. */
+.stack-table tbody th[scope="row"] {
+  white-space: nowrap;
+}
 tr.is-top > * {
   background: color-mix(in srgb, var(--brand-weak) 55%, transparent);
 }
@@ -881,8 +893,8 @@ tr.is-top > * {
   font-size: 0.8em;
 }
 .badge.pass {
-  background: var(--ok-weak);
-  border-color: var(--ok);
+  background: var(--bg);
+  border-color: var(--border);
 }
 .badge.pass .shape {
   color: var(--ok);
@@ -1152,12 +1164,56 @@ ol.path li:not(:last-child)::after {
 
 /* ---------- connection ---------- */
 
-.connect {
-  max-width: 40rem;
+.settings {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1rem;
+  align-items: start;
 }
-.connect form {
+.connect-form {
   display: grid;
   gap: 1rem;
+}
+.connect-form .card-head {
+  margin-bottom: 0;
+}
+.settings-side > .card {
+  display: grid;
+  gap: 0.6rem;
+}
+.settings-side p {
+  margin: 0;
+}
+textarea {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  resize: vertical;
+  width: 100%;
+}
+.field .actions {
+  margin-top: 0.25rem;
+}
+.theme-switch-large {
+  display: flex;
+  justify-self: start;
+}
+.theme-switch-large label {
+  min-height: var(--target);
+  padding: 0 0.9rem;
+  font-size: 0.9rem;
+}
+/* Beats the phone rule that hides the header switch's words. */
+.theme-switch.theme-switch-large .label-text {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
 }
 .token-row {
   display: flex;
@@ -1433,7 +1489,200 @@ table.matrix th code {
   margin-top: 0.5rem;
 }
 
+/* ---------- live view ---------- */
+
+.small {
+  font-size: 0.85rem;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.tile {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 0.9rem 1.1rem;
+  min-width: 0;
+}
+.tile p {
+  margin: 0;
+}
+.tile-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.tile-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem;
+  min-height: 2.75rem;
+  align-content: center;
+  padding: 0.35rem 0 0.2rem;
+}
+.tile-value .chip {
+  align-self: center;
+}
+.tile .big {
+  font-size: 1.5rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.tile-foot {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.live-panels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+.live-panel {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.75rem 0.5rem;
+}
+.live-panel figcaption {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0 0.25rem 0.5rem;
+}
+.live-panel-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.live-panel-value {
+  font-size: 1.35rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.live-canvas {
+  height: 150px;
+  width: 100%;
+}
+.live-canvas-empty {
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+}
+.key-line {
+  height: 0;
+  border-top: 2px solid var(--brand-strong);
+}
+.key-line-1 {
+  border-top: 2px dashed var(--info);
+}
+.key-line-2 {
+  border-top: 2px dotted var(--warn);
+}
+.live-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.live-columns > .card {
+  margin-bottom: 1rem;
+}
+ol.feed {
+  display: grid;
+}
+.feed-item {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+.feed-item:first-child {
+  border-top: 0;
+  padding-top: 0.2rem;
+}
+.feed-item p {
+  margin: 0;
+}
+.feed-item .chip {
+  justify-self: start;
+}
+.run-step {
+  margin: 0.1rem 0 0;
+  padding-left: 0.25rem;
+}
+.confirm {
+  border-color: var(--brand-strong);
+  box-shadow:
+    var(--shadow),
+    inset 4px 0 0 var(--brand);
+}
+.confirm h3 {
+  margin-bottom: 0.25rem;
+}
+.field-inline {
+  max-width: 22rem;
+  margin: 0.75rem 0;
+}
+input[type="number"] {
+  min-height: var(--target);
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  max-width: 100%;
+}
+ol.howto {
+  margin: 0.5rem 0 0.75rem;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.4rem;
+}
+details.disclosure > summary {
+  cursor: pointer;
+  font-weight: 650;
+  min-height: 1.5rem;
+}
+details.disclosure[open] > summary {
+  margin-bottom: 0.75rem;
+}
 @media (max-width: 960px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .live-panels,
+  .live-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 440px) {
+  .tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .feed-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+}
+
+@media (max-width: 960px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .grid-2 {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1592,9 +1841,6 @@ table.matrix th code {
 }
 
 @media (max-width: 760px) {
-  .graph-canvas {
-    height: 300px;
-  }
   dl.rows.hashes {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.1rem 0;

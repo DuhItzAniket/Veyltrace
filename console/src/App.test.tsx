@@ -42,6 +42,13 @@ describe("app shell", () => {
     expect(nav.getByRole("link", { name: "Cases" }).getAttribute("aria-current")).toBeNull();
   });
 
+  it("keeps Cases current on a run page", () => {
+    stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
+    expect(nav.getByRole("link", { name: "Cases" }).getAttribute("aria-current")).toBe("page");
+  });
+
   it("shows gateway health with its version, commit, AI default and live state", async () => {
     stubGateway();
     renderAt("/");
