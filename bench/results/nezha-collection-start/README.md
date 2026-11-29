@@ -17,8 +17,9 @@ those steps read is checked too: `--regenerate` now first resolves `config/` as 
 manifest's `code.commit` (it hashes to the manifest's `veyltrace:off` `config_sha256` for both
 datasets) and stops with exit 1 unless the `core`, `infralume`, `signalyth`, `anomara` and
 `causalith` sections of the current `config/` hash the same. The recorded rows were written before
-this check existed; it passes on the v1.0.0 work tree that added it, whose config differs from the
-frozen one only in the `causivra` section, which these steps do not read. Outcomes match
+this check existed; it passes on the v1.0.0 work tree, whose config differs from the frozen one only in
+sections these steps do not read (`causivra`, `relentra`) and in a commented-out block of
+`anomara.yaml`, which changes no key. Outcomes match
 `per_case.csv`: 96 `ok`, 5 `rejected` (`empty_window`, #514 finding 2). This is not bench output:
 no experiment YAML, no `summary.json`.
 
