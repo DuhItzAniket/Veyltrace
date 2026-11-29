@@ -1,6 +1,6 @@
 # 02 · Architecture (master spec)
 
-> **Status:** v2.0-draft · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-10-30
+> **Status:** v2.0, checked against the v1.0.0 code (#679) · **Owner:** Aniket Kumar (lead) · **Last updated:** 2026-11-29
 > This file wins every disagreement between docs. If another doc contradicts it, fix the other doc (or open an ADR to change this one).
 > Evidence for the design choices is in [the v2 research report](../reports/Veyltrace%20v2%20SOTA%20root%20cause%20analysis.md) and its [notes](../research_notes/Veyltrace%20v2%20SOTA%20root%20cause%20analysis/). Citations below use `[note §Q]`.
 
@@ -47,10 +47,11 @@ Non-engine components:
 | `contracts/` | JSON Schemas (source of truth) + generated Python/TS models | Reason (lead) |
 | `packages/core` (`veyltrace_core`) | canonical JSON, hashing, IDs, config, pipeline runner and its **alert step** (writes `alert`), CLI, synthetic case generator, test helpers | Reason (lead) |
 | `packages/llm` (`veyltrace_llm`) | LLM provider adapters (Ollama / llama.cpp / OpenAI-compatible), JSON-schema-constrained calls, cassette record/replay | Explain |
-| `packages/gateway` | FastAPI HTTP API, live OTLP receiver hosting (the MCP server is cut to v1.1, X-12) | Explain |
-| `console/` | React + TypeScript UI | Explain |
+| `packages/gateway` | FastAPI HTTP API, live OTLP receiver, alert watcher and event stream, the served console, a single-user bearer token, and the MCP server `veyltrace_gateway.mcp` (X-12, built for v1.0.0) | Explain |
+| `console/` | React + TypeScript UI, served by the gateway; light and dark themes | Explain |
 | `bench/` | dataset loaders, baselines, metrics, statistics, experiment runner, result tables | Reason |
-| `lab/` | laptop testbed (Online Boutique; the OTel Demo profile is cut to v1.1, 07 §1.1 item 5), fault catalog, load, capture packager, answer keys | Explain |
+| `lab/` | laptop testbed (Online Boutique, and the OTel Demo profile, whose faults are not built), fault catalog, load, capture packager, answer keys, VeylLab release build (`lab/release.py`) | Explain |
+| `apps/veyltrace` | Tauri 2 (Rust) shell: desktop apps (Windows, macOS, Linux) that run the bundled engine and gateway on the computer, and phone apps (Android, iOS) that are clients of a paired gateway ([README](../apps/veyltrace/README.md)) | Reason |
 
 ### 3.1 Why these boundaries
 
@@ -296,9 +297,10 @@ Rules:
 | Graph | networkx | small graphs (≤ 100 nodes) |
 | Models | Pydantic v2 generated from JSON Schema (datamodel-code-generator); TS via json-schema-to-typescript / openapi-typescript | CI fails on drift |
 | LLM runtime | llama.cpp `llama-server` (`-np 1`, `cache_prompt: false`, fixed seed) or Ollama (`OLLAMA_NUM_PARALLEL=1`, fixed `seed`, `temperature` per config); JSON-schema constrained decoding. Regeneration tests use llama.cpp; Ollama is the easy default for development | cassette replay is the guarantee |
-| API | FastAPI; MCP server (official Python SDK), cut to v1.1 (X-12) | MCP lets other agents call `verify_hypothesis` |
-| UI | React + Vite + TypeScript; ECharts (time series) and Cytoscape.js (graph) are cut to v1.1 | v1.0 shows the timeline and path as lists ([06](06-gateway-and-console.md) §5.2) |
-| Lab | Docker Desktop + WSL2 (raise to 11–12 GB), Online Boutique on kind, Chaos Mesh, OTel Collector contrib with `memory_limiter`; OTel Demo 3.x on Compose is cut to v1.1 | Train Ticket does not fit 16 GB |
+| API | FastAPI; MCP server (official Python SDK `mcp` 2.3.0, stdio or loopback streamable HTTP; X-12) | MCP lets other agents call `verify_hypothesis` |
+| UI | React + Vite + TypeScript; ECharts 6 (time series) and Cytoscape.js (graph), loaded lazily; light and dark themes from CSS tokens; Inter bundled, no CDN | the timeline and graph also have table views ([06](06-gateway-and-console.md) §5.2, §5.4) |
+| Apps | Tauri 2 (Rust). The desktop app bundles python-build-standalone CPython 3.12 with the locked wheels (no `bench`) and starts the gateway; the phone app loads the console only | pyarrow and DuckDB publish no phone wheels, so a phone is a client ([apps/veyltrace](../apps/veyltrace/README.md)) |
+| Lab | Docker Desktop + WSL2 (raise to 11–12 GB), Online Boutique on kind, Chaos Mesh, OTel Collector contrib with `memory_limiter`; OTel Demo 3.1.0 on Compose (profile `otel`, faults not built) | Train Ticket does not fit 16 GB |
 | Quality | ruff, pyright, pytest + hypothesis, eslint, prettier, vitest, pre-commit, towncrier, Conventional Commits | |
 | CI | GitHub Actions, pinned `ubuntu-24.04` only (public repo → free minutes; [10 §5.3](10-sdlc-and-quality.md)) | |
 
@@ -328,6 +330,8 @@ Rules:
 | Demo laptop | lab cluster (Online Boutique) + collector + gateway + console: ≈ 5–8.5 GB inside WSL2 (*estimate*). Adding a 9B model (≈ 6–7 GB) likely exceeds 16 GB, so the single-laptop demo runs with `--ai off` or the 4B model; the OTel Demo and Online Boutique are never run together | Explain lane |
 | Split demo | lab + engines on laptop A; Ollama on laptop B over LAN (`VEYLTRACE_ALLOW_REMOTE_LLM=1`) | fallback if RAM is tight |
 | Cassette demo | lab + engines live; LLM steps replayed from a cassette recorded earlier on a stronger machine (`ai.mode = replay`) | safest fallback; the receipt states it |
+| Desktop app | the Tauri app: bundled engine, gateway and console on loopback, for one user ([apps/veyltrace](../apps/veyltrace/README.md)) | anyone with a laptop |
+| Phone client | the phone app, or a browser on another device, connected to a gateway on the user's own computer over a LAN or VPN; that gateway then requires its single-user bearer token ([06 §3.6](06-gateway-and-console.md#36-binding-auth-cors-and-the-served-console)) | the desktop app's user |
 | Cloud (later) | same containers on one VM; Bedrock/OpenAI-compatible adapter | post-v1.0 |
 
 ## 11. Out of scope for v1.0 (do not build)
@@ -336,7 +340,7 @@ Rules:
 - A chat interface over raw logs.
 - GNN trace models, full causal discovery over all series, LLM-prior causal discovery `[novel_building_blocks §Q10]`.
 - LLM-as-judge anywhere in the decision path.
-- Multi-tenant auth, RBAC, hosted SaaS.
+- Multi-tenant auth, RBAC, hosted SaaS. The gateway's one per-install bearer token for a single user ([06 §3.6](06-gateway-and-console.md#36-binding-auth-cors-and-the-served-console)) is not account-based auth and is in scope.
 - Training or fine-tuning LLMs (a fine-tuned small verifier is a post-v1.0 research idea).
 
 ## 12. Open decisions (tracked as ADRs)
@@ -347,4 +351,4 @@ Rules:
 | Default local model per laptop | M0 `llama-bench` | Qwen3.5-9B Q4_K_M, else 4B |
 | FSE'26 TrainTicket set usable (size/format/licence)? | M1 | drop to "stretch" |
 | Calibration family split (per system vs pooled) | M2 | per benchmark family, LOSO reported |
-| Lab dataset target size | v1.1 (cut from M2; v1.0 has the demo captures) | ≥ 120 validated cases |
+| Lab dataset target size | open: `lab/release.py` builds the release layout in v1.0.0, but collection beyond the demo captures was not done, and publishing is a later decision of the lead ([ADR](adr/20261129-ak-v1-complete-scope.md)) | ≥ 120 validated cases |

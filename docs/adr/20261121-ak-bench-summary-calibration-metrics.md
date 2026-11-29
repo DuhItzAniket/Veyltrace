@@ -1,6 +1,6 @@
 # bench_summary 1.2 holds the calibration and RQ2 metric entries, and bench_manifest 1.1 the calibration files
 
-- **Status:** Proposed (approved as drafted by the manager for the lead, 21 Nov 2026; the lead accepts on merge)
+- **Status:** Accepted (lead, 29 Nov 2026, #679: `bench_summary` 1.2.0 and `bench_manifest` 1.1.0 are in `contracts/schemas/` as decided; approved as drafted on 21 Nov 2026)
 - **Date:** 2026-11-21
 - **Author:** Aniket Kumar (AK)
 - **Deciders:** the lead

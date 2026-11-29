@@ -52,7 +52,7 @@ uv run veyltrace bench tables --check
 
 ## 2. Rerun the AI-off experiments
 
-Check out the commit that the result's `manifest.json` names (`code.commit`). The commit is in the run id, so a different commit gives different run ids, though the same scores are expected.
+Check out the commit that the result's `manifest.json` names (`code.commit`). The commit is in the run id, so a different commit gives different run ids, though the same scores are expected. Do not rerun at `v1.0.0` instead: it adds code paths built after the engine freeze (off by default, so default outputs are unchanged), but its commit, and with it every run id, differs from the manifests.
 
 | Tag | Commit | Results produced there |
 |---|---|---|
@@ -106,4 +106,4 @@ The AI arms (`brief`, `agent-only:brief`) ran with `qwen3.5:9b`, the Q4_K_M blob
 
 ## What is not reproduced
 
-See [`bench/results/not_run.yaml`](bench/results/not_run.yaml) for the experiments cut from v1.0 and why (ADR [20261121-ak-r16-cut-list](docs/adr/20261121-ak-r16-cut-list.md)). Deviations from the pre-registration are listed in [04 §12](docs/04-evaluation-protocol.md).
+See [`bench/results/not_run.yaml`](bench/results/not_run.yaml) for the experiments not run in `results-v1` and why (ADR [20261121-ak-r16-cut-list](docs/adr/20261121-ak-r16-cut-list.md)). Deviations from the pre-registration are listed in [04 §12](docs/04-evaluation-protocol.md).

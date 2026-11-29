@@ -1,6 +1,6 @@
 # 03 · Data contracts
 
-> **Status:** v1.0 (frozen at tag `contracts-1.0`, [ADR](adr/20261116-ak-contracts-1-0-freeze.md); changes only as in §1 "After M1") · **Owner:** lead (file), producer lane (semantics) · **Last updated:** 2026-11-22 (#440: bench_replay, bench_replay_summary 1.0)
+> **Status:** v1.0 (frozen at tag `contracts-1.0`, [ADR](adr/20261116-ak-contracts-1-0-freeze.md); changes only as in §1 "After M1") · **Owner:** lead (file), producer lane (semantics) · **Last updated:** 2026-11-29 (#679: §14 gateway API rows; no artifact contract shape changed)
 > Master spec: [02-architecture](02-architecture.md). This doc is the field-level truth for every artifact that crosses a package boundary. If a field is not here, no engine may rely on it.
 
 ## 1. How contracts work
@@ -663,3 +663,4 @@ The gateway's FastAPI app is the source for HTTP types: `run_request`, `run_stat
 | `LiveSeries` | `bucket_s`, `entry_services`, `series: [LiveSeriesLine {service, signal (latency \| errors \| span_rate), sli, unit, t_ns, value}]` | `GET /live/series`; display only |
 | `ReplayReport` | `run_id`, `state`, `exit_code`, `meaning`, `error`, `checks: [ReplayCheck {id, ok, detail}]`, `env_drift: [str]`, `first_divergence`, `verdict_hash` / `card_hash` / `agent_trace_head: ReplayHash {expected, actual} \| null`, `card_diff: ReplayCardDiff {narrative: [str], deterministic: [str]} \| null` | `POST` / `GET /runs/{run_id}/replay`; the detail fields come from Causivra's report ([10 §3.9](engines/10-causivra.md#39-replay)), `card_diff` from the gateway's card comparison |
 | (route only) | `GET /runs/{run_id}/config-lock` returns the run's `config.lock.json` (§12.2) unchanged, for display | adds a route, not a type |
+| (route only) | `GET /live/events` streams `alert_fired`, `snapshot_written` and `run_progress` events as `text/event-stream` with increasing ids, resumable with `Last-Event-ID` ([06 §3.4](06-gateway-and-console.md#34-live-buffer-snapshot-alert-watcher-diagnose-now)) | adds a route, not a type |

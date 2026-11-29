@@ -1,6 +1,6 @@
 # 10 · SDLC and quality
 
-> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-11-08
+> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-11-29
 > Goal: one way of moving work from an idea to a release, with quality gates a machine can check. Lanes, branching and PR rules are in [08](08-collaboration-and-git.md); tasks and dates in [07](07-roadmap.md); agent setup in [09](09-ai-agent-playbook.md). Where this doc and [02](02-architecture.md) disagree, 02 wins.
 > GitHub Free is enough for a team of three: issue forms, labels, milestones, one Projects board, a PR template with the Definition of Done, required CI checks, SemVer tags and towncrier release notes ([multi_agent_dev_and_sdlc §Q4][q4]).
 
@@ -13,8 +13,8 @@
 | Build | P1–P3 engine tasks | 4 Nov – 22 Nov | engines, bench, console, lab | M2 `v0.2.0`, M3 `v0.3.0` |
 | Verify | continuous (CI, Wednesday integration checks) | every PR, every Wednesday | green `main`, scorecard | every merge |
 | Evaluate | P4: R-16, R-17, L-04 | Mon 23 – Sun 29 Nov | experiment matrix, frozen tables, paper draft | M4, `v0.9.0` |
-| Release | L-05, L-06, L-07 | Mon 30 Nov – Tue 1 Dec | release notes, DOI, verified `REPRODUCE.md`, retrospective | M5, `v1.0.0` |
-| Maintain | after the month | December 2026 → | preprint, v1.1 scope | ADR from L-07 |
+| Release | L-05, L-06, L-07 | planned Mon 30 Nov – Tue 1 Dec; moved past 1 Dec on 29 Nov ([07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)) | release notes, DOI, verified `REPRODUCE.md`, retrospective | M5, `v1.0.0` |
+| Maintain | after the release | December 2026 → | preprint; the v1.1 scope was folded into v1.0.0 ([07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)) | ADR from L-07 |
 
 Exit criteria for each milestone are in [07 §1](07-roadmap.md#1-phases-and-milestones). A milestone that slips by more than a day triggers the cut list ([07 §1.1](07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day)).
 
@@ -273,7 +273,7 @@ Roadmap issues and milestones are created by `python scripts/create_issues.py --
 | M2 AI-off scored | Sun 15 Nov | `v0.2.0` |
 | M3 AI-on, live | Sun 22 Nov | `v0.3.0` |
 | M4 Results frozen | Sun 29 Nov | `v0.9.0` |
-| M5 v1.0.0 | Tue 1 Dec | `v1.0.0` |
+| M5 v1.0.0 | planned Tue 1 Dec; date set at release | `v1.0.0` |
 
 ### 9.4 Weekly metrics
 

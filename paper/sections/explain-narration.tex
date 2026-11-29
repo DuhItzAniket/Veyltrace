@@ -12,7 +12,7 @@ In one industrial experience report on LLM-based test-failure analysis, practiti
 The model sees the status, the confidence level, the root and runner-up as role placeholders with their fault class and indicator also as placeholders, the root's trial outcomes by identifier, the path as service placeholders, and the evidence table as rows of atom identifier, label, kind and unit, \emph{without the values}.
 It must write a value as \code{{E<id>.value}} and a service as \code{{ROOT}}, \code{{RUNNER_UP}} or \code{{SVC:<node>}}; the other placeholders give an atom's unit, label, candidate or window, the confidence level, margin and set size, the status and the onset time.
 Code fills every placeholder from the verdict and the evidence table through one number formatter (three significant figures, round half to even, counts as integers), the same filler that fills the template sentences.
-Withholding the values removes the model's main source of digits to copy; this is a design choice, and its effect on rejections is not measured: the ablation that shows the values is specified but neither built nor run.
+Withholding the values removes the model's main source of digits to copy; this is a design choice, and its effect on rejections is not measured: the ablation that shows the values is built with the narrator, after the engine freeze, but was not run.
 The reply schema is flat: two to five sentences, each a text of at most 300 characters and one to four citations drawn from an enumeration of the evidence table's atoms.
 A card whose table is empty gets template prose without a call.
 

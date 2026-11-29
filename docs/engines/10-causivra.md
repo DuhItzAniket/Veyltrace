@@ -1,6 +1,6 @@
 # 10 · Causivra — incident card under a claim checker, verdict receipt, and replay
 
-> Status: v0.1-draft · Lane: Explain · Master: [docs/02-architecture.md §6.10](../02-architecture.md#610-causivra--explanation-and-receipt) (also §2 P3–P4, §4 step 10, §5.2) · Contracts: [docs/03-contracts.md §10, §11, §12](../03-contracts.md#11-causivra-outputs) · Last updated: 2026-11-29
+> Status: built (X-03, X-09); `replay --full`, receipt signing and the card-field mismatch detail built for v1.0.0 after `results-code-v1` (#679) · Lane: Explain · Master: [docs/02-architecture.md §6.10](../02-architecture.md#610-causivra--explanation-and-receipt) (also §2 P3–P4, §4 step 10, §5.2) · Contracts: [docs/03-contracts.md §10, §11, §12](../03-contracts.md#11-causivra-outputs) · Last updated: 2026-11-29
 
 ---
 

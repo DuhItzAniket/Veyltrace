@@ -1,6 +1,6 @@
 # 05 · Fault lab and the VeylLab dataset
 
-> Status: v0.1-draft · Lane: Explain · Master: [02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (Lab row), [§10](02-architecture.md#10-deployment-shapes), [§6.1](02-architecture.md#61-infralume--ingest), [P7](02-architecture.md#2-design-principles-binding) · Contracts: [03 §2](03-contracts.md#2-infralume-outputs), [§13.1](03-contracts.md#131-answer_key--key-case_id) · Roadmap: X-02, X-06, X-11, X-14 · Last updated: 2026-11-29
+> Status: built for v1.0.0 (#679) except where a section says not built · Lane: Explain · Master: [02 §8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (Lab row), [§10](02-architecture.md#10-deployment-shapes), [§6.1](02-architecture.md#61-infralume--ingest), [P7](02-architecture.md#2-design-principles-binding) · Contracts: [03 §2](03-contracts.md#2-infralume-outputs), [§13.1](03-contracts.md#131-answer_key--key-case_id) · Roadmap: X-02, X-06, X-11, X-14 · Last updated: 2026-11-29
 
 ---
 
@@ -281,7 +281,7 @@ Grids (`lab/vlab/plan_gen.py`, `lab/make_plan.py --grid`, a priori; [ADR 2026111
   - ⌈10%⌉ F14 controls.
 
   That makes 136 cases.
-- **`full`** (for v1.1 collection) adds, from the notes ([bt §Q5][bt-q5]):
+- **`full`** (for a later collection) adds, from the notes ([bt §Q5][bt-q5]):
   - every later fault and variant (a single-level variant repeats at L1);
   - 20 F15 cases (two of F01, F04, F05 on two grid services);
   - F16 noise on ≈ 10% of the 10-user cases;
@@ -289,7 +289,7 @@ Grids (`lab/vlab/plan_gen.py`, `lab/make_plan.py --grid`, a priori; [ADR 2026111
 
   With seed 1 that is 191 cases.
 
-The seed shuffles the grid once; `lab/make_plan.py` deals it round-robin to laptops and cuts it into nights of 24. Collection beyond the demo captures moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)).
+The seed shuffles the grid once; `lab/make_plan.py` deals it round-robin to laptops and cuts it into nights of 24. Collection beyond the demo captures was cut on 23 Nov ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)) and was not done for v1.0.0; the grids and `lab/make_plan.py` are built.
 
 ## 7. Change events
 
@@ -462,7 +462,7 @@ This is the layout the `veyllab` adapter reads ([engines/01 §3.3](engines/01-in
 | L-01 | `.wslconfig`, netem check, `docs/team/<initials>.md` | M0, 3 Nov |
 | X-02 | `ob` profile: kind, OB, Collector, Chaos Mesh; one CPU (F01) and one delay (F04) fault captured with answer keys | M1, 8 Nov |
 | X-06 | catalog automation (≥ 8 fault types), load profiles, packager, answer keys; `otel` profile cut (07 §1.1 item 5); its up/down and capture are built for v1.0.0 (§4), its faults are open | M2, 15 Nov; `otel` v1.0.0 |
-| X-11 | overnight collection on all laptops, validation rule, daily counts; v1.0: only the live-demo captures, the ≥ 120 target moves to v1.1 ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md)) | M3–M4 |
+| X-11 | overnight collection on all laptops, validation rule, daily counts; only the live-demo captures exist, no result uses them, and the ≥ 120 target is open ([ADR 20261123-cl-explain-scope-cuts](adr/20261123-cl-explain-scope-cuts.md), [ADR 20261129-ak-v1-complete-scope](adr/20261129-ak-v1-complete-scope.md)) | M3–M4 |
 | X-14 | packaging, Croissant draft, release files: `lab/release.py` built for v1.0.0; publication waits for ≥ 120 validated cases | v1.0.0 (build); publication open |
 
 ### 14.1 Live validation note, 2026-11-29 (`ob`, catalog completion)

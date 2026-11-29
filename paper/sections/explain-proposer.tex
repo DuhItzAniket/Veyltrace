@@ -3,10 +3,12 @@
 % heading of its own. Sources: docs/02 §2 P1-P3, §5.2, §6.8; engines 08 §3-§5; 03 §9;
 % ADRs 20261030-ak-propose-verify-trust-model, 20261030-ak-local-first-llm,
 % 20261122-cl-proposals-rank, 20261121-ak-r16-cut-list; code packages/relentra (brief.py,
-% schema.py, reply.py, prompt.py, normalize.py), unchanged since results-code-v1.
+% schema.py, reply.py, prompt.py, normalize.py); brief behaviour unchanged since results-code-v1
+% (#679 moved shared trace and budget helpers out of brief.py for the investigate mode).
 % Every constant is a design default from config/relentra.yaml or config/llm.yaml, fixed a priori.
 \eng{Relentra} runs in \code{brief} mode: one constrained model call over code-computed evidence cards, and at most one repair call.
-A code-owned, multi-turn \code{investigate} mode with read-only tools was specified as an ablation and cut before the results runs (its experiments are listed as not run), so we do not evaluate it.
+A code-owned, multi-turn \code{investigate} mode with read-only tools was specified as an ablation and cut before the results runs.
+Release v1.0.0 builds it after the engine freeze, off by default, but its experiments are listed as not run, so we do not evaluate it.
 EviRCA, which shows the model only deterministic evidence cards through a few read-only tools, outperformed earlier OpenRCA baselines with 15--26 times fewer tokens~\cite{evirca2026}, and one listwise LLM pass over a deterministic shortlist added accuracy in DecompRCA~\cite{decomprca2026}; on a CPU laptop the token budget is the binding constraint.
 
 \paragraph{What the model sees}

@@ -44,7 +44,7 @@ Ground truth is the case folder name, from which the benchmark harness derives a
 Because RCAEval injects faults into only five services per system, a ranker that reads no telemetry reaches an Avg@5 of 0.488 on held-out incidents~\cite{buljic2026prior}, which is why we report AC@1, lift over chance and, on RE2 and RE3, a prior-only floor.
 \emph{RCAEval-C} adds synthetic change events to RE2 (\S\ref{sec:protocols}); \emph{normal windows} are pre-injection segments of RE2 cases (\S\ref{sec:splits}).
 Nezha~\cite{nezha2023} (101 cases on OB and TT, with metrics, logs and traces) is pre-registered as a cross-source check; its ingest adapter is part of the engine-freeze commit, and Nezha is reported with the proposer off only (\S\ref{sec:deviations}).
-VeylLab, our laptop-collected dataset with real deploy, configuration and flag events and no-fault controls, was pre-registered where it reaches its target size; it did not (8 of 120 captures, and no ingest adapter), and both VeylLab experiments are cut.
+VeylLab, our laptop-collected dataset with real deploy, configuration and flag events and no-fault controls, was pre-registered where it reaches its target size; it did not (8 of 120 captures, and no ingest adapter at the engine freeze), and both VeylLab experiments were cut.
 No result in this paper therefore uses real change events; RCAEval-C's changes are synthetic.
 The propagation-aware Train Ticket set of Fang et al.~\cite{fang2026rethinking} was pre-registered as a stretch dataset and is cut, because its size, format and licence were not verified.
 A pre-registered dataset or arm that cannot run is reported as not run, with its reason and the decision record that cut it (Appendix~\ref{sec:appendix}).
@@ -92,7 +92,7 @@ Calibration is fitted separately for each AI arm and alert protocol, because $V$
 In this paper only \code{veyltrace:off} under the oracle alert is calibrated: the experiments that would calibrate the \code{brief} arm were revised to run without it (\S\ref{sec:deviations}).
 With the three development cases excluded, an RE2 fold holds about 134 cases, so $\hat{q}$ is about the 122nd smallest calibration score.
 
-The protocol takes normal windows for \NOFAULT from RCAEval pre-injection segments and from one synthetic no-fault case used only for calibration; VeylLab's no-fault captures were pre-registered as a third source, but VeylLab is cut.
+The protocol takes normal windows for \NOFAULT from RCAEval pre-injection segments and from one synthetic no-fault case used only for calibration; VeylLab's no-fault captures were pre-registered as a third source, but the VeylLab experiments were not run.
 The pre-registered RE2 calibration configurations, frozen at the tag, add only the pre-injection segments, so the committed RE2 fits use those alone (\resnum{rq3-intervals/re2-oracle-rq3-off-v1}{literal_tau_sensitivity.held_out_fold.foldA.m_fitted} and \resnum{rq3-intervals/re2-oracle-rq3-off-v1}{literal_tau_sensitivity.held_out_fold.foldB.m_fitted} windows in the two fits).
 No R-16 configuration adds the synthetic no-fault case, because the experiment schema (docs/04 §9) has no \code{normal_windows} value for it, and a docs/04 §12 row of 27 November logs the difference (\S\ref{sec:deviations}): $\tau_\text{nf}$ is fitted, and the false-alarm rate is measured, on pre-injection windows only.
 The synthetic case was for calibration only, so no held-out window is lost.
@@ -156,13 +156,14 @@ Table~\ref{tab:index} in the appendix gives, for every experiment result and rep
 \paragraph{Cut experiments}
 The cut list (ADR \code{20261121-ak-}\allowbreak\code{r16-cut-list}) reports these pre-registered experiments and matrix cells as not run:
 \begin{itemize}
-\item \emph{21 November}: the FSE'26 stretch dataset (size, format and licence not verified); \code{veyltrace:}\allowbreak\code{investigate} on RE2, with and without calibration (the \code{investigate} mode is cut); the $\pm 30$\,s \code{brief} shifts (exploratory in the protocol); the Cloud-OpsBench \code{agent-only} cell (optional, with no experiment configuration); and the five RCAEval-C AI cells in the middle of the grid.
+\item \emph{21 November}: the FSE'26 stretch dataset (size, format and licence not verified); \code{veyltrace:}\allowbreak\code{investigate} on RE2, with and without calibration (the \code{investigate} mode was not built at the engine freeze); the $\pm 30$\,s \code{brief} shifts (exploratory in the protocol); the Cloud-OpsBench \code{agent-only} cell (optional, with no experiment configuration); and the five RCAEval-C AI cells in the middle of the grid.
 \item \emph{22 November} (addendum, asked for by the Observe and Explain lanes): both VeylLab experiments (8 of 120 captures and no adapter).
 \item \emph{25 November} (addendum, LLM budget, with the test results above already seen): every remaining AI arm that needs new model runs, namely the proposer under the detected alert, on RE3 and on Nezha, the $\pm 60$ and $\pm 120$\,s \code{brief} shifts and the four RCAEval-C AI corners. The five middle cells take the same reason. The planted-decoy and permutation experiments are kept, because they replay the recorded \code{brief} runs without a model call.
 \end{itemize}
 The proposer is therefore measured only on RE2 under the oracle alert: H2a is tested only there, and H4a and H4c only on the AI-off path.
 The cut arms are candidates for a later release.
-Two lane decisions cut no further experiment but narrow what this release covers: ADR \code{20261123-cl-}\allowbreak\code{explain-scope-cuts} moves the MCP server and lab collection beyond the live demo to the next release, and ADR \code{20261124-as-}\allowbreak\code{observe-cuts-v1-1} moves the Anomara time-series foundation-model plugin and the VeylLab adapter there too.
+Two lane decisions cut no further experiment but narrowed the code at the engine freeze: ADR \code{20261123-cl-}\allowbreak\code{explain-scope-cuts} moved the MCP server and lab collection beyond the live demo to a later release, and ADR \code{20261124-as-}\allowbreak\code{observe-cuts-v1-1} moved the Anomara time-series foundation-model plugin and the VeylLab adapter there too.
+Release v1.0.0 adds the MCP server, the \code{investigate} mode, that plugin, that adapter and the lab's dataset tooling after the freeze (ADR \code{20261129-ak-}\allowbreak\code{v1-complete-scope}); no experiment uses them, and lab collection beyond the live demo was not done.
 
 \paragraph{Commits behind the results}
 The engine freeze is the tag \code{results-code-v1} (\code{9e553e1c}).

@@ -25,7 +25,7 @@ Adds to the root [AGENTS.md](../AGENTS.md) and never overrides it.
 | Start a profile | `uv run python lab/up.py --profile ob` or `--profile otel` (`--down` stops it) |
 | Dry-run a campaign | `uv run python lab/campaign.py --plan lab/plans/<plan>.yaml --dry-run` |
 | Package captures | `uv run python lab/package.py --dataset veyllab-ob --captures lab/captures/<id>` |
-| Plan one laptop's night | `uv run python lab/make_plan.py --seed <s> --laptops 3 --laptop <n> --night <k> --out lab/captures/night-<k>.yaml` (`--grid full` for v1.1 collection; `x11` is frozen) |
+| Plan one laptop's night | `uv run python lab/make_plan.py --seed <s> --laptops 3 --laptop <n> --night <k> --out lab/captures/night-<k>.yaml` (`--grid full` for a later collection; `x11` is frozen) |
 | Build a release draft | `uv run python lab/release.py --dataset veyllab-ob` (local only; publishing is a manual lead step) |
 | Validate captures | `uv run python lab/validate.py` (campaigns validate at export) |
 | Standup count | `uv run python lab/report.py` (today) or `--all` |

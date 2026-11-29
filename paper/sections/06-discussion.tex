@@ -33,7 +33,7 @@ Three planned comparisons are also missing: the \code{investigate} mode was cut,
 
 \paragraph{\sys as a verification tool for other agents}
 Because the verifier evaluates every requested predicate for every candidate, it could serve other RCA agents as a check behind a tool interface such as MCP.
-The MCP server moved to v1.1 (ADR \code{20261123-cl-}\allowbreak\code{explain-scope-cuts}), so we have no result for this use.
+Release v1.0.0 ships an MCP server with this check as its \code{verify_hypothesis} tool, built after the engine freeze (ADR \code{20261129-ak-}\allowbreak\code{v1-complete-scope}), but no committed result evaluates this use.
 Our RQ2 results suggest what such a check would offer: a planted claim placed first did not become the verified top-1 by default, as it does for an agent that follows the model's order, although it still changed that top-1 more often than the 0.05 target on OB and SS; and on clean RE2 inputs the verified arm scored below the unverified agent, as \code{veyltrace:off} scores below the fused slate.
 An agent that calls the verifier would therefore do better to treat a disagreement as a flag to inspect than as a correction.
 
