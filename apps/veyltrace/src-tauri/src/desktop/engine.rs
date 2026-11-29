@@ -268,14 +268,23 @@ mod job {
     }
 }
 
-/// The preferred port when it is free on loopback, else one the OS picks.
-pub fn choose_port(preferred: Option<u16>) -> io::Result<u16> {
-    if let Some(port) = preferred.filter(|p| *p >= MIN_PREFERRED_PORT) {
-        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
-            return Ok(port);
+/// The port for the next engine start, tested on the address the gateway will bind.
+///
+/// On loopback: the preferred port when it is free, else one the OS picks. On the local network
+/// the preferred port is required: a paired phone saved an address with that port, so a silent
+/// change would leave the phone (and the QR code just shown) pointing at nothing. A busy port
+/// is then an `AddrInUse` error for the shell to explain.
+pub fn choose_port(preferred: Option<u16>, lan: bool) -> io::Result<u16> {
+    let host = if lan { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
+    let preferred = preferred.filter(|p| *p >= MIN_PREFERRED_PORT);
+    if let Some(port) = preferred {
+        match TcpListener::bind((host, port)) {
+            Ok(_) => return Ok(port),
+            Err(err) if lan => return Err(err),
+            Err(_) => {}
         }
     }
-    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port())
+    Ok(TcpListener::bind((host, 0))?.local_addr()?.port())
 }
 
 /// Ports below this are never reused from settings: they need privileges on Unix and include the
@@ -419,15 +428,30 @@ mod tests {
 
     #[test]
     fn preferred_port_is_reused_only_when_free_and_high() {
-        let free = choose_port(None).unwrap();
+        let free = choose_port(None, false).unwrap();
         assert!(free > 0);
         let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let taken = held.local_addr().unwrap().port();
         if taken >= MIN_PREFERRED_PORT {
-            assert_ne!(choose_port(Some(taken)).unwrap(), taken);
+            assert_ne!(choose_port(Some(taken), false).unwrap(), taken);
         }
-        assert_ne!(choose_port(Some(80)).unwrap(), 80);
+        assert_ne!(choose_port(Some(80), false).unwrap(), 80);
         drop(held);
+    }
+
+    #[test]
+    fn lan_mode_keeps_the_paired_port_or_fails() {
+        let held = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let taken = held.local_addr().unwrap().port();
+        if taken >= MIN_PREFERRED_PORT {
+            let err = choose_port(Some(taken), true).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+        }
+        drop(held);
+        if taken >= MIN_PREFERRED_PORT {
+            assert_eq!(choose_port(Some(taken), true).unwrap(), taken);
+        }
+        assert!(choose_port(None, true).unwrap() > 0);
     }
 
     #[test]

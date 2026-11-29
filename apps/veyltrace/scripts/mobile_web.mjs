@@ -1,12 +1,15 @@
 // Assemble the web content the phone apps bundle (apps/veyltrace/README.md, #679).
 //
-//   node scripts/mobile_web.mjs [--console <dist>] [--out <dir>]   (or VEYLTRACE_MOBILE_CONSOLE=<dist>)
+//   node scripts/mobile_web.mjs [--console <dist>] [--out <dir>] [--allow-fallback]
+//   (or VEYLTRACE_MOBILE_CONSOLE=<dist>, VEYLTRACE_MOBILE_ALLOW_FALLBACK=1)
 //
 // The phone app has no engine: it shows the console, which connects to a paired gateway through its
 // Connection screen. A console build that has that screen (it stores the `veyltrace.connection` key,
 // console/src/connection.ts) is copied as is. An older build without it would be useless on a phone,
-// so the stand-in Connection screen in shell/mobile/ is bundled instead: it checks the engine, saves
-// the same key and opens the console the gateway serves. Output: apps/veyltrace/.mobile-web/
+// and so is the stand-in Connection screen in shell/mobile/: it checks the engine and saves the same
+// key, but cannot show runs (the console the gateway serves never sees the saved token). The script
+// therefore refuses (exit 1) to build a phone bundle without the Connection screen, unless the
+// stand-in is asked for explicitly, for a test build. Output: apps/veyltrace/.mobile-web/
 // (gitignored), the `frontendDist` of tauri.android.conf.json and tauri.ios.conf.json.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -36,6 +39,11 @@ export function hasConnectionScreen(dist) {
   return walk(dist)
     .filter((rel) => rel.endsWith(".js"))
     .some((rel) => readFileSync(join(dist, rel), "utf8").includes(CONNECTION_MARKER));
+}
+
+/** True when the stand-in screen was asked for, by flag or environment. */
+export function fallbackAllowed(argv, env) {
+  return argv.includes("--allow-fallback") || env.VEYLTRACE_MOBILE_ALLOW_FALLBACK === "1";
 }
 
 /** Write the bundle to `out` and return which source it used: "console" or "fallback". */
@@ -68,14 +76,25 @@ function main(argv) {
     envDist !== undefined && envDist !== "" ? resolve(envDist) : resolve(APP, "../../console/dist"),
   );
   const out = arg("--out", join(APP, ".mobile-web"));
+  if (!hasConnectionScreen(consoleDist)) {
+    const missing = existsSync(join(consoleDist, "index.html"))
+      ? `the console build at ${consoleDist} has no Connection screen`
+      : `there is no console build at ${consoleDist}`;
+    if (!fallbackAllowed(argv, process.env)) {
+      console.error(
+        `mobile web: ${missing}. A phone app without it cannot show runs. Build the console with its ` +
+          "Connection screen, or pass --allow-fallback (VEYLTRACE_MOBILE_ALLOW_FALLBACK=1) for a test " +
+          "build with the stand-in screen.",
+      );
+      process.exit(1);
+    }
+    console.error(
+      `mobile web: WARNING: ${missing}. Bundling the stand-in screen as asked: it checks a connection ` +
+        "but cannot show runs. Do not ship this build.",
+    );
+  }
   const source = assemble(consoleDist, out);
-  const why =
-    source === "console"
-      ? "the console build has its Connection screen"
-      : existsSync(join(consoleDist, "index.html"))
-        ? "the console build has no Connection screen yet, so the stand-in screen is bundled"
-        : `no console build at ${consoleDist}, so the stand-in screen is bundled`;
-  console.log(`mobile web: ${source} (${why}) -> ${out}`);
+  console.log(`mobile web: ${source} -> ${out}`);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

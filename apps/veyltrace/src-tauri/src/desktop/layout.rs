@@ -158,8 +158,9 @@ pub fn data_root(env_value: Option<OsString>, home_dir: Option<&Path>, app_home:
 }
 
 /// Make `<app_home>/config` a byte-identical copy of `bundled`, unless it already holds the copy
-/// made for this `stamp` (app version and engine build). A config from an older build is kept as
-/// `config.previous`, so edits a user made are never lost silently.
+/// made for this `stamp` (app version and engine build). A config from an older build is moved
+/// to its own backup folder, `config.previous-<old version>-<old commit>` (see `backup_name`),
+/// which no later upgrade overwrites, so edits a user made are never lost silently.
 pub fn sync_config(bundled: &Path, app_home: &Path, stamp: &str) -> io::Result<PathBuf> {
     let dest = app_home.join("config");
     let stamp_file = app_home.join("config.stamp");
@@ -177,13 +178,36 @@ pub fn sync_config(bundled: &Path, app_home: &Path, stamp: &str) -> io::Result<P
     remove_dir_if_present(&staging)?;
     copy_tree(bundled, &staging)?;
     if dest.exists() {
-        let previous = app_home.join("config.previous");
-        remove_dir_if_present(&previous)?;
+        let base = backup_name(&fs::read_to_string(&stamp_file).unwrap_or_default());
+        let mut previous = app_home.join(&base);
+        let mut n = 1;
+        while previous.exists() {
+            n += 1;
+            previous = app_home.join(format!("{base}.{n}"));
+        }
         fs::rename(&dest, &previous)?;
     }
     fs::rename(&staging, &dest)?;
     fs::write(&stamp_file, stamp)?;
     Ok(dest)
+}
+
+/// Backup folder name for a config copied under `stamp` ("<version> <commit>"): the version and
+/// the first 12 characters of the commit, keeping only `[A-Za-z0-9.]`, so the name is valid on
+/// every file system. An empty stamp gives `config.previous-unknown`.
+fn backup_name(stamp: &str) -> String {
+    const COMMIT_CHARS: usize = 12;
+    let clean =
+        |part: &str| -> String { part.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect() };
+    let mut parts = stamp.split_whitespace();
+    let version = parts.next().map(clean).unwrap_or_default();
+    let commit: String = parts.next().map(clean).unwrap_or_default().chars().take(COMMIT_CHARS).collect();
+    let label: Vec<String> = [version, commit].into_iter().filter(|p| !p.is_empty()).collect();
+    if label.is_empty() {
+        "config.previous-unknown".to_owned()
+    } else {
+        format!("config.previous-{}", label.join("-"))
+    }
 }
 
 fn remove_dir_if_present(dir: &Path) -> io::Result<()> {
@@ -276,11 +300,31 @@ mod tests {
         sync_config(&bundled, &home, "1.0.0 abc").unwrap();
         assert_eq!(fs::read(dest.join("core.yaml")).unwrap(), b"edited");
 
-        // New build: fresh copy, the edited one kept as config.previous.
+        // New build: fresh copy, the edited one kept under the old build's name.
         sync_config(&bundled, &home, "1.0.1 def").unwrap();
         assert_eq!(fs::read(dest.join("core.yaml")).unwrap(), b"a: 1\r\nkept: crlf\n");
-        assert_eq!(fs::read(home.join("config.previous/core.yaml")).unwrap(), b"edited");
+        assert_eq!(fs::read(home.join("config.previous-1.0.0-abc/core.yaml")).unwrap(), b"edited");
         assert!(!home.join("config.new").exists());
+
+        // A second upgrade keeps the first backup: edits from two versions back survive.
+        fs::write(dest.join("core.yaml"), b"edited again").unwrap();
+        sync_config(&bundled, &home, "1.0.2 0123456789abcdef").unwrap();
+        assert_eq!(fs::read(home.join("config.previous-1.0.0-abc/core.yaml")).unwrap(), b"edited");
+        assert_eq!(fs::read(home.join("config.previous-1.0.1-def/core.yaml")).unwrap(), b"edited again");
+
+        // The same old stamp again (reinstalling an older build) never overwrites a backup.
+        fs::write(home.join("config.stamp"), "1.0.0 abc").unwrap();
+        sync_config(&bundled, &home, "1.0.3 x").unwrap();
+        assert!(home.join("config.previous-1.0.0-abc.2/core.yaml").is_file());
+    }
+
+    #[test]
+    fn backup_names_are_portable() {
+        assert_eq!(backup_name("1.0.0 0123456789abcdef0123\n"), "config.previous-1.0.0-0123456789ab");
+        assert_eq!(backup_name("1.0.0 unknown+dirty"), "config.previous-1.0.0-unknowndirty");
+        assert_eq!(backup_name("1.0.0"), "config.previous-1.0.0");
+        assert_eq!(backup_name("1/0\\0 a:b"), "config.previous-100-ab");
+        assert_eq!(backup_name(""), "config.previous-unknown");
     }
 
     #[test]

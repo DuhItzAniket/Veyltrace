@@ -1,4 +1,8 @@
-// The phone app's stand-in Connection screen: check the engine, save the connection, open it.
+// The phone app's stand-in Connection screen: check the engine and the token, and save the
+// connection under the console's key. It does not open the console the engine serves: that console
+// runs on the engine's origin, never sees the token saved here, and would answer every request
+// with 401. A phone app built with a console that has its own Connection screen (same app origin,
+// same key) picks the saved connection up.
 import {
   AUTH_PROBE_PATH,
   HEALTH_PATH,
@@ -54,8 +58,12 @@ async function connect(origin, token) {
       return;
     }
     writeConnection(window.localStorage, { origin, token });
-    show(`Connected to Veyltrace ${health.body.version}. Opening the console …`, "ok");
-    window.location.assign(origin + "/");
+    show(
+      `Veyltrace ${health.body.version} answers and accepts the token; the connection is saved. ` +
+        "This build of the app has only this stand-in screen and cannot show your runs yet: " +
+        "install an app built with the console's Connection screen, which uses the saved connection.",
+      "warn",
+    );
   } finally {
     go.disabled = false;
   }
@@ -92,8 +100,8 @@ $("forget").addEventListener("click", () => {
   show("Forgotten. This phone no longer keeps an engine address or token.", "");
 });
 
-// Prefill from the last connection; never auto-open it, so Back from the console lands here.
+// Prefill from the last connection.
 const saved = readConnection(window.localStorage);
 originField.value = saved.origin;
 tokenField.value = saved.token;
-if (saved.origin !== "") show(`Last engine: ${saved.origin}. Tap Connect to open it.`, "");
+if (saved.origin !== "") show(`Last engine: ${saved.origin}. Tap Connect to check it again.`, "");

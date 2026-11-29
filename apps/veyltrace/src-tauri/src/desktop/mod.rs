@@ -96,6 +96,8 @@ enum Failure {
     MissingRuntime(std::path::PathBuf),
     Prepare(String, std::io::Error),
     Spawn(std::path::PathBuf, std::io::Error),
+    /// Network mode needs the port the phone was paired with, and something else holds it.
+    PortBusy(u16),
     Exited(Option<i32>),
     Crashed(Option<i32>),
     Timeout,
@@ -108,6 +110,7 @@ impl Failure {
             Failure::Setup(_) | Failure::Prepare(..) => "Veyltrace could not prepare its folders",
             Failure::MissingRuntime(_) => "The engine is missing from this install",
             Failure::Spawn(..) => "The engine could not be started",
+            Failure::PortBusy(_) => "The paired port is in use",
             Failure::Exited(_) => "The engine stopped while starting",
             Failure::Crashed(_) => "The engine stopped",
             Failure::Timeout => "The engine did not answer",
@@ -124,6 +127,9 @@ impl Failure {
                 dir.display()
             ),
             Failure::Spawn(program, err) => format!("{}: {err}", program.display()),
+            Failure::PortBusy(port) => format!(
+                "The engine listens on the local network, and paired phones use port {port}. Another program is using that port now. Close it and try again, or turn off Engine > Listen on the local network."
+            ),
             Failure::Exited(Some(4)) => {
                 "It refused its configuration (exit code 4). The log below names the setting.".to_owned()
             }
@@ -274,8 +280,15 @@ fn start_engine(app: &AppHandle) -> Result<(u16, u64), Failure> {
         .map_err(|e| Failure::Prepare("copying the engine configuration".to_owned(), e))?;
     fs::create_dir_all(&layout.data)
         .map_err(|e| Failure::Prepare(format!("creating the data folder {}", layout.data.display()), e))?;
-    let port = engine::choose_port(settings.port)
-        .map_err(|e| Failure::Prepare("finding a free port".to_owned(), e))?;
+    let port =
+        engine::choose_port(settings.port, settings.lan).map_err(|e| match (settings.port, e.kind()) {
+            (Some(port), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied)
+                if settings.lan =>
+            {
+                Failure::PortBusy(port)
+            }
+            _ => Failure::Prepare("finding a free port".to_owned(), e),
+        })?;
     if settings.port != Some(port) {
         settings.port = Some(port);
         if let Err(err) = settings.save(&layout.settings_file()) {

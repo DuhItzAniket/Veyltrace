@@ -15,7 +15,7 @@ import {
   readConnection,
   writeConnection,
 } from "../shell/mobile/connect-lib.js";
-import { assemble, hasConnectionScreen } from "./mobile_web.mjs";
+import { assemble, fallbackAllowed, hasConnectionScreen } from "./mobile_web.mjs";
 
 function memoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -101,4 +101,11 @@ test("bundle: a console with its Connection screen is used, otherwise the stand-
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("bundle: the stand-in screen only when asked for", () => {
+  assert.equal(fallbackAllowed([], {}), false);
+  assert.equal(fallbackAllowed(["--allow-fallback"], {}), true);
+  assert.equal(fallbackAllowed([], { VEYLTRACE_MOBILE_ALLOW_FALLBACK: "1" }), true);
+  assert.equal(fallbackAllowed([], { VEYLTRACE_MOBILE_ALLOW_FALLBACK: "0" }), false);
 });
