@@ -15,6 +15,9 @@ from veyltrace_core.testing import VARIANTS, fixture_run_dir, make_context
 from veyltrace_relentra.settings import SqlLimits, investigate_settings
 from veyltrace_relentra.sql import VIEWS, SqlTool, denied_token
 
+# The investigate subtree is in the engine view only when the mode selects it (core _MODE_GATED).
+INVESTIGATE = {"relentra.mode": "investigate"}
+
 CASE = "synth-01@fake"
 
 
@@ -24,7 +27,7 @@ def run_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _tool(run_dir: Path, **changes: int) -> SqlTool:
-    ctx = make_context("relentra", run_dir, ai_mode="record", overrides=VARIANTS[CASE].overrides)
+    ctx = make_context("relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE})
     limits: SqlLimits = dataclasses.replace(investigate_settings(ctx.config).tools.sql, **changes)
     slate = io.read_model("slate", run_dir, models.Slate)
     onsets = io.read_model("onsets", run_dir, models.Onsets)

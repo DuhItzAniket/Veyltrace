@@ -119,7 +119,7 @@ stateDiagram-v2
 
 ### 3.3 `investigate` mode (ablation arm; cut 3rd per [07 §1.1](../07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day))
 
-> **Built after `results-code-v1`, for v1.0.0 (#679).** Cut item 3 of 07 §1.1 was taken on 21 Nov ([ADR](../adr/20261121-ak-r16-cut-list.md)), so the frozen results contain no investigate run: `re2-oracle-investigate-v1` and `re2-oracle-rq3-investigate-v1` stay "not run" (`bench/results/not_run.yaml`) and no number in the paper comes from this mode. The code below is `veyltrace_relentra.investigate` (loop), `.turns` (per-turn schemas), `.tools` and `.sql` (tools). `brief` stays the default, so default runs are unchanged; the new config keys (§4) change the config hash, and with it the `run_id`, of new runs only (frozen receipts replay with their locked config).
+> **Built after `results-code-v1`, for v1.0.0 (#679).** Cut item 3 of 07 §1.1 was taken on 21 Nov ([ADR](../adr/20261121-ak-r16-cut-list.md)), so the frozen results contain no investigate run: `re2-oracle-investigate-v1` and `re2-oracle-rq3-investigate-v1` stay "not run" (`bench/results/not_run.yaml`) and no number in the paper comes from this mode. The code below is `veyltrace_relentra.investigate` (loop), `.turns` (per-turn schemas), `.tools` and `.sql` (tools). `brief` stays the default, so default runs are unchanged: every key only this mode reads sits in the `investigate` subtree of `config/relentra.yaml` (§4), which core puts into `config.lock.json` only when `mode = investigate`. A default run therefore has the config hash of `results-v1`, and an investigate run locks every key it computed with (frozen receipts replay with their locked config).
 
 Code owns the loop; each LLM turn has a state-specific schema, so the model can only choose among the actions code allows ([verified_agents §Q1][va-q1]).
 
@@ -150,7 +150,7 @@ Rules: `H = budget.max_hypotheses`, `N = investigate.max_tool_calls_per_hypothes
 
 As built:
 
-- Budgets are checked before every call, in the order `budget.max_turns`, `budget.max_tokens_total` (tokens in + out), `budget.max_wall_ms` (sum of recorded `latency_ms`), each writing its `budget_*` state. The prompt limit per turn is `min(budget.max_prompt_tokens, budget.max_context_tokens − sampler.max_tokens.investigate)`; when even the context without tool results does not fit, the trace gets `budget_context` and the run ends `budget_exhausted`.
+- Budgets are checked before every call, in the order `investigate.budget.max_turns`, `investigate.budget.max_tokens_total` (tokens in + out), `investigate.budget.max_wall_ms` (sum of recorded `latency_ms`), each writing its `budget_*` state. The prompt limit per turn is `min(budget.max_prompt_tokens, budget.max_context_tokens − sampler.max_tokens.investigate)`; when even the context without tool results does not fit, the trace gets `budget_context` and the run ends `budget_exhausted`.
 - The context is the system prompt, the brief, FaultLoom's deck (`evidence_cards` at `cards.k`: case header, slate cards, predicate library), one line per emitted proposal, the current hypothesis and its tool results, fenced as data. The `atom_ids` enum is the deck's atoms, as in brief mode.
 - A pick of a service already picked or unknown, an unparsable reply, or an invalid probe reply is `validation_failed` and costs the turn; an invalid probe reply also uses up one of the N probes, so the loop always ends. There is no repair turn in this mode.
 - The emit reply goes through the brief-mode checks (`reply.check_proposal`: enums, slot mapping, FaultLoom `validate()`), with `cites` ∈ deck atoms ∪ the `tc:<seq>` ids of this hypothesis, then salvage (`drop_claim`, `drop_proposal`) and the normalisation of §3.6, so `rank` is the emit order. A proposal for another service than the picked one is dropped. `asks` is always `[]`.
@@ -171,7 +171,7 @@ All tools run in-process over an in-memory DuckDB connection (§3.7). Every resu
 | `evidence` | `atom_id` | the atom row (`refs` truncated to 5) | 1 row |
 | `sql` | `query` | `columns`, `rows` over allow-listed views (§3.7) | 50 rows × 16 cols, 120 chars/cell, 4,000 chars total |
 
-Non-`sql` tools are additionally capped at `tools.max_result_chars` (1,200) of rendered text. A tool error (unknown entity, rejected SQL) returns `ok = false` with an error code; it counts as one tool call and the model sees the error.
+Non-`sql` tools are additionally capped at `investigate.tools.max_result_chars` (1,200) of rendered text. A tool error (unknown entity, rejected SQL) returns `ok = false` with an error code; it counts as one tool call and the model sees the error.
 
 As built (`veyltrace_relentra.tools`): the result object is `{ok, tool, rows, truncated, error}` (`sql` adds `columns`), rendered as canonical JSON and cut from its last row until it fits; only floats are rounded (counts stay exact). `compare_windows` uses series with points in both windows, z = (incident median − baseline median) / max(`mad_factor`·MAD, `min_scale`), sorted by |z| then `series_id`. `timeline` rows are `{type ∈ change | onset_external | onset_internal | template_new, entity, kind, t_rel_s, proximity}` sorted by time; a template is new when its baseline count is 0. Template text is fenced as `<<<LOG … LOG>>>`, with every run of three or more `<` or `>` inside it shrunk to two so it cannot close its fence or a prompt block, and the whole tool block of the prompt as `<<<TOOLS … TOOLS`. Error codes: `missing_argument`, `unknown_entity`, `unknown_signal`, `unknown_atom`, `unknown_tool` (and the `sql` codes of §3.7). The trace `summary` is `<tool>(<k=v, …>) -> <n> rows[, truncated]` or `-> error <code>`, cut to 200 characters.
 
@@ -278,7 +278,7 @@ Connection setup, in this order, at the first `sql` call of a run: `veyltrace_co
 | `slate_candidates` | `slate.candidates` flattened (`rank`, `service`, `mode`, `fault_class`, `indicator`, `fused_score`) |
 | `anomalies`, `changes`, `onsets_per_service` | `anomalies.parquet`, `changes.parquet`, `onsets.json` `per_service` flattened |
 
-Query rules: at most 600 characters; exactly one statement (checked with DuckDB's statement extraction); type must be `SELECT`; deny-listed words (`ATTACH`, `COPY`, `EXPORT`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `CALL`, `glob`, and the prefix `read_`, plus `query`, `query_table`, `current_setting`, `getenv` and the prefixes `duckdb_`, `pragma_`, which read settings or run SQL from a string) are rejected before execution as defence in depth, matched as whole words, case-insensitively. Then the parse tree (`json_serialize_sql`) is the main gate: every table reference must be an allow-listed view or one of the query's own CTEs (in schema `main` of catalog `memory`; a CTE may not take the name of a catalog object), so `pg_catalog`, `information_schema`, `pg_settings` and `sqlite_master`, which expose host paths and settings, are refused; the only table functions are `range`, `generate_series` and `unnest`; functions whose value depends on the host, its settings, the clock or a random source (`version`, `which_secret`, `getvariable`, `current_setting`, `now`, `current_date`, `random`, `uuid`, … and `json_execute_serialized_sql`) are refused; `SAMPLE` clauses and `SHOW` (other than `DESCRIBE`/`SUMMARIZE` of a query) are refused. This keeps results a pure function of the run's artifacts, so a replay on another host meets the same prompts. Whether the query has a top-level `ORDER BY` is read from `json_serialize_sql`; without one it is wrapped as `SELECT * FROM (<query>) ORDER BY ALL LIMIT max_rows + 1`, with one as `SELECT * FROM (<query>) LIMIT max_rows + 1`, so results are deterministic before truncation. Cells are capped at `max_cell_chars` (floats by the tools' 3-significant-figure formatter, lists and other values as JSON text), columns at `max_cols`, rows at `max_rows`, and rows are cut from the end until the result fits `max_result_chars`. A wall-clock guard (`tools.sql.timeout_ms`) interrupts runaway queries; a timeout returns `ok = false, error = "timeout"` and is a recorded fact of the run (the `tool_call` line). Tool results are recomputed on replay, so a timeout that does not recur on the replaying host changes the next prompt and replay stops with a `CassetteMiss` instead of a silent difference (§6). Error codes: `missing_argument`, `query_too_long`, `denied_token: <word>`, `parse_error: …`, `multiple_statements`, `not_select`, `denied_table: <name>`, `denied_table_function: <name>`, `denied_function: <name>`, `denied_clause: sample`, `sql_error: …`, `timeout`.
+Query rules: at most 600 characters; exactly one statement (checked with DuckDB's statement extraction); type must be `SELECT`; deny-listed words (`ATTACH`, `COPY`, `EXPORT`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `CALL`, `glob`, and the prefix `read_`, plus `query`, `query_table`, `current_setting`, `getenv` and the prefixes `duckdb_`, `pragma_`, which read settings or run SQL from a string) are rejected before execution as defence in depth, matched as whole words, case-insensitively. Then the parse tree (`json_serialize_sql`) is the main gate: every table reference must be an allow-listed view or one of the query's own CTEs (in schema `main` of catalog `memory`; a CTE may not take the name of a catalog object), so `pg_catalog`, `information_schema`, `pg_settings` and `sqlite_master`, which expose host paths and settings, are refused; the only table functions are `range`, `generate_series` and `unnest`; functions whose value depends on the host, its settings, the clock or a random source (`version`, `which_secret`, `getvariable`, `current_setting`, `now`, `current_date`, `random`, `uuid`, … and `json_execute_serialized_sql`) are refused; `SAMPLE` clauses and `SHOW` (other than `DESCRIBE`/`SUMMARIZE` of a query) are refused. This keeps results a pure function of the run's artifacts, so a replay on another host meets the same prompts. Whether the query has a top-level `ORDER BY` is read from `json_serialize_sql`; without one it is wrapped as `SELECT * FROM (<query>) ORDER BY ALL LIMIT max_rows + 1`, with one as `SELECT * FROM (<query>) LIMIT max_rows + 1`, so results are deterministic before truncation. Cells are capped at `max_cell_chars` (floats by the tools' 3-significant-figure formatter, lists and other values as JSON text), columns at `max_cols`, rows at `max_rows`, and rows are cut from the end until the result fits `max_result_chars`. A wall-clock guard (`investigate.tools.sql.timeout_ms`) interrupts runaway queries; a timeout returns `ok = false, error = "timeout"` and is a recorded fact of the run (the `tool_call` line). Tool results are recomputed on replay, so a timeout that does not recur on the replaying host changes the next prompt and replay stops with a `CassetteMiss` instead of a silent difference (§6). Error codes: `missing_argument`, `query_too_long`, `denied_token: <word>`, `parse_error: …`, `multiple_statements`, `not_select`, `denied_table: <name>`, `denied_table_function: <name>`, `denied_function: <name>`, `denied_clause: sample`, `sql_error: …`, `timeout`.
 
 ### 3.8 Model, runtime and sampler
 
@@ -322,7 +322,7 @@ Not built: the separate `veyltrace_relentra.baseline.agent_only_ranking` call (i
 
 ## 4. Configuration
 
-`config/relentra.yaml` (owner: Explain). Every key the file holds is required (`settings.py`: a missing key is a ConfigError); `brief_settings` reads the brief keys and `investigate_settings` the investigate keys as well:
+`config/relentra.yaml` (owner: Explain). Every key the file holds is required (`settings.py`: a missing key is a ConfigError); `brief_settings` reads the brief keys and `investigate_settings` the investigate keys as well. The keys only investigate mode reads form the `investigate` subtree; core locks it only when `mode = investigate` (`veyltrace_core.config`, mode-gated subtree), so it never changes the config hash of a brief run:
 
 | Key | Default | Unit | Rationale |
 |---|---|---|---|
@@ -335,27 +335,27 @@ Not built: the separate `veyltrace_relentra.baseline.agent_only_ranking` call (i
 | `brief.max_repairs` | 1 | calls | 02: "one or two LLM calls" |
 | `budget.max_hypotheses` | 5 | hypotheses | 02 §6.8 |
 | `budget.max_claims_per_proposal` | 4 | claims | a priori |
-| `budget.max_turns` | 12 | LLM calls | 02 §6.8 (investigate) |
-| `budget.max_context_tokens` | 16,384 | tokens | 02 §6.8 (investigate: prompt estimate + turn `max_tokens`) |
+| `investigate.budget.max_turns` | 12 | LLM calls | 02 §6.8 (investigate) |
+| `investigate.budget.max_context_tokens` | 16,384 | tokens | 02 §6.8 (investigate: prompt estimate + turn `max_tokens`) |
 | `budget.max_prompt_tokens` | 12,288 | tokens | a priori; leaves room for output |
-| `budget.max_tokens_total` | 60,000 | tokens in+out | a priori (investigate) |
-| `budget.max_wall_ms` | 180,000 | ms (recorded latency) | 02 §6.8, §9 (*target*; investigate) |
+| `investigate.budget.max_tokens_total` | 60,000 | tokens in+out | a priori (investigate) |
+| `investigate.budget.max_wall_ms` | 180,000 | ms (recorded latency) | 02 §6.8, §9 (*target*; investigate) |
 | `investigate.max_tool_calls_per_hypothesis` | 3 | calls | a priori (N) |
-| `tools.max_result_chars` | 1,200 | chars | a priori; token budget (non-`sql` tools) |
-| `tools.sql.max_rows` / `max_cols` / `max_cell_chars` / `max_result_chars` | 50 / 16 / 120 / 4,000 | rows/cols/chars | a priori |
-| `tools.sql.memory_limit` | `512MB` | bytes | a priori |
-| `tools.sql.timeout_ms` | 5,000 | ms | a priori safety net |
-| `tools.top_templates.k`, `tools.template_chars` | 10, 160 | rows, chars | a priori |
-| `tools.compare_windows.max_rows` | 8 | rows | a priori (tool table, §3.3) |
-| `tools.compare_windows.mad_factor` / `min_scale` | 1.4826 / 1e-9 | — | MAD normal-consistency constant as `anomara.robust_z.mad_factor`; floor of the baseline scale so a flat baseline gives a finite z (a priori). z = (incident median − baseline median) / max(`mad_factor`·MAD, `min_scale`) |
-| `tools.neighbors.max_rows`, `tools.timeline.max_rows` | 20, 20 | rows | a priori (tool table, §3.3) |
-| `tools.trace_paths.k` / `max_nodes` | 3 / 8 | paths / nodes | a priori (tool table, §3.3); `k`, not `max_paths`, because core treats keys ending in `_paths` as path-valued |
-| `tools.evidence.max_refs` | 5 | refs | a priori (tool table, §3.3) |
+| `investigate.tools.max_result_chars` | 1,200 | chars | a priori; token budget (non-`sql` tools) |
+| `investigate.tools.sql.max_rows` / `max_cols` / `max_cell_chars` / `max_result_chars` | 50 / 16 / 120 / 4,000 | rows/cols/chars | a priori |
+| `investigate.tools.sql.memory_limit` | `512MB` | bytes | a priori |
+| `investigate.tools.sql.timeout_ms` | 5,000 | ms | a priori safety net |
+| `investigate.tools.top_templates.k`, `investigate.tools.template_chars` | 10, 160 | rows, chars | a priori |
+| `investigate.tools.compare_windows.max_rows` | 8 | rows | a priori (tool table, §3.3) |
+| `investigate.tools.compare_windows.mad_factor` / `min_scale` | 1.4826 / 1e-9 | — | MAD normal-consistency constant as `anomara.robust_z.mad_factor`; floor of the baseline scale so a flat baseline gives a finite z (a priori). z = (incident median − baseline median) / max(`mad_factor`·MAD, `min_scale`) |
+| `investigate.tools.neighbors.max_rows`, `investigate.tools.timeline.max_rows` | 20, 20 | rows | a priori (tool table, §3.3) |
+| `investigate.tools.trace_paths.k` / `max_nodes` | 3 / 8 | paths / nodes | a priori (tool table, §3.3); `k`, not `max_paths`, because core treats keys ending in `_paths` as path-valued |
+| `investigate.tools.evidence.max_refs` | 5 | refs | a priori (tool table, §3.3) |
 | `sampler.temperature` / `top_p` / `top_k` | 0.7 / 0.8 / 20 | — | Qwen3.5 card |
 | `sampler.presence_penalty` | 1.5 | — | Qwen3.5 card |
 | `sampler.thinking` | `false` | bool | brief mode spec |
 | `sampler.seed_index` | 0 | int | bench sweeps 0–4 |
-| `sampler.max_tokens.brief` / `sampler.max_tokens.investigate` | 1,024 / 384 | tokens | a priori (investigate: per turn) |
+| `sampler.max_tokens.brief` / `investigate.max_tokens` | 1,024 / 384 | tokens | a priori (investigate: per turn) |
 | `schema.max_signal_enum` | 64 | values | a priori; keeps the grammar small |
 | `schema.max_bytes` | 16,384 | bytes | a priori |
 | `schema.exclude_fault_classes` | `[unknown]` | list | see §3.1 |

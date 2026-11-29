@@ -18,6 +18,9 @@ from veyltrace_core.testing import VARIANTS, fixture_run_dir, make_context
 from veyltrace_relentra.settings import ToolLimits, investigate_settings
 from veyltrace_relentra.tools import MAX_SUMMARY, ToolData, fence_log, load_tool_data, run_tool, sig3
 
+# The investigate subtree is in the engine view only when the mode selects it (core _MODE_GATED).
+INVESTIGATE = {"relentra.mode": "investigate"}
+
 CASE = "synth-01@fake"
 
 
@@ -29,13 +32,13 @@ def run_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="module")
 def data(run_dir: Path) -> ToolData:
     return load_tool_data(
-        make_context("relentra", run_dir, ai_mode="record", overrides=VARIANTS[CASE].overrides)
+        make_context("relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE})
     )
 
 
 @pytest.fixture(scope="module")
 def limits(run_dir: Path) -> ToolLimits:
-    ctx = make_context("relentra", run_dir, ai_mode="record", overrides=VARIANTS[CASE].overrides)
+    ctx = make_context("relentra", run_dir, ai_mode="record", overrides={**VARIANTS[CASE].overrides, **INVESTIGATE})
     return investigate_settings(ctx.config).tools
 
 

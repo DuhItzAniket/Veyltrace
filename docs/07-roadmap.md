@@ -150,7 +150,7 @@ See [11-research-paper-plan §7](11-research-paper-plan.md) for venues. Default 
 
 §1–§8 are the one-month plan as written; they stay as history. On 29 Nov the lead decided not to tie v1.0.0 to Tue 1 Dec ([ADR 20261129-ak-v1-complete-scope](adr/20261129-ak-v1-complete-scope.md), #679): the release waits until the cut product is built, together with a redesigned console and native apps. M5's date is set when the release is published.
 
-Results stay frozen at `results-v1`. Nothing below produced or changes a reported number: every new engine code path is off by default, default outputs are bit-identical, and every cut experiment stays "not run" ([`bench/results/not_run.yaml`](../bench/results/not_run.yaml)).
+Results stay frozen at `results-v1`. Nothing below produced or changes a reported number: every new engine code path is off by default, default outputs are bit-identical (`config.lock.json` and `config_sha256` included; only the commit, and with it the run id, differs), and every cut experiment stays "not run" ([`bench/results/not_run.yaml`](../bench/results/not_run.yaml)).
 
 | Stream | Built for v1.0.0 | Not built or not checked |
 |---|---|---|

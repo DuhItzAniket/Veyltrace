@@ -164,7 +164,7 @@ def test_the_turn_budget_forces_emit_on_the_last_turn(tmp_path: Path) -> None:
     service = _service(run_dir)
     probes = [tool("neighbors", entity=service)] * 5
     provider = _script([pick(service)], probes, [proposal(service)])
-    run_investigate(_ctx(run_dir, **{"relentra.budget.max_turns": 3}), provider)
+    run_investigate(_ctx(run_dir, **{"relentra.investigate.budget.max_turns": 3}), provider)
     assert [c.purpose for c in provider.calls] == [PURPOSE_PICK, PURPOSE_PROBE, PURPOSE_EMIT]
     proposals = _proposals(run_dir)
     assert proposals.status == "budget_exhausted" and len(proposals.proposals) == 1  # finished one kept
@@ -176,7 +176,7 @@ def test_no_pick_is_spent_on_the_last_turn(tmp_path: Path) -> None:
     service = _service(run_dir)
     second = next(c.service for c in io.read_model("slate", run_dir, models.Slate).candidates[1:])
     provider = _script([pick(service), pick(second)], [EMIT_NOW], [proposal(service)] * 2)
-    run_investigate(_ctx(run_dir, **{"relentra.budget.max_turns": 4}), provider)
+    run_investigate(_ctx(run_dir, **{"relentra.investigate.budget.max_turns": 4}), provider)
     assert [c.purpose for c in provider.calls] == [PURPOSE_PICK, PURPOSE_PROBE, PURPOSE_EMIT]
     proposals = _proposals(run_dir)
     assert proposals.status == "budget_exhausted" and len(proposals.proposals) == 1
@@ -186,9 +186,9 @@ def test_no_pick_is_spent_on_the_last_turn(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("overrides", "reply", "state"),
     [
-        ({"relentra.budget.max_wall_ms": 15}, FakeReply.json({}, latency_ms=10.0), "budget_wall"),
+        ({"relentra.investigate.budget.max_wall_ms": 15}, FakeReply.json({}, latency_ms=10.0), "budget_wall"),
         (
-            {"relentra.budget.max_tokens_total": 200},
+            {"relentra.investigate.budget.max_tokens_total": 200},
             FakeReply.json({}, usage=Usage(100, 50)),
             "budget_tokens",
         ),

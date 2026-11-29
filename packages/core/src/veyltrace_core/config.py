@@ -15,7 +15,8 @@ lock has to say exactly what the engines computed with. Three rules make that tr
 3. **The lock is machine-independent.** `core.paths`, `causivra.signing` and every `fetch`
    subtree are environment keys and stay out of the lock, `config/gateway.yaml` never enters it, and
    path-valued keys (`*_path`, `*_dir`, plural forms) must be relative POSIX paths, resolved at
-   use time under `data_root()` (D-24).
+   use time under `data_root()` (D-24). A mode-gated subtree (`relentra.investigate`) enters the
+   lock only when its mode is selected, so an unused mode's keys never move config_sha256.
 
 Config files are parsed from bytes with the YAML 1.2 rules of `veyltrace_core.yaml12` (D-23).
 The config directory is the explicit argument, else `$VEYLTRACE_CONFIG_DIR`, else the first
@@ -138,6 +139,14 @@ _SECTION_ENV_KEYS: Final = {
     CORE: (_ENV_KEY_FETCH, _ENV_KEY_PATHS),
     "causivra": (_ENV_KEY_FETCH, _ENV_KEY_SIGNING),
 }
+# Mode-gated subtrees: section -> (mode key, mode value, subtree). The subtree holds keys that only
+# that mode reads, so it enters the lock only when the section's mode key has that value; otherwise
+# it is kept beside the lock like an environment key. Relentra's `investigate` subtree (08-relentra
+# §4) is the one case: with the default `mode: brief` the lock, config_sha256 and every run id stay
+# those of results-v1, while an investigate run locks every key it computed with (#679).
+_MODE_GATED: Final[Mapping[str, tuple[str, str, str]]] = MappingProxyType(
+    {"relentra": ("mode", "investigate", "investigate")}
+)
 # Strings that are machine paths whatever their key: POSIX/UNC absolute, home-relative, a drive.
 _ABSOLUTE_PATH_RE = re.compile(r"(?:/|\\\\|~[/\\]|[A-Za-z]:[/\\])")
 
@@ -305,6 +314,15 @@ def _pop_nested_fetch(body: dict[str, Any], prefix: str, environment: dict[str, 
         body[key] = child
 
 
+def _gated_out(section: str, body: Mapping[str, Any]) -> str | None:
+    """The mode-gated subtree of `section` that must stay out of the lock for this body, if any."""
+    gate = _MODE_GATED.get(section)
+    if gate is None:
+        return None
+    mode_key, mode_value, subtree = gate
+    return None if body.get(mode_key) == mode_value else subtree
+
+
 def _split_environment(tree: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split a full tree into (lock sections, environment keyed "<section>.<key>")."""
     sections: dict[str, Any] = {}
@@ -314,6 +332,9 @@ def _split_environment(tree: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str,
         for key in env_keys(name):
             if key in body:
                 environment[f"{name}.{key}"] = body.pop(key)
+        gated = _gated_out(name, body)
+        if gated is not None and gated in body:
+            environment[f"{name}.{gated}"] = body.pop(gated)
         _pop_nested_fetch(body, name, environment)
         sections[name] = body
     return sections, environment
@@ -591,7 +612,7 @@ class ResolvedConfig:
 
     `sections` holds core, the ten engines and llm, exactly as parsed back from `lock_bytes()`.
     `environment` holds the keys kept out of the lock (`core.paths`, `causivra.signing`,
-    `<section>.fetch`), keyed
+    `<section>.fetch`, and `relentra.investigate` unless relentra.mode is investigate), keyed
     "<section>.<key>"; it is empty on a config rebuilt with from_lock. Two ResolvedConfigs are
     equal when their lock bytes are equal.
     """
@@ -615,6 +636,11 @@ class ResolvedConfig:
             leaked = [key for key in env_keys(name) if key in body]
             if leaked:
                 msg = f"{name}.{leaked[0]} is an environment subtree and cannot enter the lock"
+                raise ConfigError(msg)
+            gated = _gated_out(name, body)
+            if gated is not None and gated in body:
+                mode_key, mode_value, _ = _MODE_GATED[name]
+                msg = f"{name}.{gated} enters the lock only when {name}.{mode_key} is {mode_value!r}"
                 raise ConfigError(msg)
             _check_lock_value(body, name)
             tree[name] = body

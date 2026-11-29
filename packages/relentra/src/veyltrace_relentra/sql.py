@@ -12,7 +12,7 @@ settings, so they are refused like files are. Results are sorted by every column
 orders them itself, then capped in rows, columns, cell and total characters, so they are a pure
 function of the run.
 
-The wall-clock guard (`tools.sql.timeout_ms`) is only a safety net; a timeout is a recorded tool
+The wall-clock guard (`investigate.tools.sql.timeout_ms`) is only a safety net; a timeout is a recorded tool
 error. Tool results are recomputed on replay, so a timeout that does not recur on the replaying host
 changes the next prompt and replay stops with a CassetteMiss, never with a silent difference.
 """

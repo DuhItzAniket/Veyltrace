@@ -52,7 +52,7 @@ uv run veyltrace bench tables --check
 
 ## 2. Rerun the AI-off experiments
 
-Check out the commit that the result's `manifest.json` names (`code.commit`). The commit is in the run id, so a different commit gives different run ids, though the same scores are expected. Do not rerun at `v1.0.0` instead: it adds code paths built after the engine freeze (off by default, so default outputs are unchanged), but its commit, and with it every run id, differs from the manifests.
+Check out the commit that the result's `manifest.json` names (`code.commit`). The commit is in the run id, so a different commit gives different run ids, though the same scores are expected. Do not rerun at `v1.0.0` instead: it adds code paths built after the engine freeze (off by default, so default outputs are unchanged, `config.lock.json` and `config_sha256` included: the new keys are environment keys or a mode-gated subtree kept out of the lock), but its commit, and with it every run id, differs from the manifests.
 
 | Tag | Commit | Results produced there |
 |---|---|---|

@@ -7,7 +7,7 @@ with it the cassette key, does not move (08 §5.1 rule 3).
 
 Every result is `{ok, tool, rows, truncated, error}`. Floats are rounded to 3 significant figures by
 one formatter, times are seconds relative to `onsets.t_onset_ns`, rows are sorted by a declared key,
-and the rendered result is cut from its last row until it fits `tools.max_result_chars`.
+and the rendered result is cut from its last row until it fits `investigate.tools.max_result_chars`.
 """
 
 from __future__ import annotations
