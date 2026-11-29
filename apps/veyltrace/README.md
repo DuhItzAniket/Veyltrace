@@ -48,14 +48,19 @@ is also the console's default.
 
 ### Phone pairing
 
-Engine > Pair a phone… runs `python -m veyltrace_gateway pair --json --host 0.0.0.0 --port P`.
-The gateway mints a new per-install token (it stores only the token's SHA-256), and the app draws
-the QR code from the command's payload: `{"token","url","veyltrace_pair"}`, never a URL with the
-token in its query. The engine reads its token when it starts, so pairing restarts an engine
-that is already listening on the network.
+Engine > Pair a phone… shows this session's pairing again when there is one; it mints nothing
+and restarts nothing. Without one, or after New token…, it first opens a confirm page: a new
+token un-pairs every phone paired before and, while the engine listens on the network, restarts
+the engine, which stops a run in progress. Only Create token on that page runs
+`python -m veyltrace_gateway pair --json --host 0.0.0.0 --port P`. The gateway mints a new
+per-install token (it stores only the token's SHA-256), and the app draws the QR code from the
+command's payload: `{"token","url","veyltrace_pair"}`, never a URL with the token in its query.
+The engine reads its token when it starts, so a new token restarts an engine that is already
+listening on the network.
 
-Engine > Listen on the local network pairs first, because a LAN bind without a token refuses to
-start (exit 4), and then restarts the engine with `--host 0.0.0.0 --allow-lan`. From then on,
+Engine > Listen on the local network needs a token, because a LAN bind without one refuses to
+start (exit 4). It reuses this session's pairing, or opens the same confirm page (Create token
+and listen on the network), and then restarts the engine with `--host 0.0.0.0 --allow-lan`. From then on,
 every API request needs the token. The app gives the token to its own console through the
 console's connection key in localStorage. The token stays in memory and is never logged. Plain
 HTTP on a LAN can be sniffed: off a trusted network, use `tailscale serve` or a reverse proxy

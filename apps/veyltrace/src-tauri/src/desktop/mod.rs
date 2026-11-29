@@ -76,6 +76,9 @@ struct Inner {
     /// The token from the last pairing in this session, handed to the desktop console while the
     /// engine requires it. Memory only: the gateway stores just its hash.
     console_token: Option<String>,
+    /// The last pairing of this session, shown again by "Pair a phone…" without minting a new
+    /// token (which would un-pair every phone and, with the network on, restart the engine).
+    pairing: Option<pages::Pairing>,
 }
 
 impl Shell {
@@ -518,6 +521,9 @@ fn run_action(app: &AppHandle, label: &str, action: Action) {
         Action::OpenLogs => open_folder(app, |l| l.logs()),
         Action::Quit => app.exit(0),
         Action::LanOn => set_lan(app, true),
+        Action::ConfirmToken => show_pairing(app, false, true),
+        Action::NewToken => pair(app, false),
+        Action::NewTokenLan => pair(app, true),
         Action::Close => {
             if let Some(window) = app.get_webview_window(label) {
                 let _ = window.close();
@@ -545,7 +551,40 @@ fn set_lan(app: &AppHandle, lan: bool) {
     boot(app);
 }
 
+/// "Pair a phone…", and turning the network on without a pairing: show this session's pairing
+/// again or, when there is none (or `confirm` asks for a new one), a page that says what a new
+/// token does before anything is minted. `enable_lan`: the network item asked.
+fn show_pairing(app: &AppHandle, enable_lan: bool, confirm: bool) {
+    let shell = app.state::<Shell>();
+    let (pairing, lan) = {
+        let inner = shell.lock();
+        (inner.pairing.clone(), inner.settings.lan)
+    };
+    let page = match pairing {
+        Some(pairing) if !confirm => pages::PairPage::showing(&pairing, lan),
+        _ => pages::PairPage::confirming(lan, enable_lan),
+    };
+    open_pair_window(app, &page);
+}
+
+fn open_pair_window(app: &AppHandle, page: &pages::PairPage) {
+    close_windows(app, PAIR_PREFIX);
+    let label = app.state::<Shell>().next_label(PAIR_PREFIX);
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("pair.html".into()))
+        .title("Pair a phone")
+        .inner_size(640.0, 760.0)
+        .min_inner_size(420.0, 480.0)
+        .center()
+        .initialization_script(pages::data_script(page))
+        .on_navigation(shell_navigation(app, &label))
+        .build();
+    if let Err(err) = built {
+        log(app, &format!("cannot open the pairing window: {err}"));
+    }
+}
+
 /// Pair a phone: mint a token with the gateway's `pair --json` and show it with its QR code.
+/// Only the confirm page's buttons call this (`Action::NewToken`, `Action::NewTokenLan`).
 /// `enable_lan` then turns on "Listen on the local network". The gateway reads its token when it
 /// starts, so an engine already listening on the network restarts to use the new one, and the
 /// desktop console gets the token too (see `console_token_script`).
@@ -568,15 +607,14 @@ fn pair(app: &AppHandle, enable_lan: bool) {
             code_commit: build.code_commit.clone(),
             cwd: layout.home.clone(),
         };
+        let mut minted: Option<pages::Pairing> = None;
         let mut page = match engine::run_capture(&env.pair(port), PAIR_TIMEOUT) {
             Ok((Some(0), output)) => match pages::parse_pairing(&output) {
-                Some(pairing) => pages::PairPage {
-                    ok: true,
-                    qr_svg: pages::qr_svg(&pairing.pair).unwrap_or_default(),
-                    url: pairing.url,
-                    token: pairing.token,
-                    ..pages::PairPage::default()
-                },
+                Some(pairing) => {
+                    let page = pages::PairPage::showing(&pairing, false);
+                    minted = Some(pairing);
+                    page
+                }
                 None => pages::PairPage {
                     message: "The pairing command printed no pairing line.".to_owned(),
                     output: pages::strip_ansi(&output),
@@ -600,6 +638,7 @@ fn pair(app: &AppHandle, enable_lan: bool) {
             let mut inner = shell.lock();
             if page.ok {
                 inner.console_token = Some(page.token.clone());
+                inner.pairing = minted;
             }
             inner.settings.lan
         };
@@ -613,19 +652,7 @@ fn pair(app: &AppHandle, enable_lan: bool) {
         } else if enable_lan {
             set_lan(&app, false); // pairing failed: leave the network off, untick the menu item
         }
-        close_windows(&app, PAIR_PREFIX);
-        let label = app.state::<Shell>().next_label(PAIR_PREFIX);
-        let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("pair.html".into()))
-            .title("Pair a phone")
-            .inner_size(640.0, 760.0)
-            .min_inner_size(420.0, 480.0)
-            .center()
-            .initialization_script(pages::data_script(&page))
-            .on_navigation(shell_navigation(&app, &label))
-            .build();
-        if let Err(err) = built {
-            log(&app, &format!("cannot open the pairing window: {err}"));
-        }
+        open_pair_window(&app, &page);
     });
 }
 
@@ -688,13 +715,23 @@ fn on_menu(app: &AppHandle, id: &str) {
         "open-runs" => open_folder(app, Layout::runs),
         "open-logs" => open_folder(app, Layout::logs),
         "quit" => app.exit(0),
-        "pair" => pair(app, false),
-        // Turning the network on pairs first: a LAN bind without a token refuses to start.
+        "pair" => show_pairing(app, false, false),
+        // Turning the network on needs a token: a LAN bind without one refuses to start. A pairing
+        // from this session is reused; otherwise the confirm page asks first, and the item stays
+        // unticked until the person creates the token there.
         "lan" => {
-            if app.state::<Shell>().lock().settings.lan {
+            let shell = app.state::<Shell>();
+            let (lan, paired) = {
+                let inner = shell.lock();
+                (inner.settings.lan, inner.pairing.is_some())
+            };
+            if lan {
                 set_lan(app, false);
+            } else if paired {
+                set_lan(app, true);
             } else {
-                pair(app, true);
+                set_lan(app, false);
+                show_pairing(app, true, true);
             }
         }
         "restart" => boot(app),

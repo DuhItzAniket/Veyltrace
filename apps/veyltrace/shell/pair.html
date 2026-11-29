@@ -18,13 +18,36 @@
         </div>
       </div>
       <pre id="output" class="log" tabindex="0" hidden></pre>
+      <section id="confirm" hidden>
+        <p><strong>Create a pairing token?</strong></p>
+        <p>
+          A phone needs a token to reach this computer's engine. Creating one replaces the token
+          from any earlier pairing, so every phone paired before stops working until it pairs
+          again.
+        </p>
+        <p id="confirm-restart" class="notice warn" hidden>
+          <span class="shape" aria-hidden="true">▲</span>
+          <span>
+            The engine listens on the local network, so it restarts to use the new token. A run in
+            progress stops and has to be started again.
+          </span>
+        </p>
+        <p id="confirm-lan" class="muted" hidden>
+          The engine then listens on the local network, and from then on every request needs the
+          token.
+        </p>
+        <div class="actions">
+          <button id="confirm-create" class="primary" data-action="new-token">Create token</button>
+          <button data-action="close">Cancel</button>
+        </div>
+      </section>
       <section id="paired" hidden>
         <p class="muted">
           The Veyltrace phone app cannot scan codes yet. Scan this code with the phone's camera
           app, copy the text it shows, and paste it into the pairing field of the app's Connection
           screen, or type the address and token there. Anyone with the token can read your runs and
-          start new ones, so pair only devices you own, on a network you trust. Phones paired
-          before must pair again.
+          start new ones, so pair only devices you own, on a network you trust. This window shows
+          the token of this session's pairing again; it does not create a new one.
         </p>
         <div class="pairing">
           <img id="qr" class="qr" alt="QR code holding the address and token" />
@@ -53,8 +76,11 @@
           the token can be read by others on the network: prefer Tailscale or a reverse proxy with
           TLS when you leave a trusted network.
         </p>
+        <div class="actions">
+          <button data-action="confirm-token">New token…</button>
+        </div>
       </section>
-      <div class="actions">
+      <div id="done" class="actions">
         <button class="primary" data-action="close">Done</button>
       </div>
     </main>

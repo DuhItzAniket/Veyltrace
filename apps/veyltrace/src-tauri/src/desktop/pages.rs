@@ -18,6 +18,12 @@ pub enum Action {
     Quit,
     LanOn,
     Close,
+    /// Show the "a new token ends every earlier pairing" page before minting one.
+    ConfirmToken,
+    /// Mint a new token (the person confirmed on that page).
+    NewToken,
+    /// Mint a new token, then listen on the local network.
+    NewTokenLan,
 }
 
 /// The action a navigation asks for, if it is one.
@@ -31,6 +37,9 @@ pub fn action_of(url: &Url) -> Option<Action> {
         "quit" => Some(Action::Quit),
         "lan-on" => Some(Action::LanOn),
         "close" => Some(Action::Close),
+        "confirm-token" => Some(Action::ConfirmToken),
+        "new-token" => Some(Action::NewToken),
+        "new-token-lan" => Some(Action::NewTokenLan),
         _ => None,
     }
 }
@@ -90,10 +99,34 @@ pub struct PairPage {
     /// The QR code as an SVG document.
     pub qr_svg: String,
     pub lan: bool,
+    /// Ask before minting: a new token ends every earlier pairing (and, with the network on,
+    /// restarts the engine). No pairing is shown while this is true.
+    pub confirm: bool,
+    /// On the confirm page: minting also turns on "Listen on the local network".
+    pub enable_lan: bool,
+}
+
+impl PairPage {
+    /// A pairing to show again, without minting a new token.
+    pub fn showing(pairing: &Pairing, lan: bool) -> Self {
+        Self {
+            ok: true,
+            qr_svg: qr_svg(&pairing.pair).unwrap_or_default(),
+            url: pairing.url.clone(),
+            token: pairing.token.clone(),
+            lan,
+            ..Self::default()
+        }
+    }
+
+    /// The confirm page shown before a token is minted.
+    pub fn confirming(lan: bool, enable_lan: bool) -> Self {
+        Self { confirm: true, lan, enable_lan, ..Self::default() }
+    }
 }
 
 /// What `python -m veyltrace_gateway pair --json` prints: one JSON line.
-#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct Pairing {
     /// The gateway origin a phone should use.
     pub url: String,
@@ -176,6 +209,9 @@ mod tests {
         assert_eq!(action_of(&url("http://shell-action.invalid/retry")), Some(Action::Retry));
         assert_eq!(action_of(&url("http://shell-action.invalid/open-logs")), Some(Action::OpenLogs));
         assert_eq!(action_of(&url("http://shell-action.invalid/lan-on")), Some(Action::LanOn));
+        assert_eq!(action_of(&url("http://shell-action.invalid/confirm-token")), Some(Action::ConfirmToken));
+        assert_eq!(action_of(&url("http://shell-action.invalid/new-token")), Some(Action::NewToken));
+        assert_eq!(action_of(&url("http://shell-action.invalid/new-token-lan")), Some(Action::NewTokenLan));
         assert_eq!(action_of(&url("http://shell-action.invalid/rm-rf")), None);
         assert_eq!(action_of(&url("http://127.0.0.1:5000/retry")), None);
         assert_eq!(action_of(&url("http://evil.example/shell-action.invalid/quit")), None);
@@ -225,6 +261,15 @@ mod tests {
         let svg = qr_svg(&pairing.pair).unwrap();
         assert!(svg.starts_with("<?xml") && svg.contains("<svg") && svg.contains("#000000"));
         assert!(parse_pairing("usage: python -m veyltrace_gateway\nerror: unrecognized arguments").is_none());
+    }
+
+    #[test]
+    fn a_shown_pairing_mints_nothing_and_the_confirm_page_shows_no_token() {
+        let pairing = Pairing { url: "http://192.168.1.4:1".into(), token: "t0k".into(), pair: "{}".into() };
+        let shown = PairPage::showing(&pairing, true);
+        assert!(shown.ok && !shown.confirm && shown.lan && shown.token == "t0k" && !shown.qr_svg.is_empty());
+        let confirm = PairPage::confirming(false, true);
+        assert!(confirm.confirm && confirm.enable_lan && !confirm.ok && confirm.token.is_empty());
     }
 
     #[test]

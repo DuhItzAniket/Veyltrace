@@ -39,6 +39,17 @@ function renderError() {
 }
 
 function renderPair() {
+  if (data.confirm) {
+    // Nothing is minted until the person presses Create token (a new token un-pairs every phone).
+    document.getElementById("confirm").hidden = false;
+    document.getElementById("done").hidden = true;
+    document.getElementById("confirm-restart").hidden = !data.lan;
+    document.getElementById("confirm-lan").hidden = !data.enableLan;
+    const create = document.getElementById("confirm-create");
+    create.dataset.action = data.enableLan ? "new-token-lan" : "new-token";
+    if (data.enableLan) create.textContent = "Create token and listen on the network";
+    return;
+  }
   if (!data.ok) {
     document.getElementById("failed").hidden = false;
     setText("failed-message", data.message);
@@ -87,6 +98,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
   }
-  const primary = document.querySelector("button.primary");
+  const primary = Array.from(document.querySelectorAll("button.primary")).find((b) => b.offsetParent !== null);
   if (primary) primary.focus();
 });
