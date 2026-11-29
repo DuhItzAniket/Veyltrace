@@ -4,7 +4,8 @@ The MCP server (06 §4). stdio by default (`mcp.transport`): an agent such as Cl
 Cursor launches this command and talks over stdin/stdout, so nothing but the protocol may reach
 stdout (Veyltrace logs go to stderr). `streamable-http` serves it at
 `http://<mcp.http_host>:<mcp.http_port>/mcp` instead; the host must be loopback, because this
-transport has no auth, and the SDK's DNS-rebinding guard accepts only `api.allowed_hosts`.
+transport has no auth, and the SDK's DNS-rebinding guard accepts only the loopback names of
+`api.allowed_hosts` (a forwarded name such as a tailnet one is the API's, which has a token).
 
 Runs go to core's runs root (`config/core.yaml` paths.runs), the one the gateway serves, through a
 job runner of this process. `diagnose({window_min})` asks the gateway at `mcp.gateway_url`, which
@@ -57,8 +58,9 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def http_security(settings: GatewaySettings, port: int) -> TransportSecuritySettings:
-    """The SDK's Host and Origin guard: the API's loopback names, on this port only."""
-    hosts = [f"{h}:{port}" for h in settings.allowed_hosts]
+    """The SDK's Host and Origin guard: the API's loopback names, on this port only. Forwarded
+    (non-loopback) names are left out: this transport has no token, so it must stay on-box."""
+    hosts = [f"{h}:{port}" for h in settings.allowed_hosts if is_loopback(h)]
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
@@ -81,7 +83,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:
         sys.stderr.write(f"config error: {exc}\n")
         return _EXIT_CONFIG
-    tools = McpTools(settings, root, JobRunner(root), GatewayLive(settings.mcp.gateway_url))
+    tools = McpTools(
+        settings,
+        root,
+        JobRunner(root),
+        GatewayLive(settings.mcp.gateway_url, timeout_s=settings.mcp.gateway_timeout_s),
+    )
     server = create_server(tools)
     _LOG.info("mcp_start", transport=transport, runs_root=str(root))
     if transport == "stdio":

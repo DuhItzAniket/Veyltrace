@@ -136,22 +136,23 @@ The gateway and console read these artifacts for display only and never write th
 **Bearer token** (`veyltrace_gateway.auth`). One token per install, for a single user. It keeps other people on the network out; it is not the multi-tenant auth that [02 §11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) leaves out.
 - `python -m veyltrace_gateway pair` mints the token with `secrets.token_urlsafe(32)` and stores only its SHA-256, in `${VEYLTRACE_DATA}/gateway/token.sha256` (never in the repo or `runs/`). A malformed file exits 4.
 - Pairing always rotates the token, because the old token cannot be shown again. Devices paired before must pair again.
-- The token is required on any non-loopback bind. On loopback it is required only with `api.auth_required: true`; then a missing token also exits 4.
+- The token is required whenever the API can be reached from another machine: on any non-loopback bind, and on a loopback bind whose `api.allowed_hosts` holds a name that is not loopback (one `tailscale serve` or a same-host reverse proxy forwards, below). Otherwise, on loopback, it is required only with `api.auth_required: true`. In every case a missing token exits 4.
 - While auth is on, every `/api/...` request needs `Authorization: Bearer <token>`. Requests are checked with `hmac.compare_digest` on the hashes. A missing or wrong token gets 401 `unauthorized` with `WWW-Authenticate: Bearer`.
 - `GET /api/v1/health` is exempt, so a client can probe a gateway before pairing. The console's static files are exempt too, because they hold no run data. CORS preflights pass, since browsers send no credentials on them.
 - `create_app` refuses settings that need auth when it gets no token, so no entry point can serve a LAN bind unauthenticated.
 - The token never goes in a URL, and it is never logged. Only `pair` prints it, on purpose.
+- The event streams (`/runs/{run_id}/events`, `/live/events`) are `/api` routes too, so with auth on they need the header. A browser `EventSource` cannot send headers, so the console must read these streams with `fetch` and a streamed response body (parsing `text/event-stream` itself and resending `Last-Event-ID` on reconnect), not with `EventSource`.
 
 **Pairing output.**
 - `pair` prints the gateway URL and the token as text, plus a terminal QR code (`segno`).
 - The QR code holds one compact JSON object with sorted keys: `{"token": "<t>", "url": "<origin>", "veyltrace_pair": 1}`. A client refuses any `veyltrace_pair` version it does not know.
-- The URL is `--url` if given. Otherwise it comes from `api.host:api.port` (or `--host`/`--port`): https when TLS keys are set, and a wildcard bind (`0.0.0.0`, `::`) is replaced by this machine's LAN address.
+- The URL is `--url` if given. Otherwise it comes from `api.host:api.port` (or `--host`/`--port`): https when TLS keys are set, and a wildcard bind (`0.0.0.0`, `::`) is replaced by this machine's LAN address. When that URL is loopback (the default `api.host`), another device cannot use it, so `pair` warns on stderr and points to `--host` or `--url` (for `tailscale serve`, `--url https://<name>.ts.net`).
 - `pair --json` prints one line, `{"pair", "token", "token_file", "url"}`, for a launcher such as the desktop app, which draws its own QR code. `--no-qr` prints the text only.
 
 **Host-header allowlist.** CORS does not stop DNS rebinding, where a page's own name resolves to 127.0.0.1. A Host check does.
 - While the API is bound to loopback, a request whose `Host` (port stripped, lower case) is not in `api.allowed_hosts` gets 400 `invalid_host`. The default list is `127.0.0.1`, `localhost` and `[::1]`.
 - A request with no `Host` header is not from a browser and passes.
-- Behind `tailscale serve` or a reverse proxy, add the forwarded name to `api.allowed_hosts`.
+- Behind `tailscale serve` or a reverse proxy, add the forwarded name to `api.allowed_hosts`. Any name there that is not loopback turns the bearer token on (the API is then reachable off the machine), so pair first.
 - A non-loopback bind skips this check, because its clients use LAN names and the token guards it.
 
 **TLS.** Over plain HTTP, the token can be read by anyone on the network.
@@ -159,6 +160,7 @@ The gateway and console read these artifacts for display only and never write th
 - Without keys, use one of two supported paths:
   1. `tailscale serve`: it gives real HTTPS on the MagicDNS name, and the gateway stays bound to loopback (add that name to `api.allowed_hosts`).
   2. A reverse proxy such as Caddy, with a real certificate.
+- In both, the gateway stays on loopback but anyone the forwarder serves can reach it, so adding the forwarded name to `api.allowed_hosts` requires the bearer token (as above): without a paired token start-up exits 4. The MCP streamable HTTP transport, which has no token, never accepts a forwarded name (§4).
 - Plain HTTP with `--allow-lan` is for trusted LANs only, and start-up prints a warning.
 - Self-signed certificates pinned by fingerprint are not supported: the webviews give no reliable way to pin them.
 
@@ -170,6 +172,7 @@ The gateway and console read these artifacts for display only and never write th
 
 **Served console** (`veyltrace_gateway.static`). The gateway serves the built console (`pnpm -C console build`) from `api.console_dist` on its own origin, so web, desktop and LAN clients share one code path.
 - `api.console_dist` defaults to `console/dist`, relative to the parent of the config directory (the repo root in a checkout). `--console-dist` overrides it, and `null` turns the console off.
+- `api.fixtures_dir` resolves the same way. So when a launcher points `VEYLTRACE_CONFIG_DIR` at a writable copy of `config/` (the desktop app does), relative paths resolve against that copy's parent: the launcher must pass `--console-dist <absolute path>` (and `--fixtures <dir>` if it serves fixtures) or place `console/dist` beside the copy.
 - The console answers only GET and HEAD outside `/api` and `/openapi.json`. Everything else goes to the API, so unknown API routes keep the JSON 404 envelope.
 - A file under the directory is served as is.
 - A path whose last segment has no extension is a BrowserRouter route (`/runs/<id>`, `/live`) and gets `index.html`. A missing asset is 404.
@@ -199,7 +202,7 @@ The gateway and console read these artifacts for display only and never write th
 - `uv run python -m veyltrace_gateway.mcp` speaks stdio by default (`mcp.transport`), so Claude Code, Codex and Cursor can launch it locally. Only the protocol reaches stdout; Veyltrace and SDK logs go to stderr.
 - `--transport streamable-http` (or `mcp.transport: streamable-http`) serves `http://127.0.0.1:<mcp.http_port>/mcp` instead.
   - This transport has no auth, so `mcp.http_host` must be loopback. A LAN host is a config error (exit 4), and there is no `--allow-lan` here.
-  - The SDK's DNS-rebinding guard accepts only the `api.allowed_hosts` names on that port; any other `Host` gets 421.
+  - The SDK's DNS-rebinding guard accepts only the loopback names of `api.allowed_hosts` on that port; any other `Host`, a forwarded name included, gets 421.
 - The process has its own job runner (one worker, as in §2) over core's runs root, the one the gateway serves. Run ids follow [02 §4.1](02-architecture.md#41-run-directory), so a repeated call reuses a finished run.
 
 **Tools.** Each tool's input JSON Schema comes from its typed signature, and the SDK checks every call against it before the tool runs. Each result is a Pydantic model (`veyltrace_gateway.mcp.models`), published as the tool's `outputSchema`, and its verdict fields reuse the generated contract types. A refused input or a failed run is an MCP tool error whose text starts with a code (`invalid_input`, `dataset_not_found`, `case_not_found`, `run_not_found`, `unknown_entity`, `unknown_predicate`, `bad_args`, `no_cassette`, `live_unavailable`, `timeout`, `run_failed`, `replay_unsupported`, or a code the gateway returned).
@@ -296,8 +299,8 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | `api.host` / `api.port` | `127.0.0.1` / 8000 | — | loopback (§3.6) |
 | `api.cors_origins` | `[http://127.0.0.1:5173, tauri://localhost, http://tauri.localhost, https://tauri.localhost]` | — | Vite dev server; Tauri 2 phone webview origins (§3.6) |
 | `api.console_dist` | `console/dist` | path | §3.6; relative to the config directory's parent; `--console-dist` overrides; `null` serves no console |
-| `api.allowed_hosts` | `[127.0.0.1, localhost, "[::1]"]` | — | a priori; Host-header allowlist while bound to loopback (DNS rebinding, §3.6); lower case, no port |
-| `api.auth_required` | `false` | bool | require the bearer token on loopback too; a non-loopback bind always does (§3.6) |
+| `api.allowed_hosts` | `[127.0.0.1, localhost, "[::1]"]` | — | a priori; Host-header allowlist while bound to loopback (DNS rebinding, §3.6); lower case, no port; a non-loopback (forwarded) name turns the bearer token on |
+| `api.auth_required` | `false` | bool | require the bearer token on loopback too; a non-loopback bind or a forwarded name in `api.allowed_hosts` always does (§3.6) |
 | `api.tls_cert` / `api.tls_key` | `null` / `null` | path | optional HTTPS, both or neither; relative paths under `${VEYLTRACE_DATA}` (§3.6) |
 | `api.series_max_points` | 2,000 | points | a priori; chart size |
 | `api.page_limit_max` | 1,000 | rows | a priori |
@@ -329,6 +332,7 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | `mcp.gateway_url` | `http://127.0.0.1:8000` | URL | the local gateway that holds the live buffer for `diagnose({window_min})`; a loopback http(s) origin only |
 | `mcp.poll_s` | 1 | s | a priori; how often a live diagnose asks that gateway for its run's state |
 | `mcp.max_claims` | 8 | claims | a priori; claims per `verify_hypothesis` call (the library has 10 predicates) |
+| `mcp.gateway_timeout_s` | 30 | s | a priori; one HTTP request from the MCP server to `mcp.gateway_url` (never through a proxy); the live run itself is polled every `mcp.poll_s` up to `mcp.diagnose_timeout_s` |
 
 ## 7. Determinism, isolation and safety
 
@@ -375,7 +379,7 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | OQ-2 | CCR: 03's catalog lists the gateway only for `verdict` and `receipt` and the console only for `card`, but the run view needs `alert`, `slate`, `proposals`, `agent_trace`, `evidence`, `graph.*`, `signal_cube.series`, `onsets`, `changes`, `run_manifest` | *Resolved in 03 §1 (2026-10-30):* the gateway and console may read every run artifact for display and never write them |
 | OQ-3 | CCR: `verify_hypothesis` needs an external proposal and a derived run directory outside the `run_id` rule | *Resolved 2026-11-29 (X-12, #679), no CCR needed:* `proposals.mode = external` is in 03 §9.1, and the derived run id `<run_id>-x<12 hex of the proposal hash>` was already in 02 §4.1 and `veyltrace_core.ids` (the run id pattern accepts it). The derived run directory is `runs/<dataset>/<case_id>/<run_id>-x<12 hex>/`, next to its source run, restarted from `faultloom` with the source's locked config and AI off (§4) |
 | OQ-4 | The requested `verify_hypothesis(service, fault_class, predicates[])` has no case reference | *Resolved (X-12, #679):* `run_id` of a finished base run is a required input; a derived run is never a source |
-| OQ-5 | `detect_alert` scans the whole buffer every 10 s; its cost on 30 min of spans was unmeasured | *Measured 29 Nov 2026* on synthetic two-service span streams on the dev laptop (`last_check_ms`): 30 min at 1 trace/s (3,600 spans) 31–78 ms, at 5 traces/s (18,000 spans) 63–78 ms, at 20 traces/s (72,000 spans) 187–313 ms per call, under the 1 s bound, so the watcher calls it as is (after an alert it passes only the data from the cooldown's end minus the baseline). Not measured on the lab's real stream; `live_status.watcher.last_check_ms` shows it live |
+| OQ-5 | `detect_alert` scans the whole buffer every 10 s; its cost on 30 min of spans was unmeasured | *Measured 29 Nov 2026, one-off on the dev laptop* (machine-dependent, not a paper result) with `uv run python scripts/explain/oq5_watcher_cost.py` (synthetic two-service span streams, no breach, 5 calls per rate, the call `last_check_ms` times): 30 min at 1 trace/s (3,600 spans) 36–104 ms, at 5 traces/s (18,000 spans) 57–77 ms, at 20 traces/s (72,000 spans) 228–262 ms per call, under the 1 s bound, so the watcher calls it as is (after an alert it passes only the data from the cooldown's end minus the baseline). Not measured on the lab's real stream; `live_status.watcher.last_check_ms` shows it live |
 | OQ-6 | `snapshot.json` field names are described as "snapshot id, trigger time" in engines/01 | `snapshot_id`, `t_trigger_ns`, `trigger` (written by `veyltrace_gateway.snapshot`); Observe's `otlp_live` adapter (#508, open) confirms them |
 | OQ-7 | ~~Can the Collector in kind reach a gateway bound to Windows loopback through `host.docker.internal`?~~ | *Resolved 2026-11-24 (#489), measured:* yes. Docker Desktop 29.8.2 (WSL2) forwards `host.docker.internal:4319` from the kind pod to the gateway on Windows `127.0.0.1:4319`, with the default `live.otlp_host` and no `--allow-lan`. With `lab/up.py --profile ob --live-export` and Online Boutique running, `/health` showed `live.receiving: true` in every sample over 5 min, and it turned false 60 s after `up` ran again without the flag. The WSL2 and `--allow-lan` fallbacks were not needed |
 | OQ-8 | `veyltrace replay` of a derived `verify_hypothesis` run re-runs Relentra's step instead of writing the external proposals, so it would report a hash mismatch | Open. Until Causivra's replay passes the run's own `proposals.json` as external proposals for a derived run id, `get_receipt` refuses `replay: true` on a derived run (`replay_unsupported`, §4); the receipt itself is served |

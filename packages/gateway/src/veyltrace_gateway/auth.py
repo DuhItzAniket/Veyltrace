@@ -28,7 +28,7 @@ from typing import Any, Final
 from veyltrace_core.config import data_root
 from veyltrace_core.errors import ConfigError
 from veyltrace_gateway.api_models import ErrorBody, ErrorDetail
-from veyltrace_gateway.settings import GatewaySettings, auth_needed
+from veyltrace_gateway.settings import GatewaySettings, auth_needed, forwarded_hosts, is_loopback
 
 __all__ = [
     "TOKEN_FILE",
@@ -111,10 +111,19 @@ def resolve_token(settings: GatewaySettings, path: Path | None = None) -> str | 
     stored = load_token_sha256(path)
     if stored is None:
         where = path if path is not None else token_path()
-        why = "api.auth_required is true" if settings.auth_required else f"{settings.host!r} is not loopback"
+        why = _why_auth(settings)
         msg = f"{why} but no token is paired ({where}); run `python -m veyltrace_gateway pair` first"
         raise ConfigError(msg)
     return stored
+
+
+def _why_auth(settings: GatewaySettings) -> str:
+    if not is_loopback(settings.host):
+        return f"{settings.host!r} is not loopback"
+    forwarded = forwarded_hosts(settings)
+    if forwarded:
+        return f"api.allowed_hosts holds forwarded names {list(forwarded)} (reachable off this machine)"
+    return "api.auth_required is true"
 
 
 def _header(scope: Scope, name: bytes) -> bytes | None:

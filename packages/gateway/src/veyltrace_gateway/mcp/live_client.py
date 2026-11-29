@@ -7,6 +7,8 @@ gateway writes the snapshot and queues the runs (06 §3.4). The URL is `mcp.gate
 settings accept only as a loopback origin, and nothing from a tool's input goes into it except a
 run id that has already matched the run id pattern. A gateway with auth on (`api.auth_required`)
 takes the bearer token from the `VEYLTRACE_GATEWAY_TOKEN` environment variable; it is never logged.
+Requests never go through a proxy (HTTP(S)_PROXY or the Windows proxy settings), which would carry
+the token off this machine: the opener has an empty ProxyHandler.
 """
 
 from __future__ import annotations
@@ -19,12 +21,13 @@ from typing import Any, Final, Protocol, cast
 
 from veyltrace_core.ids import is_run_id
 
-__all__ = ["TOKEN_ENV", "GatewayLive", "LiveError", "LiveGateway"]
+__all__ = ["OPENER", "TOKEN_ENV", "GatewayLive", "LiveError", "LiveGateway"]
 
 #: Environment variable holding the bearer token of a paired gateway (06 §3.6).
 TOKEN_ENV: Final = "VEYLTRACE_GATEWAY_TOKEN"
 _API: Final = "/api/v1"
-_TIMEOUT_S: Final = 30  # one request to a loopback gateway (a priori); the run itself is polled
+#: No proxies at all, whatever the environment or the OS settings say: the gateway is loopback.
+OPENER: Final = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class LiveError(Exception):
@@ -50,8 +53,8 @@ class LiveGateway(Protocol):
 class GatewayLive:
     """`LiveGateway` over the local gateway's HTTP API (stdlib urllib, no extra dependency)."""
 
-    def __init__(self, url: str, token: str | None = None) -> None:
-        self._url = url.rstrip("/")
+    def __init__(self, url: str, token: str | None = None, *, timeout_s: float) -> None:
+        self._url, self._timeout_s = url.rstrip("/"), timeout_s
         self._token = token if token is not None else os.environ.get(TOKEN_ENV) or None
 
     def diagnose(self, before_min: int) -> str:
@@ -80,7 +83,7 @@ class GatewayLive:
         )
         try:
             # The origin is mcp.gateway_url, which settings accept only as loopback http(s).
-            with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
+            with OPENER.open(request, timeout=self._timeout_s) as response:
                 return _object(response.read())
         except urllib.error.HTTPError as exc:
             raise _refusal(exc) from None

@@ -269,9 +269,30 @@ def test_lan_bind_does_not_check_the_host_header(lan_app: Any) -> None:
 
 def test_extra_allowed_host_for_a_proxy(tmp_path: Path) -> None:
     settings = _settings(allowed_hosts=("127.0.0.1", "box.tailnet.ts.net"))
-    app = create_app(settings, config_dir=CONFIG, runs=tmp_path)
+    app = create_app(settings, config_dir=CONFIG, runs=tmp_path, token_sha256=token_sha256(TOKEN))
     assert _request(app, "/api/v1/health", [(b"host", b"box.tailnet.ts.net")])[0] == 200
     assert _request(app, "/api/v1/health", [(b"host", b"localhost:1")])[0] == 400
+
+
+FORWARDED = ("127.0.0.1", "localhost", "[::1]", "box.tail1234.ts.net")
+
+
+def test_a_forwarded_host_name_turns_the_token_on(tmp_path: Path) -> None:
+    """Regression: on loopback behind `tailscale serve` or a same-host proxy, adding the forwarded
+    name to api.allowed_hosts made the whole API reachable off the machine with no token."""
+    settings = _settings(allowed_hosts=FORWARDED, auth_required=False)
+    assert auth_needed(settings)
+    assert not auth_needed(_settings(allowed_hosts=("127.0.0.1", "localhost", "[::1]", "127.0.0.2")))
+    with pytest.raises(ConfigError, match="bearer token"):
+        create_app(settings, config_dir=CONFIG, runs=tmp_path)
+    with pytest.raises(ConfigError, match="allowed_hosts"):
+        resolve_token(settings, tmp_path / "token.sha256")
+    app = create_app(settings, config_dir=CONFIG, runs=tmp_path, token_sha256=token_sha256(TOKEN))
+    host = (b"host", b"box.tail1234.ts.net")
+    assert _request(app, "/api/v1/datasets", [host])[0] == 401
+    assert _request(app, "/api/v1/runs", [host], method="POST")[0] == 401
+    assert _request(app, "/api/v1/datasets", [host, _bearer()])[0] == 200
+    assert _request(app, "/api/v1/health", [host])[0] == 200  # still exempt
 
 
 # --- CLI: LAN bind, TLS, thread pins -----------------------------------------------------------
@@ -393,6 +414,17 @@ def test_pair_through_the_module_entry(data_root: Path, capsys: pytest.CaptureFi
 def test_pair_refuses_a_non_http_url(data_root: Path) -> None:
     assert pair.main(["--url", "ftp://x"], out=io.StringIO()) == 2
     assert load_token_sha256(token_path(data_root)) is None
+
+
+def test_pair_warns_about_a_loopback_url(data_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert pair.main(["--json"]) == 0  # default api.host is loopback: a phone cannot use it
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["url"] == "http://127.0.0.1:8000"
+    assert "loopback" in captured.err and "--url" in captured.err and "--host" in captured.err
+    assert pair.main(["--json", "--url", "https://box.tail1234.ts.net"]) == 0
+    assert capsys.readouterr().err == ""
+    assert pair.loopback_warning("http://[::1]:8101") is not None
+    assert pair.loopback_warning("http://192.168.1.5:8101") is None
 
 
 def test_gateway_url(monkeypatch: pytest.MonkeyPatch) -> None:

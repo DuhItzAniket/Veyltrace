@@ -28,6 +28,7 @@ __all__ = [
     "WatcherSettings",
     "auth_needed",
     "check_bind",
+    "forwarded_hosts",
     "is_loopback",
     "load_settings",
     "settings_from",
@@ -88,6 +89,8 @@ class McpSettings:
     poll_s: float
     #: Claims one `verify_hypothesis` call may carry.
     max_claims: int
+    #: How long one HTTP request to that gateway may take, in seconds; the run itself is polled.
+    gateway_timeout_s: float
 
 
 @dataclass(frozen=True)
@@ -108,9 +111,11 @@ class GatewaySettings:
     #: The built console (`console/dist`), or None to serve no console (§3.6). A relative path is
     #: resolved against the parent of the config directory (the repo root in a checkout).
     console_dist: str | None
-    #: Host-header values accepted while the bind is loopback (DNS-rebinding guard, §3.6).
+    #: Host-header values accepted while the bind is loopback (DNS-rebinding guard, §3.6). A
+    #: non-loopback name here (one `tailscale serve` or a proxy forwards) turns the token on.
     allowed_hosts: tuple[str, ...]
-    #: Require the bearer token on a loopback bind too; a non-loopback bind always requires it.
+    #: Require the bearer token on a loopback bind too; a non-loopback bind, or a non-loopback
+    #: name in `allowed_hosts`, always requires it (`auth_needed`).
     auth_required: bool
     #: TLS certificate and key (PEM); both or neither. Relative paths are under the data root.
     tls_cert: str | None
@@ -205,6 +210,7 @@ def _mcp(body: Mapping[str, Any]) -> McpSettings:
         gateway_url=url.rstrip("/"),
         poll_s=_seconds(body, "mcp.poll_s", _MAX_POLL_S),
         max_claims=_positive(body, "mcp.max_claims"),
+        gateway_timeout_s=_seconds(body, "mcp.gateway_timeout_s", None),
     )
 
 
@@ -374,6 +380,14 @@ def check_bind(host: str, *, allow_lan: bool) -> None:
         raise ConfigError(msg)
 
 
+def forwarded_hosts(settings: GatewaySettings) -> tuple[str, ...]:
+    """The `api.allowed_hosts` names that are not loopback: names a same-host forwarder such as
+    `tailscale serve` or a reverse proxy passes on, so clients on other machines reach the API."""
+    return tuple(h for h in settings.allowed_hosts if not is_loopback(h))
+
+
 def auth_needed(settings: GatewaySettings) -> bool:
-    """The bearer token is required on any non-loopback bind, and on loopback with api.auth_required."""
-    return settings.auth_required or not is_loopback(settings.host)
+    """The bearer token is required whenever the API is reachable off this machine (06 §3.6): on a
+    non-loopback bind, on loopback when `api.allowed_hosts` holds a forwarded (non-loopback) name,
+    and on loopback with api.auth_required."""
+    return settings.auth_required or not is_loopback(settings.host) or bool(forwarded_hosts(settings))

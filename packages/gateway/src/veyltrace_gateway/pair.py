@@ -21,14 +21,15 @@ import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import Final, TextIO
+from urllib.parse import urlsplit
 
 import segno
 
 from veyltrace_core.errors import ConfigError
 from veyltrace_gateway.auth import mint_token, store_token
-from veyltrace_gateway.settings import GatewaySettings, load_settings
+from veyltrace_gateway.settings import GatewaySettings, is_loopback, load_settings
 
-__all__ = ["PAIR_VERSION", "gateway_url", "lan_address", "main", "pair_payload"]
+__all__ = ["PAIR_VERSION", "gateway_url", "lan_address", "loopback_warning", "main", "pair_payload"]
 
 #: Version of the QR payload; a client refuses a version it does not know.
 PAIR_VERSION: Final = 1
@@ -66,6 +67,18 @@ def gateway_url(settings: GatewaySettings) -> str:
     (0.0.0.0, ::) replaced by the LAN address."""
     scheme = "https" if settings.tls_cert is not None else "http"
     return f"{scheme}://{_url_host(settings.host)}:{settings.port}"
+
+
+def loopback_warning(url: str) -> str | None:
+    """A warning when `url` names this machine only, which another device cannot reach."""
+    host = urlsplit(url).hostname
+    if host is None or not is_loopback(host):
+        return None
+    return (
+        f"warning: {url} is a loopback address, which another device cannot use. Pass --host "
+        "0.0.0.0 (with --allow-lan when starting the gateway), or --url with the name the device "
+        "reaches, e.g. --url https://<name>.ts.net behind `tailscale serve` (06 §3.6)."
+    )
 
 
 def pair_payload(url: str, token: str) -> str:
@@ -121,6 +134,9 @@ def main(argv: Sequence[str] = (), out: TextIO | None = None) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return int(exc.exit_code)
+    warning = loopback_warning(url)
+    if warning is not None:
+        print(warning, file=sys.stderr)
     if args.json:
         line = {"pair": pair_payload(url, token), "token": token, "token_file": str(where), "url": url}
         stream.write(json.dumps(line, sort_keys=True) + "\n")

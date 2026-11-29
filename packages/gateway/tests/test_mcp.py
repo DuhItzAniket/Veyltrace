@@ -30,6 +30,8 @@ from veyltrace_core.hashing import sha256_file
 from veyltrace_core.ids import case_id, derived_run_id
 from veyltrace_core.testing import FIXTURE_CODE_COMMIT, repo_root
 from veyltrace_gateway.jobs import JobRunner
+from veyltrace_gateway.mcp import live_client
+from veyltrace_gateway.mcp.__main__ import http_security
 from veyltrace_gateway.mcp.live_client import GatewayLive, LiveError
 from veyltrace_gateway.mcp.server import create_server
 from veyltrace_gateway.mcp.tools import RATIONALE, McpTools
@@ -349,12 +351,12 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[urllib.request.Reques
             raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), stdio.BytesIO(body))
         return _Response(json.dumps({"run_id": "0123456789abcdef", "state": "done", "error": None}).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr(live_client.OPENER, "open", fake)  # the client's own opener, no urlopen
     yield requests
 
 
 def test_gateway_client_calls_the_live_routes(sent: list[urllib.request.Request]) -> None:
-    gateway = GatewayLive("http://127.0.0.1:8000/", token="t0ken")
+    gateway = GatewayLive("http://127.0.0.1:8000/", token="t0ken", timeout_s=30.0)
     assert gateway.diagnose(5) == "0123456789abcdef"
     assert gateway.state("0123456789abcdef") == ("done", None)
     post, get = sent
@@ -374,10 +376,42 @@ def test_gateway_client_reports_an_unreachable_gateway(monkeypatch: pytest.Monke
     def refuse(request: urllib.request.Request, timeout: float) -> _Response:
         raise urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(live_client.OPENER, "open", refuse)
     with pytest.raises(LiveError) as err:
-        GatewayLive("http://127.0.0.1:8000").diagnose(5)
+        GatewayLive("http://127.0.0.1:8000", timeout_s=30.0).diagnose(5)
     assert err.value.code == "gateway_unreachable"
+
+
+def test_gateway_client_never_uses_a_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HTTP(S)_PROXY must not carry the bearer token off the machine (06 §3.6)."""
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+
+    def proxied(opener: urllib.request.OpenerDirector) -> list[object]:
+        handlers = cast(list[object], getattr(opener, "handlers", []))
+        return [
+            h for h in handlers if isinstance(h, urllib.request.ProxyHandler) and getattr(h, "proxies", {})
+        ]
+
+    assert proxied(urllib.request.build_opener())  # a default opener would follow the variables
+    assert not proxied(live_client.OPENER)  # the client's has no proxy at all
+    seen: list[float] = []
+
+    def fake(request: urllib.request.Request, timeout: float) -> _Response:
+        seen.append(timeout)
+        return _Response(json.dumps({"run_id": "0123456789abcdef", "state": "queued"}).encode())
+
+    monkeypatch.setattr(live_client.OPENER, "open", fake)
+    GatewayLive("http://127.0.0.1:8000", timeout_s=7.5).diagnose(5)
+    assert seen == [7.5]  # mcp.gateway_timeout_s, not a constant in code
+
+
+def test_mcp_http_guard_accepts_only_loopback_names(settings: GatewaySettings) -> None:
+    """The streamable HTTP transport has no token: a forwarded name stays the API's (06 §4)."""
+    forwarded = replace(settings, allowed_hosts=(*settings.allowed_hosts, "box.tail1234.ts.net"))
+    guard = http_security(forwarded, 8001)
+    assert guard.allowed_hosts == ["127.0.0.1:8001", "localhost:8001", "[::1]:8001"]
+    assert all("ts.net" not in o for o in guard.allowed_origins)
 
 
 def _body() -> dict[str, Any]:
@@ -398,6 +432,7 @@ def _body() -> dict[str, Any]:
         ("diagnose_timeout_s", 0),
         ("max_claims", 0),
         ("poll_s", 0),
+        ("gateway_timeout_s", 0),
     ],
 )
 def test_mcp_settings_are_checked(key: str, value: object) -> None:
