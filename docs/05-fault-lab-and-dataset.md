@@ -59,7 +59,8 @@ Recorded in [ADR 20261109-cl-lab-ob-profile](adr/20261109-cl-lab-ob-profile.md);
 | Locust | as bundled by each demo (Locust 2.47.0 is current, MIT) | [bt §Q4][bt-q4] |
 | kind, `kindest/node` | kind v0.33.0; `kindest/node:v1.37.0` pinned by digest in `pins.yaml` and `kind.yaml` | first live run, 2026-11-09 |
 | Images | Collector and all 12 OB images pinned by digest (`pins.yaml`, overlay `images:`) | first live run, 2026-11-09 |
-| kubectl, Helm, Docker | not pinned; versions recorded in every capture's `orchestrator.json` | not covered by the notes |
+| Helm | v3.22.1 (2026-10-15), `helm-v3.22.1-windows-amd64.zip` from get.helm.sh, checked against its published `.sha256sum` | live check, 2026-11-29 (§14.1) |
+| kubectl, Docker | not pinned; versions recorded in every capture's `orchestrator.json` | not covered by the notes |
 
 ## 3. Profile `ob`: Online Boutique on kind
 
@@ -83,7 +84,7 @@ One node keeps memory down; k3d is an equivalent fallback if kind misbehaves ([b
 
 ### 3.2 Application
 
-- The v0.10.7 release manifest is vendored in `lab/ob/upstream/kubernetes-manifests.yaml` (`uv run python lab/up.py --vendor`) with its SHA-256 in `SHA256SUMS` and its Apache-2.0 notice; `lab/up.py --profile ob` refuses to start on a hash mismatch. A kustomize overlay `lab/ob/overlay/` changes only: namespace `veyllab-app`, `frontend-external` → NodePort 30080, load-generator settings, tracing settings, image digests.
+- The v0.10.7 release manifest is vendored in `lab/ob/upstream/kubernetes-manifests.yaml` (`uv run python lab/up.py --vendor`) with its SHA-256 in `SHA256SUMS` and its Apache-2.0 notice; `lab/up.py --profile ob` refuses to start on a hash mismatch. A kustomize overlay `lab/ob/overlay/` changes only: namespace `veyllab-app`, `frontend-external` → NodePort 30080, load-generator settings, tracing settings, image digests, and `readOnlyRootFilesystem: false` on redis-cart's container. F03's IOChaos cannot inject into a read-only root (§14.1); the overlay sets it in every case so that the pod spec never hints at the fault (§11).
 - Resources from the manifest: 12 Deployments (10 services, `loadgenerator`, `redis-cart`); requests 1.57 CPU / 1,368 MiB; limits 2.7 CPU / 2,286 MiB ([bt §Q3][bt-q3]).
 - **Load generator**: the bundled Locust `loadgenerator`, defaults `USERS=10`, `RATE=1` ([bt §Q4][bt-q4]); lab profiles use 10 (default) and 30 users (plan entry `users`; reset sets `USERS` on the Deployment). Keep ≥ 20% host CPU idle, because a saturated load generator inflates response times ([bt §Q4][bt-q4]).
 - **Tracing**: the overlay sets `ENABLE_TRACING=1`, `COLLECTOR_SERVICE_ADDR` (the lab Collector, port 4317) and `OTEL_SERVICE_NAME` on the `server` container of the 10 services (OB's tracing component). On the first live run spans arrived from frontend, checkoutservice, currencyservice, emailservice, productcatalogservice and paymentservice. Services that do not emit spans still produce container metrics and logs.
@@ -224,13 +225,13 @@ Parameters are a priori defaults with two severity levels; every value used is w
 |---|---|---|---|---|---|---|
 | F01 | CPU hog | `cpu` / `cpu` | StressChaos cpu / — | 2 workers at 80% / 100% load | target CPU and self-time up; caller latency up | — |
 | F02 | Memory pressure / leak | `mem` / `mem` | StressChaos memory / flags `emailMemoryLeak`, `recommendationCacheFailure` | 256 MB / 512 MB (may hit the limit and OOM-kill) | memory up; restarts; latency up | — |
-| F03 | Disk I/O latency | `disk` / `disk` | IOChaos latency on `redis-cart`'s `/data` volume (the only OB volume) / — | 100 ms / 500 ms, all operations | I/O latency on `redis-cart`; cart latency up | IOChaos on the non-root, read-only-rootfs redis; redis writes `/data` only when it snapshots, so the SLI may not move |
+| F03 | Disk I/O latency | `disk` / `disk` | IOChaos latency on `redis-cart`'s `/data` volume (the only OB volume) / — | 100 ms / 500 ms, all operations | I/O latency on `redis-cart`; cart latency up | verified live 2026-11-29 once the overlay made redis-cart's root writable (§3.2, §14.1); redis writes `/data` only when it snapshots, so the SLI may not move (no impact at L2 in §14.1) |
 | F04 | Network delay | `delay` / `latency` | NetworkChaos delay / netns `tc netem delay` | 200 ms / 1,000 ms, jitter 10% | edge latency into the target; caller latency; edge gap | netem on WSL2 (§2.2) |
 | F05 | Packet loss | `loss` / `net` | NetworkChaos loss / netem loss | 10% / 50% (AIOpsLab used 99%) | retries, errors, latency tails | netem |
 | F06 | Pod kill | `availability` / `errors` | PodChaos pod-kill / `docker kill` with restart policy | one kill / kill every 120 s | brief silence, restart events, caller errors | — |
 | F07 | Container restart | `availability` / `errors` | PodChaos container-kill / `docker restart` | one / every 120 s | restart events, brief silence | — |
 | F08 | Pod failure | `availability` / `errors` | PodChaos pod-failure / `docker pause` | 200 s (AIOpsLab default) / 600 s | target silent; caller errors | — |
-| F09 | HTTP / gRPC error injection | `error` / `errors` | HTTPChaos abort on the frontend HTTP server (port 8080) / flags `paymentFailure`, `cartFailure`, `adFailure`, `productCatalogFailure` | abort on the cart routes `/cart*` / on every route (HTTPChaos has no request percentage, so the 10% / 50% levels became route coverage); flag variants | fewer frontend server spans (an aborted request never reaches the app); errors at the client | HTTPChaos inside kind; HTTPChaos on OB's gRPC services is not expected to work, so they are not targets |
+| F09 | HTTP / gRPC error injection | `error` / `errors` | HTTPChaos abort on the frontend HTTP server (port 8080) / flags `paymentFailure`, `cartFailure`, `adFailure`, `productCatalogFailure` | abort on the cart routes `/cart*` / on every route (HTTPChaos has no request percentage, so the 10% / 50% levels became route coverage); flag variants | fewer frontend server spans (an aborted request never reaches the app); errors at the client | does not inject on Docker Desktop's WSL2 kernel 6.18.58.1, which lacks legacy ebtables (§14.1); HTTPChaos on OB's gRPC services is not expected to work, so they are not targets |
 | F10 | Exception via feature flag | `exception` / `errors` | — / flags whose effect is a thrown exception | flag on | exception records in logs or span events | per-flag mapping at X-06 (`error` if no exception record appears) |
 | F11 | Config change regression | `config` / `cpu` or `errors` | `kubectl set resources` (CPU limit cut, default) or `kubectl patch service` `targetPort` (`variant: target-port`, AIOpsLab) / `docker update` limits | limit ÷ 4 / ÷ 10; targetPort + 1 (one level) | rollout event, then throttling and latency, or connection errors | the Service patch makes no change record (`k8s_objects` watches Deployments and Events only) |
 | F12 | Bad deploy (image change) | `error` or `delay` (by patch) / `errors` or `latency` | `kubectl set image` to a locally built one-line variant of the vendored `productcatalogservice` image (`lab/ob/variants/`, `kind load docker-image`) / Compose image swap | `latency`: `EXTRA_LATENCY` 200 ms / 1 s; `empty-catalog`: an empty product catalog (one level) | deploy event, onset after rollout | that the image honours `EXTRA_LATENCY` and reads its catalog from its working directory; a start-up log line naming the latency would be a tell to drop at packaging |
@@ -241,7 +242,7 @@ Parameters are a priori defaults with two severity levels; every value used is w
 
 **Implemented** (`lab/vlab/faults.py`, `plan.py`, `variants.py`, `flags.py`; X-06 [ADR 20261109-cl-lab-catalog-packager](adr/20261109-cl-lab-catalog-packager.md), completed for v1.0 in [ADR 20261129-ak-lab-catalog-completion](adr/20261129-ak-lab-catalog-completion.md)):
 
-- **Built faults.** F01–F09, F11–F13 as catalog entries; F14, F15 and F16 as plan features. The v1.0 additions (F03, F09, F11 `target-port`, F12, F13 `stress`, the F15/F16/decoy plan features and the namespace recreate) are checked by unit tests and dry runs only; none has run on a cluster, so the catalog is not validated until §14.1 has run.
+- **Built faults.** F01–F09, F11–F13 as catalog entries; F14, F15 and F16 as plan features. The v1.0 additions (F03, F09, F11 `target-port`, F12, F13 `stress`, the F15/F16/decoy plan features and the namespace recreate) are checked by unit tests and dry runs. Of these, F03 and the F16 spike ran live once (§14.1). F09 cannot inject on the lead's laptop. The others have not run on a cluster yet.
 - **Indicator column.** The column above uses `family` names; answer keys use the 03 §1 `indicator` vocabulary: `errors` → `error`; F05's `net` → `latency` (the pre-registered mapping of 04 §7); F03's `disk` → `diskio`.
 - **Mode.** Keys carry `mode` by mechanism:
   - `resource`: F01–F03;
@@ -452,6 +453,7 @@ This is the layout the `veyllab` adapter reads ([engines/01 §3.3](engines/01-in
 - Catalog completion (`test_catalog_completion.py`): the manifest or kubectl arguments of F03, F09, F11 `target-port`, F12 and F13 `stress`; neutral F12 tags against the deny-list; F15, F16 and decoy plans; the frozen `x11` grid hash and the `full` grid's shares.
 - Protocol (`test_campaign_protocol.py`): the SLI baseline check and its retry, the 10th-case namespace recreate, and an F15 + decoy + noise case end to end on a fake cluster (command order, `extra_roots_json`, `decoy_changes_json`); `v1-catalog.yaml` and `v1-live-smoke.yaml` dry-run.
 - F10 labelling and the timed probe (`test_flags_and_probe.py`).
+- Live-check fixes (`test_live_check_fixes.py`): the campaign waits for `AllInjected` on every chaos object except a Schedule, and a fault that never injects ends `inject_failed` with no key; every chaos revert has a delete timeout; an object Chaos Mesh cannot recover has its finalizers removed, so the case ends `case_failed` instead of hanging; redis-cart's root is writable in the overlay.
 - `otel` profile (`test_otel_profile.py`): the committed files match `SHA256SUMS` and no `.env` is committed; vendoring from a synthetic tag archive (listed files only, rename, refused for another commit or a path outside it); every upstream service pinned by digest at the tag; only the frontend published, on loopback; the spool and flag-file mounts; the Collector layer keeps upstream processors and uses `ob`'s file exporters; the scrub rules; `up`/`down` dry runs; refusal while the kind node exists, when files are unvendored and with `--live-export`; `ob` refusing while the project runs; capture start/collect on a fake runner; recorded versions.
 - Release build (`test_release.py`), on synthetic captures packaged by the real packager in a temporary folder: the layout with answer keys only under `answer_keys/`; telemetry files read back as their contracts, with a span sent twice kept once; `MANIFEST.json` hashes every file; Croissant core and RAI fields, FileObject hashes and RecordSet columns; datasheet threats and counts, NOTICE and licences; two builds give the same manifest; a planted flag name leaves its case out (exit 1); an output inside the work tree, a foreign folder, no selected case and an unpackaged case are refused.
 
@@ -471,34 +473,43 @@ Goal: bring the `ob` profile up on the lead's laptop, run `x02-smoke.yaml` and `
 
 F03 runs at L2 (500 ms) in the smoke plan, and it may still fail validation (§8.2): redis writes `/data` only when it snapshots, so the cart SLI may not move (§6). For F03 the smoke check passes when the IOChaos applies on the `emptyDir`, its delete succeeds and the capture is packaged; a `validated = false` key for F03 is an expected outcome there, not a pipeline failure. F09 and the F16 spike are the checks of the SLI path.
 
-**Result: not run live. It is blocked on downloads that need the lead's go-ahead.** The laptop has none of the `ob` tooling or images, and the session that ran the check had no approval to download them:
+**Setup.** Docker Desktop 29.8.2 had 24 CPUs and 7.6 GiB for its VM (WSL kernel 6.18.58.1, no `.wslconfig`). That was enough for the default settings: the kind node used 2.3 GiB after `up`, so no lighter setting was needed. Two tools were installed to `C:\Users\Luikz\veyltrace-logs\tools\bin`, and that folder was put on `PATH` only for the lab commands:
 
-| Needed | State on 2026-11-29 | Source and size |
+- kind v0.33.0 (`kind-windows-amd64`, 10,844,160 bytes);
+- Helm v3.22.1 (`helm-v3.22.1-windows-amd64.zip`, 19,122,096 bytes; now pinned in §2.3).
+
+Both matched the `.sha256sum` files their projects publish. kubectl was Docker Desktop's client v1.36.1. The netem check of §2.2 passed in the kind node.
+
+| Step | Result | Duration |
 |---|---|---|
-| Docker Desktop | running, server 29.8.2, 24 CPUs and 7.6 GiB for the VM | — |
-| kubectl | present (Docker Desktop's) | — |
-| kind v0.33.0 (pinned, §2.3) | missing | `kind-windows-amd64` from the kubernetes-sigs/kind GitHub release v0.33.0, 10,844,160 bytes, with its `.sha256sum` |
-| Helm (not pinned, §2.3) | missing | proposed v3.22.1 (2026-10-15): the helm/helm GitHub release links `helm-v3.22.1-windows-amd64.zip` on get.helm.sh, 19,122,096 bytes |
-| `kindest/node:v1.37.0`, the 12 OB images, the Collector, Chaos Mesh 2.8.7 images | none cached | the registries named in `pins.yaml` and the overlay, all pinned by digest; sizes not measured |
+| `lab/up.py --profile ob` | exit 0; first start, every image pulled | 6 min 17 s |
+| `x02-smoke.yaml` | exit 0; F01 and F04 captured and validated (`impact`) | 56 min 39 s |
+| `v1-live-smoke.yaml` | exit 0, but F03 and F09 never injected (below), and F03's revert hung until it was cleared by hand | 2 h 4 min 42 s |
+| F03 re-run with the fixes (a one-entry copy of the smoke plan's F03 entry) | exit 0; injected, removed, captured, `validated = false` (`no_impact`) | 30 min 31 s |
+| `lab/package.py` on the four injected captures | exit 0 | 20 s + 26 s |
+| `lab/validate.py` | exit 0 | 3 s |
+| `lab/up.py --profile ob --down` | exit 0; no kind cluster or context left (cached images stay in Docker) | 6 s |
 
-What did run, without a cluster:
+| Case | Plan | Outcome | Case time | Smoke check |
+|---|---|---|---|---|
+| F01 L1 `productcatalogservice` | x02 | captured, validated | 26.2 min | pass |
+| F04 L1 `currencyservice` | x02 | captured, validated | 26.2 min | pass |
+| F03 L2 `redis-cart` | v1 | logged `captured` with a key, but the IOChaos never injected | 63.3 min (36 min of it the hung revert) | fail: lab bugs 1–3 below |
+| F09 L1 `frontend` | v1 | logged `captured` and validated, but the HTTPChaos never injected | 28.3 min | blocked by the kernel (below) |
+| F01 L1 + F16 spike | v1 | captured, validated; two `scale` records in `decoy_changes_json` | 28.9 min | pass |
+| F03 L2 `redis-cart`, re-run | one-entry plan | `AllInjected` true, delete succeeded, captured and packaged, `validated = false` | 26.4 min (30.5 min with setup) | pass |
 
-| Command | Result | Duration |
-|---|---|---|
-| `uv run python lab/up.py --profile ob --dry-run` | exit 0; prints kind create, the Helm install of Chaos Mesh 2.8.7, the Collector, the overlay and the wait | 1.1 s |
-| `uv run python lab/campaign.py --plan lab/plans/x02-smoke.yaml --dry-run` | exit 0; 94 commands | 1.0 s |
-| `uv run python lab/campaign.py --plan lab/plans/v1-live-smoke.yaml --dry-run` | exit 0; 135 commands, including the IOChaos and HTTPChaos apply and delete and the `loadgenerator` scale to 3 and back to 1 | 1.4 s |
+The setup reference p95 was 831 ms for the x02 run, which started right after the first `up`. The later setups gave 66 ms and 83 ms, and every baseline check measured 58–113 ms. A cold first reference therefore makes the baseline check lax for that campaign. This is not changed here; when it matters, measure the reference after one warm-up case.
 
-To finish the check:
+**Lab bugs fixed (each with a test in `test_live_check_fixes.py`):**
 
-1. Put `kind.exe` and `helm.exe` in `C:\Users\Luikz\veyltrace-logs\tools\bin` and put that folder first on `PATH`.
-2. Run `uv run python lab/up.py --profile ob`.
-3. Run the netem check of §2.2, which F04 needs.
-4. Run `uv run python lab/campaign.py --plan lab/plans/x02-smoke.yaml`, then the same with `v1-live-smoke.yaml`.
-5. Run `uv run python lab/validate.py`.
-6. Run `uv run python lab/up.py --profile ob --down`.
+1. **F03 could not inject.** redis-cart runs with upstream's `readOnlyRootFilesystem: true`, and Chaos Mesh's toda failed with "Read-only file system (os error 30)". The overlay now makes that one container's root writable (§3.2), and the re-run injected.
+2. **The campaign keyed faults that never ran.** `kubectl apply` succeeds even when the daemon cannot inject. Worse, the failed HTTPChaos applies disturbed the frontend enough to pass §8.2 (`impact`) with no fault in place. The campaign now waits up to 60 s for `AllInjected` on each chaos object (not on a Schedule). A fault that never injects ends `inject_failed`, and no key is written.
+3. **A stuck chaos object hung the campaign.** Chaos Mesh retries a failed apply forever and keeps its `chaos-mesh/records` finalizer, so the revert's `kubectl delete` waited 36 min. It was cleared by hand with a merge patch of `metadata.finalizers`. Chaos deletes now time out after 120 s. The campaign then removes the finalizers of what is left and ends the case `case_failed` with no key; the next reset restarts every pod.
 
-Expect 25–30 min per case (§8.1), so about 2.5 h for the five cases plus the image pulls (*estimate*). Record the outcomes here in place of this note.
+**Blocked: F09 on this laptop.** HTTPChaos runs `ebtables-legacy -t broute` in the pod's network namespace. Docker Desktop's WSL2 kernel 6.18.58.1 has `CONFIG_BRIDGE_NF_EBTABLES=m` but not `CONFIG_BRIDGE_NF_EBTABLES_LEGACY`, so the broute table does not exist. Lab code cannot fix this. F09 needs a kernel with legacy ebtables (a custom WSL kernel or a Linux host); until then, leave F09 out of plans run on Docker Desktop.
+
+The two captures that never injected (the first F03 and the F09) and their keys were moved out of `lab/captures/` into the log folder, so no release build can pick them up. Their attempt lines stay in `attempts.jsonl`. Still open: `v1-catalog.yaml` (F11 `target-port`, F12, F13 `stress`, F15 and the decoys) has not run live.
 
 ## 15. Open questions
 
@@ -509,7 +520,7 @@ Expect 25–30 min per case (§8.1), so about 2.5 h for the five cases plus the 
 | OQ-3 | Packaged-capture layout and the `events.jsonl` mapping are agreed between two lanes but are not a 03 contract | Resolved for v1.0.0 (#679): the `veyllab` adapter reads the §9 layout unchanged, and its handmade fixture and tests (`packages/infralume/fixtures/handmade/veyllab/`) pin it, so no `veyllab_capture` contract is proposed; propose one only if the layout changes |
 | OQ-4 | Lab baseline (10 min) is shorter than the 02 §5.1 baseline window (18 min) | keep 10 min (comparable to RCAEval's ~10–12 min); `alert.json` records `clamped = true`; move to 20 min if Anomara's onset error on lab cases is worse than on RE2 (costs ≈ 10 min per case) |
 | OQ-5 | Does the demo laptop fit the lab, the gateway and the 9B model? | *Resolved in 02 §10 (2026-10-30):* lab + gateway ≈ 5–8.5 GB in WSL2 (*estimate*); the single-laptop demo runs with `--ai off` or the 4B model; the 9B model only on the split or cassette demo. Still measure at X-02 |
-| OQ-6 | OB tracing variables, `k8sobjects` on kind, `kubeletstats` RBAC, HTTPChaos on gRPC, IOChaos targets, `extraMounts` path form on Docker Desktop | *Partly resolved at X-02* ([ADR 20261109-cl-lab-ob-profile](adr/20261109-cl-lab-ob-profile.md)): no `extraMounts` (spool copied with `docker cp`); spans from 6 OB services; `k8s_objects` change records work on kind. F09 uses HTTPChaos on the frontend only and F03 IOChaos on `redis-cart`'s `/data` ([ADR 20261129-ak-lab-catalog-completion](adr/20261129-ak-lab-catalog-completion.md)); both still to verify live |
+| OQ-6 | OB tracing variables, `k8sobjects` on kind, `kubeletstats` RBAC, HTTPChaos on gRPC, IOChaos targets, `extraMounts` path form on Docker Desktop | *Partly resolved at X-02* ([ADR 20261109-cl-lab-ob-profile](adr/20261109-cl-lab-ob-profile.md)): no `extraMounts` (spool copied with `docker cp`); spans from 6 OB services; `k8s_objects` change records work on kind. F09 uses HTTPChaos on the frontend only and F03 IOChaos on `redis-cart`'s `/data` ([ADR 20261129-ak-lab-catalog-completion](adr/20261129-ak-lab-catalog-completion.md)). On 2026-11-29 F03 injected once redis-cart's root was writable; F09 needs legacy ebtables, which the WSL2 kernel lacks (§14.1) |
 | OQ-7 | Does `scripts/check.py --package lab` support a non-workspace folder? | *Resolved in 08 §3 (2026-10-30):* yes, it lints and tests `lab/` by path |
 | OQ-8 | OTel Demo and Collector licences | *Resolved 2026-11-29:* both Apache-2.0 at the pinned tags (§12 table) |
 

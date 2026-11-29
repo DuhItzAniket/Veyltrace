@@ -17,7 +17,7 @@ This laptop is the **recording host**: every R-16 AI-arm run is recorded here, s
 | WSL | `wsl --version`: WSL version 3.0.5.0, kernel 6.18.58.1-1 |
 | `.wslconfig` | none (WSL defaults) |
 | Docker Desktop | `docker --version`: Docker version 29.8.2, build 7fc2dff; `docker info` memory not captured |
-| `sch_netem` loads in WSL | not tried (no lab collection on this laptop) |
+| `sch_netem` loads in WSL | yes: the 05 §2.2 check passed in the kind node on 2026-11-29 (Docker Desktop VM: 24 CPUs, 7.6 GiB) |
 
 RAM is the limit on this machine: with the Claude desktop app open, free RAM was 3.0 GB at 06:45 IST on 23 Nov. R-16 therefore runs at most 1–2 heavy jobs in the day and 3 overnight (#45 plan).
 
