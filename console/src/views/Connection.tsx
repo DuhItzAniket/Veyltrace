@@ -89,7 +89,7 @@ export function Connection() {
         </div>
       </div>
       {params.get("reason") === "no-gateway" && (
-        <div role="alert" className="notice notice-info">
+        <div role="status" className="notice notice-info">
           <span className="shape" aria-hidden="true">
             ●
           </span>
