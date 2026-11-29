@@ -1,6 +1,8 @@
 # 06a · Live demo script and X-10 rehearsal runbook
 
-> Status: v0.1 · Lane: Explain · Issues: X-13 (#50), X-10 (#43) · Parent spec: [06 Gateway and console](06-gateway-and-console.md) · Lab: [05](05-fault-lab-and-dataset.md), [docs/team/cl.md](team/cl.md) (laptop 1) · Last updated: 2026-11-25
+> Status: v0.1 · Lane: Explain · Issues: X-13 (#50), X-10 (#43) · Parent spec: [06 Gateway and console](06-gateway-and-console.md) · Lab: [05](05-fault-lab-and-dataset.md), [docs/team/cl.md](team/cl.md) (laptop 1) · Last updated: 2026-11-29
+
+> **Update 2026-11-29: gates G1–G3 are closed.** #508 (Infralume's `otlp_live` adapter, G1) and #509 (the converter wired into the receiver, G2) merged on 25 Nov; G3 was already closed (table in §0). So `main` has every piece of the live path, and the next rehearsal needs no local merges, only the local `config/gateway.yaml` change of §A.1 (`live.enabled: true`). §0 below is the 24 Nov state, kept as the record of what the runs below were made on. Results: §B.4 (two dry runs, 25 Nov) and §A.1 (the 25 Nov recording); all three met X-10's ≤ 5 min check with replay exit 0, and all three ran on local merges of #508 and #509 before they landed. The X-10 close-out on #43 and [the retrospective ADR](adr/20261125-cl-retrospective-post-month-plan.md) repeat these figures. The console still has no live view, so §0's notes on terminal shots still hold.
 
 Part A is the 3-minute video, which a person records after the rehearsal. Part B is the Thu 26 Nov rehearsal that checks X-10's acceptance: injected fault → AI-off verdict on screen in ≤ 5 min, with RAM measured and recorded. Every command below exists on `main` at 2e9a7348 unless §0 lists it as missing.
 

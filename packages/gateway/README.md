@@ -1,12 +1,13 @@
 # veyltrace-gateway
 
-`veyltrace_gateway`: the local HTTP API and MCP server of Veyltrace.
+`veyltrace_gateway`: the local HTTP API, live OTLP receiver and MCP server of Veyltrace.
 
 - HTTP API (`/api/v1`): cases, runs (async diagnose + status + SSE), verdict, card, receipt, evidence, graph, series, replay; health.
 - Live mode: OTLP/HTTP receiver (`/v1/traces`, `/v1/metrics`, `/v1/logs`), 30-minute buffer, alert watcher on the entry service, "Diagnose now". Each live diagnosis is a snapshot on disk, so it replays like an offline case.
 - MCP server (`python -m veyltrace_gateway.mcp`, stdio or loopback streamable HTTP): `diagnose`, `verify_hypothesis`, `get_receipt`, so other agents can check their hypotheses against code-run evidence. A hypothesis runs in a derived run directory next to its source run (06 §4).
 - Binds to `127.0.0.1`; a LAN bind (`--allow-lan`), or a forwarded name in `api.allowed_hosts` (`tailscale serve`, a reverse proxy), needs the per-install bearer token from `python -m veyltrace_gateway pair` (06 §3.6). Optional TLS with `api.tls_cert` and `api.tls_key`. See [SECURITY.md](../../SECURITY.md).
 - Serves the built console (`console/dist`) on the same origin, with an SPA fallback (06 §3.6).
+- `openapi.json` is exported by `python -m veyltrace_gateway.export_openapi` and checked in CI; the console's TypeScript types are generated from it.
 - Spec: [docs/06-gateway-and-console.md](../../docs/06-gateway-and-console.md); settings in `config/gateway.yaml`.
 
 ```sh

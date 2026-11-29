@@ -1,16 +1,18 @@
 % Explain lane bibliography (paper/README.md "No bibliography merge script"; preamble.tex adds this
-% file when it exists). Each entry is copied from a note that cites it with an arXiv id; the
-% `source` field names the note and BibTeX ignores it. A key lives in exactly one .bib file.
+% file when it exists). Each entry's fields are copied from its arXiv abstract page; the
+% `source` field names the note and the page, and BibTeX ignores it. A key lives in exactly one .bib file.
 
-@misc{evirca2026, author = {{[authors to fill]}}, year = {2026}, title = {{EviRCA} [full title to fill]},
-  howpublished = {arXiv:2609.19825, preprint}, url = {https://arxiv.org/abs/2609.19825},
-  source = {sota_methods_2026.md sec. Q2 (line 172) and Q3 (line 268)}}
+@misc{evirca2026, author = {Wang, Yuhao and Qin, Zhen and Wang, Xingliang and Li, Guochang and Li, Weize and Deng, Shuiguang}, year = {2026},
+  title = {{EviRCA}: Decoupling Evidence Extraction from Reasoning for Microservice Root-Cause Analysis},
+  howpublished = {arXiv preprint arXiv:2609.19825}, note = {v1, 17 Sep 2026}, url = {https://arxiv.org/abs/2609.19825},
+  source = {sota_methods_2026.md sec. Q2 (line 172) and Q3 (line 268); arXiv 2609.19825 v1 abstract page, checked 29 Nov 2026}}
 
-@misc{jsonschemabench2025, author = {{[authors to fill]}}, year = {2025}, title = {{JSONSchemaBench} [full title to fill]},
-  howpublished = {arXiv:2501.10868, preprint}, url = {https://arxiv.org/html/2501.10868v2},
-  source = {verified_agents_local_llms.md sec. Q5}}
+@misc{jsonschemabench2025, author = {Geng, Saibo and Cooper, Hudson and Moskal, Micha{\l} and Jenkins, Samuel and Berman, Julian and Ranchin, Nathan and West, Robert and Horvitz, Eric and Nori, Harsha}, year = {2025},
+  title = {{JSONSchemaBench}: A Rigorous Benchmark of Structured Outputs for Language Models},
+  howpublished = {arXiv preprint arXiv:2501.10868}, note = {v3, 27 Feb 2025}, doi = {10.48550/arXiv.2501.10868}, url = {https://arxiv.org/abs/2501.10868},
+  source = {verified_agents_local_llms.md sec. Q5; arXiv 2501.10868 v3 abstract page and HTML sec. 5.2, Table 4, checked 29 Nov 2026}}
 
-@misc{westermo2026, author = {{[authors to fill]}}, year = {2026},
-  title = {[title to fill]: an industrial experience report on {LLM}-based test-failure root-cause analysis at Westermo},
-  howpublished = {arXiv:2609.21843, preprint}, url = {https://arxiv.org/pdf/2609.21843},
-  source = {verified_agents_local_llms.md sec. Q6 (seen only as a search snippet; sample details unverified)}}
+@misc{westermo2026, author = {Jansson, Eric and Strandberg, Per and S{\"o}rensen, Thomas and Enoiu, Eduard Paul and Afzal, Wasif}, year = {2026},
+  title = {Supporting Industrial Test-Failure Analysis with {LLM}-Based Systems: An Experience Report},
+  howpublished = {arXiv preprint arXiv:2609.21843}, note = {v1, 18 Sep 2026}, url = {https://arxiv.org/abs/2609.21843},
+  source = {verified_agents_local_llms.md sec. Q6; arXiv 2609.21843 v1 abstract page and HTML secs. 6.3 and 8, checked 29 Nov 2026}}

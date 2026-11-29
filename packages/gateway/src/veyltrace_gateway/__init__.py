@@ -1,6 +1,6 @@
 """veyltrace_gateway: Explain lane support package of Veyltrace v2.
 
-Purpose: local HTTP API and MCP server.
+Purpose: local HTTP API, live OTLP receiver and MCP server.
 Spec: docs/06-gateway-and-console.md.
 This module stays import-free so that importing the package never pulls in heavy or
 network-capable modules (isolation test, 02 §9).
