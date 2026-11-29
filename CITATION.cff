@@ -16,6 +16,14 @@ authors:
 version: 1.0.0
 date-released: 2026-11-29
 license: Apache-2.0
+doi: "10.5281/zenodo.24648869"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24648869"
+    description: "The archived v1.0.0 release"
+  - type: doi
+    value: "10.5281/zenodo.24648868"
+    description: "All versions (concept DOI)"
 repository-code: "https://github.com/DuhItzAniket/Veyltrace"
 keywords:
   - root-cause analysis
