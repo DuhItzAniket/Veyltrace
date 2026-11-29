@@ -252,9 +252,7 @@ async function streamEvents(
     buffer = parsed.rest;
     parsed.messages.forEach(onMessage);
   }
-  parseSse(`${buffer}
-
-`).messages.forEach(onMessage);
+  parseSse(`${buffer}\n\n`).messages.forEach(onMessage);
 }
 
 /**

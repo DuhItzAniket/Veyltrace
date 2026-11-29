@@ -180,8 +180,8 @@ function FeedEntry({ item }: { item: FeedItem }) {
         </Chip>
         <div>
           <p>
-            SLO breach on <strong>{names(d.entry_services)}</strong> ({text(d.signal)}, threshold{" "}
-            {typeof d.threshold === "number" ? num(d.threshold) : text(d.threshold)})
+            SLO breach on <strong>{names(d.entry_services)}</strong> ({text(d.signal)}, robust z ≥{" "}
+            {typeof d.threshold === "number" ? num(d.threshold) : text(d.threshold)} over the baseline)
           </p>
           <p className="muted small">
             {typeof d.t_alert_ns === "number" ? `breach start ${clock(d.t_alert_ns)} · ` : ""}snapshot after{" "}
@@ -329,7 +329,7 @@ function StatusTiles({ status }: { status: LiveStatus }) {
         foot={
           w.state === "off"
             ? "not running"
-            : `${plural(w.checks, "check", "checks")} · ${plural(w.alerts, "alert", "alerts")}${w.last_check_ms === null ? "" : ` · last ${num(w.last_check_ms)} ms`}`
+            : `${plural(w.checks, "check", "checks")} · ${plural(w.alerts, "alert", "alerts")}${w.last_check_ms === null ? "" : ` · last check took ${num(w.last_check_ms)} ms`}`
         }
       >
         <Chip tone={wTone} shape={wShape}>
@@ -437,7 +437,10 @@ function Panel({ data, signal }: { data: LiveSeries; signal: LiveSignal }) {
   const lines = useMemo(() => linesFor(data, signal), [data, signal]);
   const option = useMemo(() => liveOption(lines, tokens, reduced), [lines, tokens, reduced]);
   const first = lines[0];
-  const last = first?.value[first.value.length - 1];
+  // The newest bucket is usually still filling, so the headline is the last complete one; with a
+  // single point there is nothing complete yet and that point is shown, marked partial.
+  const partial = first !== undefined && first.value.length < 2;
+  const last = first?.value[first.value.length - (partial ? 1 : 2)];
   return (
     <figure className="live-panel">
       <figcaption>
@@ -450,7 +453,9 @@ function Panel({ data, signal }: { data: LiveSeries; signal: LiveSignal }) {
           {first === undefined || last === undefined ? "–" : formatValue(last, first.unit)}
         </span>
         <span className="muted small">
-          {first === undefined ? "no data" : `${first.service} · ${first.sli}, latest bucket`}
+          {first === undefined
+            ? "no data"
+            : `${first.service} · ${first.sli}, ${partial ? "partial bucket" : "last complete bucket"}`}
         </span>
       </figcaption>
       {lines.length === 0 ? (
@@ -537,14 +542,13 @@ function RedCharts() {
 
 function LiveRun({ id, status }: { id: string; status: RunStatus | undefined }) {
   return (
-    <>
-      <RunEntry runId={id} status={status} />
+    <RunEntry runId={id} status={status}>
       {status?.state === "running" && (
-        <li className="muted small run-step">
+        <p className="muted small run-step">
           step {status.step + 1} of {STEPS.length} ({status.step_name})
-        </li>
+        </p>
       )}
-    </>
+    </RunEntry>
   );
 }
 
@@ -560,7 +564,8 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
           : false,
   });
   const byId = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
-  // Newest first: this session's queue order (live status), then any earlier run by id.
+  // This session's runs newest first (live status `run_ids` are in queue order), then earlier runs
+  // by id. Run ids are hashes and `run_status` has no time, so that part is not newest first.
   const ids = [...new Set([...[...order].reverse(), ...[...byId.keys()].sort().reverse()])];
   return (
     <section aria-labelledby="live-runs-heading" className="card">
@@ -633,7 +638,7 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
             <small id="before-min-help">
               {invalid
                 ? "Enter a whole number of minutes, 1 or more."
-                : "Empty: live.snapshot_before_min (20 by default), the baseline the engines need."}
+                : "1 to live.buffer_minutes (30 by default). Empty: live.snapshot_before_min (20 by default), the baseline the engines need."}
             </small>
           </div>
           {diagnose.error !== null && <Failure error={diagnose.error} />}
@@ -661,7 +666,8 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
               ✔
             </span>
             <p>
-              Snapshot written. Run <code>{run.run_id}</code> is {run.state} with AI {run.ai_mode}.
+              Snapshot written. Run <code>{run.run_id}</code> (AI {run.ai_mode}) is {run.state}; the other{" "}
+              <code>live.ai_modes</code> runs, if any, are queued after it and appear under Live runs.
             </p>
           </div>
           <div className="actions">

@@ -1622,6 +1622,7 @@ ol.feed {
   justify-self: start;
 }
 .run-step {
+  margin: 0.1rem 0 0;
   padding-left: 0.25rem;
 }
 .confirm {

@@ -65,7 +65,9 @@ LLM_SECTION: Final = "llm"
 ERRORS: Final[dict[int | str, dict[str, Any]]] = {c: {"model": ErrorBody} for c in (401, 404, 409, 422, 503)}
 #: Paths the console's static files never answer: the API and FastAPI's own schema route.
 _NOT_STATIC: Final = ("/api", "/openapi.json")
-_CORS_HEADERS: Final = ["Authorization", "Content-Type"]
+#: Last-Event-ID is not CORS-safelisted: the console resends it on every `/live/events` connect
+#: (`0` on the first, to list the session log), so a cross-origin console (phone app, Vite) needs it.
+_CORS_HEADERS: Final = ["Authorization", "Content-Type", "Last-Event-ID"]
 
 
 def build_health(settings: GatewaySettings, llm: Mapping[str, Any], commit: str) -> Health:

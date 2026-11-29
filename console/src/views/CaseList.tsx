@@ -3,7 +3,7 @@
 // jobs.default_ai_mode from /health). Dataset and page live in the URL so the view can be shared.
 // On a phone the table turns into one card per case (styles.css, `.case-table`).
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import type { CaseSummary, RunRequest, RunStatus } from "../../../contracts/generated/ts/api";
@@ -23,7 +23,17 @@ function runIds(c: CaseSummary, states: Map<string, RunStatus>): string[] {
 }
 
 /** One run: id, job state, AI mode and, once done, the verdict status read from its verdict. */
-export function RunEntry({ runId, status }: { runId: string; status: RunStatus | undefined }) {
+/** One run in a list: its link and chips. `children` (a live run's current step) stays inside the
+ * same list item, so a screen reader announces it with its run. */
+export function RunEntry({
+  runId,
+  status,
+  children,
+}: {
+  runId: string;
+  status: RunStatus | undefined;
+  children?: ReactNode;
+}) {
   const done = status?.state === "done";
   const verdict = useQuery({
     queryKey: ["verdict", runId],
@@ -55,6 +65,7 @@ export function RunEntry({ runId, status }: { runId: string; status: RunStatus |
           </>
         )}
       </Link>
+      {children}
     </li>
   );
 }

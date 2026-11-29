@@ -159,14 +159,18 @@ describe("live view, receiver on", () => {
     expect(tiles.getByText("receiving")).toBeTruthy();
     expect(tiles.getByText("32,000")).toBeTruthy();
     expect(tiles.getByText("settling")).toBeTruthy();
-    expect(tiles.getByText("11 checks · 1 alert · last 78 ms")).toBeTruthy();
+    expect(tiles.getByText("11 checks · 1 alert · last check took 78 ms")).toBeTruthy();
     expect(tiles.getByText("2 duplicate · 1 rejected · 3 dropped")).toBeTruthy();
   });
 
-  it("draws one panel per RED signal with the latest value, and a table alternative", async () => {
+  it("draws one panel per RED signal with its last complete bucket, and a table alternative", async () => {
     stubLive();
     const view = renderAt("/live");
-    expect(await screen.findByText("673 ms")).toBeTruthy();
+    // Latency has two buckets: the newest (673 ms) is still filling, so the headline is 40 ms.
+    expect(await screen.findByText("40 ms")).toBeTruthy();
+    expect(screen.queryByText("673 ms")).toBeNull();
+    expect(screen.getByText("frontend · latency_p99, last complete bucket")).toBeTruthy();
+    expect(screen.getByText("frontend · error_rate, partial bucket")).toBeTruthy();
     expect(screen.getByText("29%")).toBeTruthy();
     expect(screen.getByText("6.2/s")).toBeTruthy();
     expect(screen.getAllByTestId("live-chart").map((c) => c.textContent)).toEqual([
@@ -185,6 +189,7 @@ describe("live view, receiver on", () => {
     renderAt("/live");
     const feed = within(await screen.findByRole("region", { name: "Events" }));
     expect(await feed.findByText(/SLO breach on/)).toBeTruthy();
+    expect(feed.getByText(/robust z ≥ 3 over the baseline/)).toBeTruthy();
     expect(feed.getByText(/by the alert watcher/)).toBeTruthy();
     expect(feed.getByText(/written, 1,200 spans/)).toBeTruthy();
     expect(feed.getByText(/queued with AI off/)).toBeTruthy();
@@ -199,7 +204,9 @@ describe("live view, receiver on", () => {
     renderAt("/live");
     const runs = within(await screen.findByRole("region", { name: "Live runs" }));
     expect(await runs.findByText(RUN)).toBeTruthy();
-    expect(runs.getByText("step 4 of 14 (anomara)")).toBeTruthy();
+    const step = runs.getByText("step 4 of 14 (anomara)");
+    // The step sits inside its run's list item, so it is announced with the run.
+    expect(step.closest("li")?.textContent).toContain(RUN);
   });
 
   it("asks before Diagnose now, then posts and links the queued run", async () => {
