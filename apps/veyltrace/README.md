@@ -128,7 +128,7 @@ target's own interpreter.
 | Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built at the release commit caf0727d in WSL2 Ubuntu 24.04; `smoke_bundle.py` passes; the .deb was installed and started the engine under WSLg at d3075ad8, and not reinstalled at caf0727d (see [Sizes](#sizes)) |
 | macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
 | Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d, because no release keystore exists here |
-| iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` | not built here (no Mac); the `apps` workflow builds both; not yet run or tested |
+| iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` and `.ipa` | not built here (no Mac); the `apps` workflow builds all three (first green run 47174037119, 2026-12-03); not installed or tested on a simulator or device |
 
 The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
 an unsigned, un-notarized app until it is opened with right-click > Open.
@@ -296,6 +296,7 @@ cd apps/veyltrace
 pnpm tauri ios init
 pnpm tauri ios dev          # simulator
 pnpm tauri ios build        # device; needs an Apple development team for signing
+pnpm tauri ios build --no-sign --target aarch64-sim   # unsigned simulator .app, as CI does
 ```
 
 Installing on a device needs an Apple team. TestFlight and the App Store need the paid Apple
@@ -315,10 +316,12 @@ creates or publishes a release, signs nothing and needs no secrets.
 |---|---|---|
 | macos (macos-arm64) | macos-15 | `.dmg` (unsigned), `BUILD.json` |
 | macos (macos-x64) | macos-15-intel | `.dmg` (unsigned), `BUILD.json` |
-| ios | macos-15 | simulator `.app` and unsigned `.xcarchive`, zipped |
+| ios | macos-15 | simulator `.app` and unsigned `.xcarchive`, zipped, and the unsigned `.ipa` |
 
 Each macos job builds the embedded engine on its runner, bundles it and runs `smoke_bundle.py`
-before it uploads. The workflow has not been run yet, so the macOS and iOS builds are untested.
+before it uploads. The ios job runs `tauri ios build --no-sign`, once for `aarch64-sim` and once
+for `aarch64`, not xcodebuild: the Xcode project's Rust build phase needs the Tauri CLI to be
+running. A manual run can build the ios job alone (Run workflow > "Build only the iOS job").
 Attaching any build to a release is a separate, manual step.
 
 ## Sizes
