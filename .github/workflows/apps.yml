@@ -9,7 +9,8 @@
 #             smoke_bundle.py: synth-01 through the bundled CLI and gateway, compared output for
 #             output with the checkout.
 #   ios       generates the Xcode project (gen/apple is not committed: it can only be generated on a
-#             Mac), builds the simulator app and an unsigned device archive (.xcarchive).
+#             Mac), then `tauri ios build --no-sign` builds the simulator app and an unsigned device
+#             archive (.xcarchive, and the .ipa made from it).
 #
 # Unsigned and not notarized: Gatekeeper blocks the .dmg until it is opened with right-click > Open,
 # and the archive installs nowhere until it is signed with an Apple team. Manual dispatch, or a
@@ -19,6 +20,11 @@ name: apps
 
 on:
   workflow_dispatch:
+    inputs:
+      ios_only:
+        description: Build only the iOS job
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -37,6 +43,7 @@ env:
 jobs:
   macos:
     name: macos (${{ matrix.name }})
+    if: ${{ !inputs.ios_only }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -123,38 +130,37 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate the Xcode project (merges src-tauri/Info.ios.plist)
         run: pnpm tauri ios init --ci
-      - name: Web content (the console build, which has the Connection screen)
-        run: pnpm run console && pnpm run mobile-web
-      - name: Find the Xcode project and scheme
-        run: |
-          project=$(ls -d src-tauri/gen/apple/*.xcodeproj | head -n 1)
-          scheme=$(xcodebuild -list -json -project "$project" | python3 -c \
-            'import json,sys; print(next(s for s in json.load(sys.stdin)["project"]["schemes"] if s.endswith("_iOS")))')
-          echo "project $project, scheme $scheme"
-          echo "XC_PROJECT=$project" >> "$GITHUB_ENV"
-          echo "XC_SCHEME=$scheme" >> "$GITHUB_ENV"
-      # xcodebuild directly, with signing off: `tauri ios build` exports an .ipa, which needs a team.
-      # The project's build phase runs `tauri ios xcode-script`, which compiles the Rust library.
-      - name: Simulator app (no signing)
-        run: |
-          xcodebuild build -project "$XC_PROJECT" -scheme "$XC_SCHEME" -configuration debug \
-            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO ARCHS=arm64
-      - name: Unsigned device archive
-        run: |
-          xcodebuild archive -project "$XC_PROJECT" -scheme "$XC_SCHEME" -configuration release \
-            -sdk iphoneos -destination "generic/platform=iOS" -archivePath build/Veyltrace.xcarchive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64
-      - name: Collect
+      # `tauri ios build`, not xcodebuild: the project's "Build Rust Code" phase runs
+      # `tauri ios xcode-script`, which reads the options that a running `tauri ios build` (or
+      # `dev`) serves from gen/apple/.tauri/cli-options-server.json; on its own it fails.
+      # --no-sign archives with code signing off and needs no Apple team. Each run also runs
+      # beforeBuildCommand (tauri.ios.conf.json: the console build and .mobile-web).
+      - name: Simulator app (aarch64-sim, unsigned)
+        run: pnpm tauri ios build --ci --no-sign --target aarch64-sim
+      # The simulator build moves its .app out of the archive; collect it before the device
+      # build writes a new archive to the same path.
+      - name: Collect the simulator app
         run: |
           mkdir -p out
-          app=$(find build/sim/Build/Products -path '*iphonesimulator*' -name '*.app' -type d | head -n 1)
-          test -n "$app" || { echo "no simulator .app found"; exit 1; }
+          app=$(find src-tauri/gen/apple/build -path '*sim*' -name '*.app' -type d -prune | head -n 1)
+          test -n "$app" || { echo "no simulator .app found"; find src-tauri/gen/apple/build -maxdepth 3; exit 1; }
+          echo "simulator app: $app"
           ditto -c -k --keepParent "$app" out/Veyltrace-simulator.app.zip
-          ditto -c -k --keepParent build/Veyltrace.xcarchive out/Veyltrace-unsigned.xcarchive.zip
+      # --no-sign on a device target: an unsigned .xcarchive and an unsigned .ipa made from it.
+      - name: Unsigned device archive (aarch64)
+        run: pnpm tauri ios build --ci --no-sign --target aarch64
+      - name: Collect the device archive
+        run: |
+          archive=$(find src-tauri/gen/apple/build -name '*.xcarchive' -type d -prune | head -n 1)
+          test -n "$archive" || { echo "no .xcarchive found"; find src-tauri/gen/apple/build -maxdepth 3; exit 1; }
+          echo "archive: $archive"
+          ditto -c -k --keepParent "$archive" out/Veyltrace-unsigned.xcarchive.zip
+          ipa=$(find src-tauri/gen/apple/build -name '*.ipa' -type f | head -n 1)
+          if [ -n "$ipa" ]; then cp "$ipa" out/Veyltrace-unsigned.ipa; fi
+          ls -l out
       - uses: actions/upload-artifact@v4
         with:
           name: veyltrace-ios
-          path: apps/veyltrace/out/*.zip
+          path: apps/veyltrace/out/*
           if-no-files-found: error
           retention-days: 30
