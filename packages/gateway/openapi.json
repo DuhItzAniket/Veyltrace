@@ -1917,6 +1917,363 @@
         "title": "Hypothesis",
         "type": "object"
       },
+      "ImportDiagnoseRequest": {
+        "additionalProperties": false,
+        "description": "`POST /imports/{case_id}/diagnose` body: the AI mode of the run (default\n`jobs.default_ai_mode`); replay needs a recorded run, so it is not offered here.",
+        "properties": {
+          "ai_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "record"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Mode"
+          }
+        },
+        "title": "ImportDiagnoseRequest",
+        "type": "object"
+      },
+      "ImportFile": {
+        "additionalProperties": false,
+        "description": "One file of an import: its name as the person chose it (display only, never a path on the\nengine's machine) and its text, OTLP/JSON as the Collector's `file` exporter writes it.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "content"
+        ],
+        "title": "ImportFile",
+        "type": "object"
+      },
+      "ImportFileReport": {
+        "additionalProperties": false,
+        "description": "What the import found in one file: export requests read, rows per signal after conversion\n(`spans`, `metrics`, `logs`), its problems (at most `imports.max_problems_per_file`; `more`\ncounts the rest) and notes that do not stop the import.",
+        "properties": {
+          "more": {
+            "title": "More",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ImportProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "rows": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Rows",
+            "type": "object"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "requests",
+          "rows",
+          "problems",
+          "more",
+          "warnings"
+        ],
+        "title": "ImportFileReport",
+        "type": "object"
+      },
+      "ImportList": {
+        "additionalProperties": false,
+        "description": "`GET /imports`: the limits a client checks before sending, and the imports on this\nmachine, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportRecord"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "max_files": {
+            "title": "Max Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_bytes",
+          "max_files",
+          "items"
+        ],
+        "title": "ImportList",
+        "type": "object"
+      },
+      "ImportProblem": {
+        "additionalProperties": false,
+        "description": "One problem in one file: `line` is the 1-based line of a JSON-lines file, null for the file\nas a whole; `message` is one plain sentence.",
+        "properties": {
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "message"
+        ],
+        "title": "ImportProblem",
+        "type": "object"
+      },
+      "ImportRecord": {
+        "additionalProperties": false,
+        "description": "An imported case (06 §3.7): a case of dataset `live` like a \"Diagnose now\" snapshot.\n`incident_given` says whether `incident_ns` came from the person or is the newest data time;\n`data_start_ns` and `data_end_ns` bound the data kept; `rows` per canonical table;\n`imported_at` is UTC `YYYY-MM-DDThh:mm:ssZ`, the last time these files were imported.",
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "data_end_ns": {
+            "title": "Data End Ns",
+            "type": "integer"
+          },
+          "data_start_ns": {
+            "title": "Data Start Ns",
+            "type": "integer"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "imported_at": {
+            "title": "Imported At",
+            "type": "string"
+          },
+          "incident_given": {
+            "title": "Incident Given",
+            "type": "boolean"
+          },
+          "incident_ns": {
+            "title": "Incident Ns",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rows": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Rows",
+            "type": "object"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "dataset",
+          "snapshot_id",
+          "name",
+          "incident_ns",
+          "incident_given",
+          "data_start_ns",
+          "data_end_ns",
+          "rows",
+          "files",
+          "imported_at"
+        ],
+        "title": "ImportRecord",
+        "type": "object"
+      },
+      "ImportRejected": {
+        "additionalProperties": false,
+        "description": "`POST /imports` 422 `import_invalid`: the error envelope of 06 §3.1 plus the per-file\nreports, so every problem of every file is shown at once. Nothing was written.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFileReport"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "error",
+          "files"
+        ],
+        "title": "ImportRejected",
+        "type": "object"
+      },
+      "ImportRequest": {
+        "additionalProperties": false,
+        "description": "`POST /imports` body. `incident_ns`: when the problem started or was noticed (Unix ns);\nabsent, the newest data time is used, as for \"Diagnose now\". `name` labels the import in the\nlist of imports; it never reaches a run.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFile"
+            },
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "incident_ns": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Ns"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "ImportRequest",
+        "type": "object"
+      },
+      "ImportResult": {
+        "additionalProperties": false,
+        "description": "`POST /imports` (201): the case, whether the same files were imported before (the same case\nid: the id is derived from the data), rows outside the case's time window (left out), notes,\nand the per-file reports.",
+        "properties": {
+          "already_imported": {
+            "title": "Already Imported",
+            "type": "boolean"
+          },
+          "case": {
+            "$ref": "#/components/schemas/ImportRecord"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFileReport"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "rows_outside": {
+            "title": "Rows Outside",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "case",
+          "already_imported",
+          "rows_outside",
+          "warnings",
+          "files"
+        ],
+        "title": "ImportResult",
+        "type": "object"
+      },
+      "ImportedFile": {
+        "additionalProperties": false,
+        "description": "A file of a finished import: name, size in bytes (UTF-8) and SHA-256 of its text.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bytes",
+          "sha256"
+        ],
+        "title": "ImportedFile",
+        "type": "object"
+      },
       "LiveRequest": {
         "additionalProperties": false,
         "description": "`POST /live/diagnose` and `/live/snapshot` body (06 §3.4): minutes of data before the\ntrigger, default `live.snapshot_before_min`.",
@@ -4924,6 +5281,326 @@
           }
         },
         "summary": "Get Health"
+      }
+    },
+    "/api/v1/imports": {
+      "get": {
+        "operationId": "list_imports_api_v1_imports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Imports"
+      },
+      "post": {
+        "operationId": "post_import_api_v1_imports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "the case was written (or the same one existed)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "the files are larger than imports.max_mb together"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportRejected"
+                }
+              }
+            },
+            "description": "a file has problems, or the incident time does not fit the data; nothing written"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Post Import"
+      }
+    },
+    "/api/v1/imports/{case_id}/diagnose": {
+      "post": {
+        "operationId": "post_diagnose_api_v1_imports__case_id__diagnose_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImportDiagnoseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                }
+              }
+            },
+            "description": "the run already exists"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                }
+              }
+            },
+            "description": "queued, or already queued or running"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Post Diagnose"
       }
     },
     "/api/v1/live/diagnose": {

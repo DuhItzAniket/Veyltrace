@@ -1,6 +1,6 @@
 """The gateway's FastAPI app (06 §2, §3): `GET /api/v1/health` (X-00) and the read-only artifact
 routes of finished runs (X-04, `veyltrace_gateway.runs`), the built console on the same origin and
-the request guards of 06 §3.6.
+the request guards of 06 §3.6, and the telemetry import (06 §3.7, `veyltrace_gateway.imports`).
 
 The gateway holds no analysis logic (package rule 1). Health is computed once, when the app is
 created, from config and the code commit; only `ai.reachable` (and so `status` and `reason`) and
@@ -14,7 +14,8 @@ watcher, then closes the job runner, which kills a run in progress (`JobRunner.c
 Middleware, outermost first: the Host-header allowlist (loopback listener only), the cross-site
 guard (state-changing requests from another site or a form), the console's static files, CORS (per
 listener), the token guard with the rate limits and the audit log, then the pairing claim's own
-rate limit and body cap (`veyltrace_gateway.auth`), so FastAPI never parses an oversized claim.
+rate limit and body cap and the import's body cap (`veyltrace_gateway.auth`), so FastAPI never
+parses an oversized claim or import, and never reads an import body without a valid token.
 So a rebinding page is refused before anything else, a cross-site POST cannot start a run on an
 open loopback gateway, the console loads without a token, and a 401 still carries CORS headers the
 browser can read. The pairing and device routes (`pairing_routes`) sit beside the API routes.
@@ -36,15 +37,16 @@ from veyltrace_core.pipeline import code_commit, runs_root
 from veyltrace_gateway import __version__
 from veyltrace_gateway.api_models import ErrorBody, Health, HealthAI, HealthLive
 from veyltrace_gateway.audit import AuditLog
-from veyltrace_gateway.auth import ClaimLimit, HostAllowlist, OriginGuard, TokenGuard
+from veyltrace_gateway.auth import BodyLimit, ClaimLimit, HostAllowlist, OriginGuard, TokenGuard
 from veyltrace_gateway.buffer import LiveBuffer
 from veyltrace_gateway.cases import case_router
 from veyltrace_gateway.devices import DeviceRegistry
 from veyltrace_gateway.errors import add_error_handlers
 from veyltrace_gateway.guard import LanInfo, Listener, Security
+from veyltrace_gateway.imports import IMPORTS_PATH, import_router, windows_from
 from veyltrace_gateway.jobs import JobRunner
 from veyltrace_gateway.live import live_router
-from veyltrace_gateway.otlp import ReceiverCounters
+from veyltrace_gateway.otlp import OtlpConverter, ReceiverCounters
 from veyltrace_gateway.pairing import PairingCodes
 from veyltrace_gateway.pairing_routes import pairing_router
 from veyltrace_gateway.probe import ProviderProbe
@@ -235,6 +237,15 @@ def add_guards(app: FastAPI, settings: GatewaySettings, security: Security, conf
     Every listener that needs a token gets the token guard; with no device paired yet it refuses
     everything except the probe and the claim, so no entry point serves a LAN bind openly."""
     # add_middleware wraps from the inside out: the last one added runs first (module docstring).
+    app.add_middleware(
+        BodyLimit,
+        path=IMPORTS_PATH,
+        cap=settings.imports.max_bytes,
+        message=(
+            f"the files are larger than {settings.imports.max_mb} MiB together (imports.max_mb); "
+            "import fewer or smaller files"
+        ),
+    )
     app.add_middleware(ClaimLimit, security=security, path=CLAIM_PATH)
     app.add_middleware(
         TokenGuard,
@@ -271,6 +282,7 @@ def create_app(
     probe: ProviderProbe | None = None,
     watcher: bool | None = None,
     security: Security | None = None,
+    converter: OtlpConverter | None = None,
 ) -> FastAPI:
     """The ASGI app; `settings` default to `config/gateway.yaml`, `runs` to core's runs root (the
     directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root;
@@ -282,7 +294,9 @@ def create_app(
     one over `config/llm.yaml` when `api.health_probe` is on; it first asks at start-up, in the
     background. The alert watcher (06 §3.4) runs from start-up to shutdown when there is a buffer
     and `watcher` is true, which it is by default exactly when `live.enabled`;
-    `config/anomara.yaml` is loaded here, so a bad one stops start-up."""
+    `config/anomara.yaml` is loaded here, so a bad one stops start-up. `converter` is Infralume's
+    OTLP converter for the telemetry import (06 §3.7), the receiver's own when live is on; without
+    one `POST /imports` answers 503."""
     resolved = settings if settings is not None else load_settings(config_dir)
     llm = load_section_file(LLM_SECTION, config_dir=config_dir)
     health = build_health(resolved, llm, code_commit()[0])
@@ -296,6 +310,8 @@ def create_app(
     anomara = (
         load_config("anomara", config_dir=config_dir, dataset=LIVE_DATASET) if live is not None else None
     )
+    windows = windows_from(load_config("core", config_dir=config_dir, dataset=LIVE_DATASET))
+    infralume = load_section_file("infralume", config_dir=config_dir) if converter is not None else {}
     alerts = (
         AlertWatcher(
             live,
@@ -342,4 +358,9 @@ def create_app(
         responses=ERRORS,
     )
     app.include_router(pairing_router(guards), prefix=API_PREFIX, responses=ERRORS)
+    app.include_router(
+        import_router(resolved, root, runner, converter, infralume, windows),
+        prefix=API_PREFIX,
+        responses=ERRORS,
+    )
     return app

@@ -17,12 +17,18 @@ the buffer seconds after their data time (Collector batching, scrapes), so a tri
 would lie after `data_end_ns`, and core's alert step would reject the case as `hint_outside_span`
 (`core.alert.reject_hint_outside_span`). The newest data time is the latest moment we have data
 for. A repeated click with no new data therefore gives the same snapshot.
+
+`write_tables` is the second half on its own: canonical tables and a trigger time in, the same
+folder, `snapshot.json` and index entry out. The telemetry import (`veyltrace_gateway.imports`)
+writes its cases through it, so an imported case is laid out, hashed and indexed exactly like a
+"Diagnose now" snapshot and `otlp_live` reads it unchanged.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -37,7 +43,16 @@ from veyltrace_core.ids import case_id, snapshot_id
 from veyltrace_core.io import TELEMETRY, arrow_schema, contract_info, empty_table, encode
 from veyltrace_gateway.buffer import TIME_COLUMN, LiveBuffer
 
-__all__ = ["LIVE_DATASET", "SNAPSHOT_DIR", "Snapshot", "Trigger", "window", "write_snapshot"]
+__all__ = [
+    "LIVE_DATASET",
+    "SNAPSHOT_DIR",
+    "Snapshot",
+    "Trigger",
+    "distinct_rows",
+    "window",
+    "write_snapshot",
+    "write_tables",
+]
 
 LIVE_DATASET: Final = "live"
 #: Snapshot folders under the data root (06 §3.4); also the dataset's index name (01 §2).
@@ -69,6 +84,14 @@ def window(buffer: LiveBuffer, source: str, start_ns: int, end_ns: int) -> pa.Ta
     when = table.column(TIME_COLUMN[source])
     low, high = pa.scalar(start_ns, pa.int64()), pa.scalar(end_ns, pa.int64())
     table = table.filter(pc.and_(pc.greater_equal(when, low), pc.less_equal(when, high)))
+    return distinct_rows(source, table)
+
+
+def distinct_rows(source: str, table: pa.Table) -> pa.Table:
+    """`table` without exact repeats when the source's contract has a unique key (03 §2.2-2.4):
+    the same point sent twice is one row; two different rows with one key stay, and the writer
+    refuses them."""
+    name = TELEMETRY[source]
     if contract_info(name).unique and table.num_rows:
         schema = arrow_schema(name)
         distinct = table.group_by(schema.names, use_threads=False).aggregate([])
@@ -97,9 +120,18 @@ def write_snapshot(
     start = t_trigger_ns - before_min * _NS_PER_MIN
     end = t_trigger_ns + settle_ns
     tables = {source: window(buffer, source, start, end) for source in TELEMETRY}
+    return write_tables(data_root, tables, t_trigger_ns, trigger)
+
+
+def write_tables(
+    data_root: Path, tables: Mapping[str, pa.Table], t_trigger_ns: int, trigger: Trigger
+) -> Snapshot | None:
+    """Write one snapshot of canonical `tables` (one per `TELEMETRY` source, already cut and
+    without exact repeats) with trigger time `t_trigger_ns`, index it, and return it; None when
+    no table has a row. Raises ContractValidationError when two different rows share a unique key."""
     if not any(t.num_rows for t in tables.values()):
         return None
-    payloads = {source: encode(TELEMETRY[source], table) for source, table in tables.items()}
+    payloads = {source: encode(TELEMETRY[source], tables[source]) for source in TELEMETRY}
     sid = snapshot_id([sha256_bytes(p) for p in payloads.values()], t_trigger_ns)
     folder = data_root / SNAPSHOT_DIR / sid
     with _LOCK:  # files first, index last: a crash leaves a folder no case id points to

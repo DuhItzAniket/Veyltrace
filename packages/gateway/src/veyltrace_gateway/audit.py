@@ -57,6 +57,7 @@ Event = Literal[
     "rate_limited",
     "cross_site_refused",
     "diagnose_requested",
+    "import_requested",
     "tls_certificate_created",
 ]
 EVENTS: Final = frozenset(get_args(Event))
