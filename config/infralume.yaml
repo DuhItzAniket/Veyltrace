@@ -22,6 +22,14 @@ rcaeval:
   layout: auto            # auto | hf | zenodo: detected by file presence (01 §3.3)
   metrics_table: simple   # simple_metrics / HF metrics.parquet, the table RCAEval's runner reads (01 §4)
 
+# The slice of a Nezha case around its fault time (01 §3.3, #448) has two optional keys that this
+# file does not set, so that the benchmark path's config lock stays the frozen one (results-v1):
+#   nezha.half_window_s  half width of the slice in seconds (absent: 720, 12 min each side, the
+#                        shape of an RCAEval case; rcaeval_facts §Metric step and windows)
+#   nezha.clip           midpoint | none (absent: midpoint, end a slice halfway to the neighbouring
+#                        fault, so no row is in two cases)
+# Both defaults are a priori: fixed in the 01 §3.3 plan before any Nezha file was read.
+
 normalise:
   # Per-system aliases, applied after lowercasing (01 §3.4 step 4): OB traces name the frontend
   # `frontendservice`, metrics and logs `frontend` (rcaeval_facts §Dataset layout).
