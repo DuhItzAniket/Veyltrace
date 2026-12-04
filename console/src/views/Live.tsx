@@ -5,6 +5,8 @@
 // goes in a header, resuming after the last id with Last-Event-ID; "Diagnose now" asks for
 // confirmation, then POSTs /live/diagnose; the live runs list is GET /runs?dataset=live.
 // With live.enabled false the page says how to turn the receiver on and still lists earlier runs.
+// While the gateway is away the last status, series and runs stay on screen (the offline banner
+// says so), and the Chart | Table choice replaces the history entry.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -16,7 +18,7 @@ import { useReducedMotion, useTokens } from "../tokens";
 import { RunEntry } from "./CaseList";
 import { type LiveSignal, SIGNAL_LABEL, formatValue, linesFor, liveOption } from "./liveOption";
 import { iso } from "./timelineModel";
-import { Chip, Failure, num, useSearchWith } from "./ui";
+import { Chip, Failure, Skeleton, num, shownError, useSearchWith } from "./ui";
 
 const LiveChart = lazy(() => import("./LiveChart"));
 
@@ -350,6 +352,19 @@ function StatusTiles({ status }: { status: LiveStatus }) {
   );
 }
 
+/** The four status tiles' shape while /health or /live/status loads. */
+function TilesSkeleton() {
+  return (
+    <div className="tiles">
+      {["telemetry", "buffer", "alert watcher", "receiver"].map((name, i) => (
+        <div className="tile" key={name}>
+          <Skeleton label={i === 0 ? "Loading the live status…" : ""} lines={3} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function BufferTable({ status }: { status: LiveStatus }) {
   const sources = [...new Set([...SOURCES, ...Object.keys(status.rows)])];
   const dropped = Object.entries(status.dropped).filter(([, n]) => n > 0);
@@ -461,7 +476,7 @@ function Panel({ data, signal }: { data: LiveSeries; signal: LiveSignal }) {
       {lines.length === 0 ? (
         <div className="live-canvas live-canvas-empty muted">No points yet</div>
       ) : (
-        <Suspense fallback={<div className="live-canvas live-canvas-empty muted">Loading chart…</div>}>
+        <Suspense fallback={<Skeleton label="Loading the chart…" block className="skeleton-live" />}>
           <LiveChart
             option={option}
             label={`${SIGNAL_LABEL[signal]} of ${lines.map((l) => l.service).join(", ")}`}
@@ -492,6 +507,7 @@ function RedCharts() {
     refetchInterval: SERIES_POLL_MS,
   });
   const data = series.data;
+  const seriesError = shownError(series);
   return (
     <section aria-labelledby="red-heading" className="card">
       <div className="card-head">
@@ -508,6 +524,7 @@ function RedCharts() {
         <div className="segmented" role="group" aria-label="Chart view">
           <Link
             to={{ search: searchWith({ charts: null }) }}
+            replace
             aria-current={view === "chart" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -515,6 +532,7 @@ function RedCharts() {
           </Link>
           <Link
             to={{ search: searchWith({ charts: "table" }) }}
+            replace
             aria-current={view === "table" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -522,9 +540,9 @@ function RedCharts() {
           </Link>
         </div>
       </div>
-      {series.error !== null && <Failure error={series.error} />}
+      {seriesError !== null && <Failure error={seriesError} />}
       {data === undefined ? (
-        series.error === null && <p className="muted">Loading series…</p>
+        seriesError === null && <Skeleton label="Loading the series…" block className="skeleton-live" />
       ) : view === "table" ? (
         <SeriesTable data={data} />
       ) : (
@@ -564,6 +582,7 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
           : false,
   });
   const byId = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
+  const runsError = shownError(runs);
   // This session's runs newest first (live status `run_ids` are in queue order), then earlier runs
   // by id. Run ids are hashes and `run_status` has no time, so that part is not newest first.
   const ids = [...new Set([...[...order].reverse(), ...[...byId.keys()].sort().reverse()])];
@@ -575,9 +594,9 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
           Open in Cases
         </Link>
       </div>
-      {runs.error !== null && <Failure error={runs.error} />}
+      {runsError !== null && <Failure error={runsError} />}
       {runs.data === undefined ? (
-        runs.error === null && <p className="muted">Loading runs…</p>
+        runsError === null && <Skeleton label="Loading the live runs…" lines={3} />
       ) : ids.length === 0 ? (
         <p className="muted">No live runs yet. Diagnose now, or an alert, queues them here.</p>
       ) : (
@@ -641,7 +660,7 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
                 : "1 to live.buffer_minutes (30 by default). Empty: live.snapshot_before_min (20 by default), the baseline the engines need."}
             </small>
           </div>
-          {diagnose.error !== null && <Failure error={diagnose.error} />}
+          {diagnose.error !== null && <Failure error={diagnose.error} action="diagnose now" />}
           <div className="actions">
             <button
               ref={confirm}
@@ -736,6 +755,8 @@ export function Live() {
   const on = enabled && !off;
   const feed = useLiveEvents(on);
   const [asking, setAsking] = useState(false);
+  const healthError = shownError(health);
+  const statusError = shownError(status);
   return (
     <section aria-labelledby="live-heading" className="live">
       <div className="page-head">
@@ -761,8 +782,13 @@ export function Live() {
           </div>
         )}
       </div>
-      {health.error !== null && <Failure error={health.error} />}
-      {health.data === undefined && health.error === null && <p className="muted">Checking the gateway…</p>}
+      {healthError !== null && <Failure error={healthError} />}
+      {health.data === undefined && healthError === null && (
+        // Live on or off is not known yet, so this is no particular card's shape.
+        <div className="card">
+          <Skeleton label="Checking the gateway…" lines={3} />
+        </div>
+      )}
       {asking && on && (
         <DiagnosePanel
           onClose={() => {
@@ -773,7 +799,8 @@ export function Live() {
       {off && <LiveOff />}
       {on && (
         <>
-          {status.error !== null && <Failure error={status.error} />}
+          {statusError !== null && <Failure error={statusError} />}
+          {status.data === undefined && statusError === null && <TilesSkeleton />}
           {status.data !== undefined && <StatusTiles status={status.data} />}
           <RedCharts />
         </>

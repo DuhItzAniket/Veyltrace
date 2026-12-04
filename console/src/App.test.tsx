@@ -2,9 +2,9 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import { NO_GATEWAY_EVENT, setConnection } from "./api";
+import { NO_GATEWAY_EVENT, resolvedOrigin, setConnection } from "./api";
 import { loadConnection, normaliseOrigin, parsePairing } from "./connection";
-import { CONFIRMED, Raw, renderAt, stubGateway } from "./test/gateway";
+import { CONFIRMED, Raw, present, renderAt, stubGateway } from "./test/gateway";
 import { applyTheme, loadTheme } from "./theme";
 
 afterEach(() => {
@@ -53,9 +53,17 @@ describe("app shell", () => {
     stubGateway();
     renderAt("/");
     expect(await screen.findByText("Gateway ok")).toBeTruthy();
-    expect(screen.getByText("off · ollama qwen3.5:9b")).toBeTruthy();
-    expect(screen.getByText("not probed")).toBeTruthy();
-    expect(screen.getByText("disabled")).toBeTruthy();
+    const panel = within(present(screen.getByRole("heading", { name: "Gateway health" }).parentElement));
+    const item = (title: string) => panel.getByRole("heading", { name: title }).closest("li")?.textContent;
+    expect(item("Gateway")).toContain(
+      `Connected to ${resolvedOrigin()}: Veyltrace 1.0.0, build b3a368559dc2.`,
+    );
+    expect(item("AI model")).toContain("not checked");
+    expect(item("AI model")).toContain(
+      "The gateway has not checked ollama qwen3.5:9b. New runs use AI off by default, so they do not need it.",
+    );
+    expect(item("Live telemetry")).toContain("This gateway does not receive OpenTelemetry data.");
+    expect(panel.getByRole("link", { name: "Live" }).getAttribute("href")).toBe("/live");
   });
 
   it("says when the gateway is unreachable", async () => {
@@ -110,7 +118,9 @@ describe("connection", () => {
     stubGateway();
     renderAt("/connection");
     fireEvent.click(await screen.findByRole("button", { name: "Test connection" }));
-    expect((await screen.findByText(/^Connected: gateway 1\.0\.0/)).textContent).toContain("status ok");
+    expect((await screen.findByText(/^Connected: Veyltrace 1\.0\.0/)).textContent).toBe(
+      "Connected: Veyltrace 1.0.0, build b3a368559dc2. ",
+    );
   });
 
   it("tests a connection whose token the gateway refuses, without leaving the screen", async () => {
@@ -118,7 +128,11 @@ describe("connection", () => {
     renderAt("/connection");
     fireEvent.change(await screen.findByLabelText("Access token"), { target: { value: "wrong" } });
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-    expect(await screen.findByText("Reached the gateway, but it refused this token (401).")).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "Reached the gateway, but it refused this token. Check the token, or pair again.",
+      ),
+    ).toBeTruthy();
   });
 
   it("opens the Connection screen when the gateway answers 401", async () => {
@@ -161,11 +175,11 @@ describe("connection", () => {
         target: { value: "http://192.0.2.20:8000" },
       });
       fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-      expect(
-        await screen.findByText(
-          /^Could not reach the gateway: no Veyltrace gateway answered at http:\/\/192\.0\.2\.20:8000\./,
-        ),
-      ).toBeTruthy();
+      const result = await screen.findByText(
+        "Something answers at http://192.0.2.20:8000, but it is not a Veyltrace server. Check the address and the port.",
+      );
+      // The code stays available to a developer, under Details.
+      expect(result.parentElement?.querySelector("details")?.textContent).toContain("not_a_gateway");
       expect(noGateway).not.toHaveBeenCalled();
       expect(screen.queryByText(/No Veyltrace gateway answers here yet/)).toBeNull();
     } finally {

@@ -1,24 +1,107 @@
-// Small shared pieces: error line, pager, chips, the drawer, and the links every number needs
-// (docs/06 §5.3 rule 2: atoms link to their row, verdict fields to their definition). Status is
-// always a word plus a shape; the colour only repeats it (rule 6).
+// Small shared pieces: error line, loading skeleton, pager, chips, the drawer, and the links every
+// number needs (docs/06 §5.3 rule 2: atoms link to their row, verdict fields to their definition).
+// Status is always a word plus a shape; the colour only repeats it (rule 6).
 import { type ReactNode, useEffect, useRef } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { RunStatus, Verdict } from "../../../contracts/generated/ts/api";
-import { ApiError } from "../api";
+import { ApiError, GatewayUnreachable, isUnreachable } from "../api";
 
-export function Failure({ error }: { error: Error }) {
-  const code = error instanceof ApiError ? ` (${error.code})` : "";
+/** The technical side of an error, for the Details disclosure: never the first thing a person reads. */
+export function errorDetail(error: Error): string {
+  if (error instanceof GatewayUnreachable) return `No answer from ${error.origin} (${error.detail}).`;
+  if (error instanceof ApiError) return `HTTP ${String(error.status)}, error code ${error.code}.`;
+  return `${error.name}: ${error.message}`;
+}
+
+/** A disclosure with the developer detail of an error; closed by default. */
+export function ErrorDetails(props: { error: Error; className?: string; children?: ReactNode }) {
+  const { error, className = "error-details", children } = props;
+  return (
+    <details className={className}>
+      <summary>Details</summary>
+      <p className="small">
+        <code>{errorDetail(error)}</code>
+      </p>
+      {children}
+    </details>
+  );
+}
+
+/**
+ * An error in plain words, with the error code, HTTP status or the browser's own message behind
+ * "Details". `action` says what failed: "load this" for a section, "start the run" for a button.
+ */
+export function Failure({ error, action = "load this" }: { error: Error; action?: string }) {
+  const text = isUnreachable(error)
+    ? `Could not ${action}: can't reach your Veyltrace server. Check that it is running, then try again.`
+    : error instanceof ApiError
+      ? `Could not ${action}: ${error.message.replace(/\.$/, "")}.`
+      : `Could not ${action}: something unexpected went wrong.`;
   return (
     <div role="alert" className="notice notice-bad">
       <span className="shape" aria-hidden="true">
         ✖
       </span>
-      <p>
-        Could not load{code}: {error.message}
-      </p>
+      <div className="notice-body">
+        <p>{text}</p>
+        <ErrorDetails error={error} />
+      </div>
     </div>
   );
+}
+
+/**
+ * The error to show in place of a query's content. None while there is data: a failed refetch keeps
+ * the last data on screen. None when the server is only unreachable: the offline banner says so
+ * once for the page, and the content loads by itself when the server answers again.
+ */
+export function shownError(query: { data: unknown; error: Error | null }): Error | null {
+  if (query.data !== undefined || query.error === null || isUnreachable(query.error)) return null;
+  return query.error;
+}
+
+/**
+ * Grey bars where content is still loading, so a slow answer never reads as a missing or failed
+ * one. Screen readers get `label`; the bars are decoration. `block` is one tall bar (a chart).
+ */
+export function Skeleton(props: { label: string; lines?: number; block?: boolean; className?: string }) {
+  const { label, lines = 3, block = false, className } = props;
+  const classes = ["skeleton", block ? "skeleton-block" : "", className ?? ""].filter((c) => c !== "");
+  return (
+    <div className={classes.join(" ")}>
+      {label !== "" && <p className="visually-hidden">{label}</p>}
+      {Array.from({ length: block ? 1 : lines }, (_, i) => (
+        <span key={i} className="skeleton-bar" aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
+/** History state of an entry this app pushed to open a sheet, so closing the sheet can go back. */
+export const SHEET = { sheet: true } as const;
+
+function pushedSheet(state: unknown): boolean {
+  return typeof state === "object" && state !== null && "sheet" in state && state.sheet === true;
+}
+
+/**
+ * Close a sheet that search keys opened (`?trial=`, `?atom=`). When this app opened it, go back, so
+ * Close and the Back button leave the same history; when a link opened it, drop the keys in place.
+ */
+export function useCloseSheet(keys: readonly string[]): () => void {
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  return () => {
+    if (pushedSheet(location.state)) {
+      void navigate(-1);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    for (const key of keys) next.delete(key);
+    setParams(next, { replace: true });
+  };
 }
 
 /** Display only: 4 significant digits; the full artifact value stays in the title. */
@@ -42,7 +125,7 @@ export function useSearchWith(): (changes: Record<string, string | null>) => str
 export function AtomLink({ id, label }: { id: string; label?: string }) {
   const searchWith = useSearchWith();
   return (
-    <Link to={{ search: searchWith({ atom: id }) }} aria-label={label}>
+    <Link to={{ search: searchWith({ atom: id }) }} state={SHEET} aria-label={label}>
       <code>{id}</code>
     </Link>
   );
@@ -54,6 +137,7 @@ export function AtomTextLink(props: { id: string; label?: string; className?: st
   return (
     <Link
       to={{ search: searchWith({ atom: props.id }) }}
+      state={SHEET}
       aria-label={props.label}
       className={props.className}
       title={props.id}
@@ -69,14 +153,35 @@ export function HashText({ value }: { value: string | null | undefined }) {
   return <code className="hash-full">{value}</code>;
 }
 
+/** Scroll to a glossary definition, mark it and give it the focus, leaving the URL as it is. */
+function showDefinition(target: HTMLElement): void {
+  for (const marked of document.querySelectorAll(".glossary .is-target"))
+    marked.classList.remove("is-target");
+  target.classList.add("is-target");
+  target.scrollIntoView({ block: "center" });
+  target.focus({ preventScroll: true });
+}
+
 /**
  * A verdict field value linked to its one-line definition in the run view's glossary. Shown at the
  * stored precision: rounding could move a value across a decision threshold (e.g. margin 0.29996
- * rounded to 0.3 would read as meeting c_high).
+ * rounded to 0.3 would read as meeting c_high). The jump does not touch the URL: in the phone app's
+ * hash router a `#def-…` fragment reads as a page that does not exist, and each jump would add a
+ * history entry for the Back button to walk through.
  */
 export function Field({ name, value }: { name: string; value: number | null }) {
   return (
-    <a href={`#def-${name}`} title={value === null ? "null (+∞)" : undefined}>
+    <a
+      href={`#def-${name}`}
+      title={value === null ? "null (+∞)" : undefined}
+      onClick={(e) => {
+        const target = document.getElementById(`def-${name}`);
+        // A modified click (new tab or window) keeps the browser's own behaviour.
+        if (target === null || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        showDefinition(target);
+      }}
+    >
       {value === null ? "∞" : String(value)}
     </a>
   );

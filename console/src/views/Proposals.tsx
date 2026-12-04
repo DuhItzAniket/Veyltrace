@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { EvidencePage, RunStatus, Verdict } from "../../../contracts/generated/ts/api";
 import { ApiError, api } from "../api";
 import { checkFor, claimKey, claimMatrix, holdsText } from "./claims";
-import { AtomLink, AtomTextLink, Chip, Failure } from "./ui";
+import { AtomLink, AtomTextLink, Chip, Failure, Skeleton, shownError } from "./ui";
 
 /** Why Relentra ended without a complete reply, by the agent-trace state that says so (08 §3.1,
  * §3.3). The last such state of the trace is shown next to a failed or budget-exhausted status. */
@@ -74,13 +74,15 @@ export function ClaimMatrix({ runId, verdict }: { runId: string; verdict: Verdic
           page.items,
           verdict.ranked.map((r) => r.service),
         );
+  const checksError = shownError(checks);
   return (
     <section aria-label="Claim checks" className="card">
       <div className="card-head">
         <h3>Claim checks</h3>
         <p className="muted">predicate × candidate, from claim_check atoms</p>
       </div>
-      {checks.error !== null && <Failure error={checks.error} />}
+      {checksError !== null && <Failure error={checksError} />}
+      {page === undefined && checksError === null && <Skeleton label="Loading the claim checks…" lines={3} />}
       {matrix?.rows.length === 0 && (
         <p className="empty">No claim_check atoms: no proposal was checked in this run.</p>
       )}
@@ -176,6 +178,7 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
   });
   const reason = trace.data === undefined ? undefined : traceReason(trace.data.lines);
   const absent = proposals.error instanceof ApiError && proposals.error.status === 404;
+  const proposalsError = absent ? null : shownError(proposals);
   return (
     <section aria-label="Proposals" className="card">
       <div className="card-head">
@@ -191,7 +194,10 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
         <p className="empty">AI off: no proposals. Every candidate comes from the statistical slate.</p>
       )}
       {on && absent && <p className="empty">This run has no proposals.json.</p>}
-      {on && proposals.error !== null && !absent && <Failure error={proposals.error} />}
+      {on && proposalsError !== null && <Failure error={proposalsError} />}
+      {on && p === undefined && !absent && proposalsError === null && (
+        <Skeleton label="Loading the proposals…" lines={4} />
+      )}
       {aiMode === "replay" && (
         <p className="notice notice-info">Replayed from cassette: the model was not called.</p>
       )}

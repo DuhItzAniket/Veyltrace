@@ -156,7 +156,7 @@ export class Raw {
 
 /**
  * Paths (without /api/v1) whose response a test replaces, e.g. `/runs/<id>/verdict`: a JSON body,
- * a `Raw` response, or a function called per request that returns either.
+ * a `Raw` response, or a function called per request (with the request URL) that returns either.
  */
 export type Overrides = Record<string, unknown>;
 
@@ -218,7 +218,7 @@ function route(method: string, url: URL, overrides: Overrides, replays: Replays)
   const path = url.pathname.replace(/^\/api\/v1/, "");
   if (path in overrides) {
     const given = overrides[path];
-    const body: unknown = typeof given === "function" ? (given as () => unknown)() : given;
+    const body: unknown = typeof given === "function" ? (given as (at: URL) => unknown)(url) : given;
     return body instanceof Raw ? body.make() : json(body);
   }
   if (method === "POST" && path === "/runs") return json(confirmedStatus, 200);
@@ -248,6 +248,12 @@ function route(method: string, url: URL, overrides: Overrides, replays: Replays)
   return body === undefined ? notFound() : json(body);
 }
 
+/** `value`, or a failed test when the page lacks it (instead of a non-null assertion). */
+export function present<T>(value: T | null | undefined, what = "the element"): T {
+  if (value === null || value === undefined) throw new Error(`${what} is not on the page`);
+  return value;
+}
+
 /** Replace `fetch` with the fixture gateway; returns the list of calls the app made. */
 export function stubGateway(overrides: Overrides = {}): Call[] {
   const calls: Call[] = [];
@@ -264,6 +270,20 @@ export function stubGateway(overrides: Overrides = {}): Call[] {
     return Promise.resolve(route(method, url, overrides, replays));
   });
   return calls;
+}
+
+/**
+ * The fixture gateway behind a switch: while `away.down` is true every request fails the way fetch
+ * fails when no server answers (a stopped gateway, no network).
+ */
+export function stubGatewayAway(overrides: Overrides = {}): { calls: Call[]; away: { down: boolean } } {
+  const calls = stubGateway(overrides);
+  const gateway = globalThis.fetch;
+  const away = { down: false };
+  vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+    away.down ? Promise.reject(new TypeError("Failed to fetch")) : gateway(input, init),
+  );
+  return { calls, away };
 }
 
 export function renderAt(path: string) {

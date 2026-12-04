@@ -458,7 +458,7 @@ input::placeholder {
   position: absolute;
   right: 0;
   top: calc(100% + 8px);
-  width: min(22rem, calc(100vw - 2 * var(--gutter)));
+  width: min(24rem, calc(100vw - 2 * var(--gutter)));
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -468,7 +468,34 @@ input::placeholder {
 }
 .health-panel h2 {
   font-size: 0.95rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+/* One item per part (gateway, AI model, live telemetry): name, state chip, a sentence, what to do. */
+.health-items {
+  display: grid;
+  gap: 0.7rem;
+}
+.health-item + .health-item {
+  border-top: 1px solid var(--border);
+  padding-top: 0.7rem;
+}
+.health-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.health-item-head h3 {
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+.health-item-text {
+  margin-top: 0.3rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.health-item p {
+  margin: 0.25rem 0 0;
 }
 .theme-switch {
   display: inline-flex;
@@ -509,6 +536,49 @@ input::placeholder {
 .theme-switch label:has(input:focus-visible) {
   outline: 3px solid var(--focus);
   outline-offset: 1px;
+}
+/* The offline banner (views/Offline.tsx): inside the sticky header, so it stays in view on a long
+   run page. A warning, not an error: the last data stays on screen under it. Sentence and Retry on
+   one row, Details under the sentence; on a phone Details and Retry share the second row. */
+.offline {
+  border-top: 1px solid var(--warn);
+  background: var(--warn-weak);
+}
+.offline-inner {
+  max-width: 82rem;
+  margin: 0 auto;
+  padding: 0.45rem var(--gutter);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "shape text actions"
+    ". details details";
+  align-items: center;
+  column-gap: 0.75rem;
+}
+.offline-inner > .shape {
+  grid-area: shape;
+  align-self: start;
+  color: var(--warn);
+  font-weight: 700;
+  line-height: 1.9;
+}
+.offline-text {
+  grid-area: text;
+  margin: 0.2rem 0;
+}
+.offline-details {
+  grid-area: details;
+}
+.offline-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.offline-checking {
+  font-size: 0.85rem;
+  color: var(--text-muted);
 }
 .page {
   max-width: 82rem;
@@ -654,6 +724,126 @@ dl.rows dd {
 }
 .notice .shape {
   font-weight: 700;
+}
+.notice-body {
+  min-width: 0;
+}
+.notice-body > p {
+  margin: 0;
+}
+/* The technical side of an error (error code, HTTP status, the browser's words): closed by default. */
+details.error-details {
+  margin-top: 0.3rem;
+  font-size: 0.85rem;
+}
+details.error-details > summary {
+  width: max-content;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-weight: 550;
+}
+details.error-details p {
+  margin: 0.3rem 0 0;
+}
+details.error-details code {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- loading skeletons ---------- */
+
+/* Grey bars in the shape of what is loading (views/ui.tsx Skeleton), so a slow answer never reads
+   as a missing or failed one. The shimmer stops under prefers-reduced-motion (end of this file). */
+.skeleton {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.2rem 0;
+}
+.skeleton-bar,
+.skeleton-inline {
+  display: block;
+  height: 0.8rem;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 25%,
+    color-mix(in srgb, var(--surface-2) 40%, var(--bg)) 50%,
+    var(--surface-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+.skeleton-bar:nth-of-type(3n + 2) {
+  width: 86%;
+}
+.skeleton-bar:nth-of-type(3n) {
+  width: 62%;
+}
+.skeleton-inline {
+  display: inline-block;
+  width: 9rem;
+  max-width: 100%;
+  height: 0.75rem;
+  vertical-align: middle;
+}
+.skeleton-block .skeleton-bar {
+  width: 100%;
+  height: 12rem;
+  border-radius: var(--radius-sm);
+}
+.skeleton-graph .skeleton-bar {
+  height: 280px;
+}
+.skeleton-chart .skeleton-bar {
+  height: 220px;
+}
+.skeleton-live .skeleton-bar {
+  height: 150px;
+}
+.skeleton-grow {
+  flex: 1;
+  min-width: 0;
+}
+.skeleton.trials-line {
+  max-width: 30rem;
+  margin-top: 0.9rem;
+}
+.banner-skeleton {
+  --accent: var(--border);
+}
+.banner-skeleton > .skeleton {
+  margin-top: 1rem;
+  max-width: 40rem;
+}
+.skeleton-mark {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+.skeleton-table {
+  padding: 0.25rem 0;
+}
+.skeleton-row {
+  display: grid;
+  grid-template-columns: 8rem 5rem minmax(0, 1fr) 7rem;
+  gap: 1.25rem;
+  padding: 0.95rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.skeleton-row:last-child {
+  border-bottom: 0;
+}
+.skeleton-row .skeleton-bar {
+  width: 100%;
+}
+.skeleton-row .skeleton-bar:nth-of-type(3) {
+  width: 70%;
+}
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
 }
 
 /* ---------- tables ---------- */
@@ -1012,7 +1202,8 @@ ol.path li:not(:last-child)::after {
   margin: 0.35rem 0 0;
   padding-left: 1.1rem;
 }
-.glossary li:target {
+.glossary li:target,
+.glossary li.is-target {
   color: var(--text);
   background: var(--brand-weak);
   border-radius: 4px;
@@ -1843,8 +2034,14 @@ details.disclosure[open] > summary {
   .facts div:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
-  .run-start select {
+  /* The flex item is the select's label: without min-width 0 it kept the width of the longest
+     option ("AI record (model unreachable)") and pushed the Run button off a phone screen. */
+  .run-start label {
     flex: 1;
+    min-width: 0;
+  }
+  .run-start select {
+    width: 100%;
   }
   .drawer {
     width: 100%;
@@ -1852,6 +2049,39 @@ details.disclosure[open] > summary {
   }
   .stepper {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  /* The chip sits left of the theme switch, so a panel anchored to its right edge ran off the left
+     edge of a phone. Anchor it to the sticky header instead: right-aligned under it, never wider
+     than the screen, and scrollable when it is taller. */
+  .health {
+    position: static;
+  }
+  .health-panel {
+    top: 100%;
+    right: var(--gutter);
+    width: min(24rem, calc(100% - 2 * var(--gutter)));
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+  .skeleton-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.6rem 1rem;
+  }
+  .offline-inner {
+    grid-template-areas:
+      "shape text text"
+      ". details actions";
+  }
+  .offline-actions {
+    align-self: start;
+  }
+  /* The banner sits in the sticky header: open Details must not cover the whole phone screen. */
+  .offline-details[open] {
+    max-height: 40vh;
+    overflow-y: auto;
   }
 }
 

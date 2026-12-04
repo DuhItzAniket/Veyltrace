@@ -1,0 +1,77 @@
+// What the console remembers between launches besides the connection and the theme (docs/06 §5.6):
+// the dataset last chosen on the case list, and the last page, so the desktop and phone apps reopen
+// where the person was. Both are kept in this device's localStorage and never sent anywhere.
+
+const DATASET_KEY = "veyltrace.dataset";
+const ROUTE_KEY = "veyltrace.route";
+
+function read(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null; // storage blocked (private window): nothing is remembered
+  }
+}
+
+function write(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage blocked: the choice lasts until the page reloads.
+  }
+}
+
+/** The dataset last chosen on the case list, or null. */
+export function loadDataset(): string | null {
+  return read(DATASET_KEY);
+}
+
+export function saveDataset(dataset: string): void {
+  write(DATASET_KEY, dataset);
+}
+
+/** The pages worth reopening: the case list, a run, Live and Connection (not the 404 page). */
+const PAGE = /^\/(?:runs\/[^/]+|live|connection)?$/;
+/** Search keys that belong to one moment, not to the page: notices and open sheets. */
+const MOMENTARY = ["reason", "trial", "rank", "atom"];
+
+/**
+ * The route to reopen after a restart, or null for a page that is not worth reopening. One-off
+ * notices (`?reason=`) and open sheets (`?trial=`, `?atom=`) are left out; filters and views stay.
+ */
+export function routeToRemember(pathname: string, search: string): string | null {
+  if (!PAGE.test(pathname)) return null;
+  const params = new URLSearchParams(search);
+  for (const key of MOMENTARY) params.delete(key);
+  const query = params.toString();
+  return query === "" ? pathname : `${pathname}?${query}`;
+}
+
+interface SavedRoute {
+  /** The gateway the page belongs to: a run id means nothing on another gateway. */
+  origin: string;
+  route: string;
+}
+
+export function saveRoute(origin: string, route: string): void {
+  write(ROUTE_KEY, JSON.stringify({ origin, route } satisfies SavedRoute));
+}
+
+/** The last page seen on the gateway at `origin`, or null when there is none for that gateway. */
+export function loadRoute(origin: string): string | null {
+  const raw = read(ROUTE_KEY);
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    if (!("origin" in parsed) || parsed.origin !== origin) return null;
+    if (!("route" in parsed) || typeof parsed.route !== "string") return null;
+    const route = parsed.route;
+    const at = route.indexOf("?");
+    const remembered =
+      at === -1 ? routeToRemember(route, "") : routeToRemember(route.slice(0, at), route.slice(at));
+    return remembered;
+  } catch {
+    return null;
+  }
+}

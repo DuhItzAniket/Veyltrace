@@ -53,7 +53,7 @@ function DownloadMarkdown({ runId }: { runId: string }) {
       <button type="button" className="btn btn-small" onClick={download}>
         Download card.md
       </button>
-      {error !== null && <Failure error={error} />}
+      {error !== null && <Failure error={error} action="download card.md" />}
     </>
   );
 }

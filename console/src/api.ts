@@ -6,6 +6,8 @@
 // The gateway is chosen at runtime (06 §5.6): the saved connection's origin, else the build-time
 // VITE_GATEWAY_ORIGIN, else the page's own origin (the gateway serves the console). A saved token
 // goes in the Authorization header, never in a URL; a 401 sends the console to its Connection screen.
+// A request that gets no answer at all fails with `GatewayUnreachable`, which the offline banner
+// (views/Offline.tsx) and the retry policy (App.tsx) tell apart from the gateway's own errors.
 import type { ConfigLock } from "../../contracts/generated/ts";
 import type { ErrorBody, RunRequest, paths } from "../../contracts/generated/ts/api";
 import { type Connection, loadConnection } from "./connection";
@@ -64,6 +66,49 @@ export class ApiError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/**
+ * No answer at all: `fetch` itself failed. A stopped server, a wrong address, no network and a
+ * cross-origin request the browser blocked all look the same from here. `message` is what a person
+ * reads; `detail` keeps the browser's own words ("Failed to fetch") for the Details disclosure.
+ */
+export class GatewayUnreachable extends Error {
+  constructor(
+    readonly origin: string,
+    readonly detail: string,
+  ) {
+    super("can't reach the Veyltrace server");
+    this.name = "GatewayUnreachable";
+  }
+}
+
+/** HTTP statuses a proxy in front of the gateway answers when the gateway behind it is away. */
+const PROXY_AWAY = new Set([502, 503, 504]);
+
+/**
+ * True when a failure says only that no answer came, not that the request was wrong: fetch failed,
+ * or a proxy answered 502, 503 or 504 without the gateway's error body. These are retried, and
+ * they open the offline banner; every other error is the gateway's own answer.
+ */
+export function isUnreachable(error: unknown): boolean {
+  if (error instanceof GatewayUnreachable) return true;
+  return error instanceof ApiError && error.code === "http_error" && PROXY_AWAY.has(error.status);
+}
+
+function isAbort(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+}
+
+/** `fetch`, with a failure to get any answer turned into `GatewayUnreachable` (an abort stays an abort). */
+async function reach(c: Connection, target: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(target, init);
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    const where = resolvedOrigin(c) === "" ? "this page's origin" : resolvedOrigin(c);
+    throw new GatewayUnreachable(where, error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -127,7 +172,7 @@ interface Init {
 
 async function send(path: string, query: Query, init: Init, c: Connection): Promise<Response> {
   const extra: Record<string, string> = init.body === undefined ? {} : { "content-type": "application/json" };
-  const response = await fetch(url(c, path, query), { ...init, headers: headers(c, extra) });
+  const response = await reach(c, url(c, path, query), { ...init, headers: headers(c, extra) });
   if (!response.ok) throw await failure(response, c);
   return response;
 }
@@ -269,7 +314,7 @@ async function streamEvents(
   const c = current;
   const extra: Record<string, string> = { accept: "text/event-stream" };
   if (lastEventId !== undefined) extra["last-event-id"] = lastEventId;
-  const response = await fetch(url(c, path), { headers: headers(c, extra), signal });
+  const response = await reach(c, url(c, path), { headers: headers(c, extra), signal });
   if (!response.ok) throw await failure(response, c);
   if (response.body === null) throw new Error("the event stream has no body");
   onOpen?.();

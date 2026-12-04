@@ -3,6 +3,8 @@
 // the timeline, the incident card, the evidence table and claim matrix, the proposals, and the
 // receipt with replay. Every value shown is an artifact value. Progress comes from the run's event
 // stream, with 2 s polling whenever the stream is down. The graph and chart load as separate chunks.
+// A part still loading shows a skeleton of its shape; a part that loaded stays when a later request
+// fails (the offline banner, Offline.tsx, says the gateway is away).
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -17,7 +19,7 @@ import { ClaimMatrix, ProposalsPanel } from "./Proposals";
 import { Provenance } from "./Provenance";
 import { ReceiptPanel } from "./Receipt";
 import { Timeline } from "./Timeline";
-import { AiModeChip, Failure, RunStateChip } from "./ui";
+import { AiModeChip, Failure, RunStateChip, Skeleton, shownError } from "./ui";
 import { CandidateSet, Glossary, RankedTable, StatusBanner, TrialPanel } from "./Verdict";
 
 const POLL_MS = 2000; // run status refresh while queued or running (06 §5.1 polling fallback)
@@ -168,14 +170,20 @@ function FinishedRun({ status }: { status: RunStatus }) {
     queryFn: () => api.caseManifest(status.dataset, status.case_id),
     ...finished,
   });
-  const error = verdict.error ?? alert.error;
+  const error = shownError(verdict) ?? shownError(alert);
   if (error !== null) return <Failure error={error} />;
-  if (verdict.data === undefined || alert.data === undefined)
-    return <p className="muted">Loading verdict…</p>;
+  if (verdict.data === undefined || alert.data === undefined) return <VerdictSkeleton />;
   const v = verdict.data;
+  const cardError = shownError(card);
   return (
     <>
-      <StatusBanner verdict={v} alert={alert.data} aiMode={status.ai_mode} lock={lock.data} />
+      <StatusBanner
+        verdict={v}
+        alert={alert.data}
+        aiMode={status.ai_mode}
+        lock={lock.data}
+        lockFailed={shownError(lock) !== null}
+      />
       <CandidateSet verdict={v} />
       <RankedTable verdict={v} />
       <Provenance
@@ -183,20 +191,47 @@ function FinishedRun({ status }: { status: RunStatus }) {
         manifest={manifest.data}
         caseManifest={caseManifest.data}
         aiMode={status.ai_mode}
+        manifestFailed={shownError(manifest) !== null}
+        caseManifestFailed={shownError(caseManifest) !== null}
       />
       <TrialPanel verdict={v} />
       <AtomPanel runId={runId} />
       <PropagationGraph runId={runId} verdict={v} card={card.data} />
       <Timeline runId={runId} verdict={v} alert={alert.data} />
-      {card.error !== null && <Failure error={card.error} />}
+      {cardError !== null && <Failure error={cardError} />}
+      {card.data === undefined && cardError === null && (
+        // Not a region of its own: "Incident card" names the loaded card only.
+        <div className="card">
+          <h3>Incident card</h3>
+          <Skeleton label="Loading the incident card…" lines={4} />
+        </div>
+      )}
       {card.data !== undefined && <IncidentCard runId={runId} card={card.data} />}
       {/* A service is ranked once per component, but the filter names it once. */}
       <EvidenceTable runId={runId} services={[...new Set(v.ranked.map((r) => r.service))]} />
       <ClaimMatrix runId={runId} verdict={v} />
       <ProposalsPanel runId={runId} verdict={v} aiMode={status.ai_mode} />
-      <ReceiptPanel runId={runId} manifest={manifest.data} aiMode={status.ai_mode} />
+      <ReceiptPanel
+        runId={runId}
+        manifest={manifest.data}
+        aiMode={status.ai_mode}
+        manifestFailed={shownError(manifest) !== null}
+      />
       <Glossary />
     </>
+  );
+}
+
+/** The verdict banner's shape while the verdict loads: no status word, so nothing reads as one. */
+function VerdictSkeleton() {
+  return (
+    <div className="banner banner-skeleton">
+      <div className="banner-top">
+        <span className="status-mark skeleton-mark" aria-hidden="true" />
+        <Skeleton label="Loading the verdict…" lines={2} className="skeleton-grow" />
+      </div>
+      <Skeleton label="" lines={2} />
+    </div>
   );
 }
 
@@ -209,6 +244,7 @@ export function RunView() {
     refetchInterval: (q) => (streaming ? false : pollInterval(q.state.data, q.state.error)),
   });
   const s = status.data;
+  const statusError = shownError(status);
   useRunEvents(runId, s !== undefined && s.state !== "done" && s.state !== "failed", setStreaming);
   return (
     <section aria-labelledby="run-heading">
@@ -239,7 +275,8 @@ export function RunView() {
           </div>
         )}
       </div>
-      {status.error !== null && <Failure error={status.error} />}
+      {statusError !== null && <Failure error={statusError} />}
+      {s === undefined && statusError === null && <VerdictSkeleton />}
       {s !== undefined && s.state !== "done" && <Progress status={s} />}
       {s?.state === "done" && <FinishedRun status={s} />}
     </section>

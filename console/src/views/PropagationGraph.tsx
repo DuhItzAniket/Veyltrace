@@ -1,6 +1,7 @@
 // Run view section e (docs/06 §5.2 e): the propagation graph from GET /runs/{id}/graph, drawn with
 // Cytoscape.js in a lazily loaded chunk, with a table view of the same rows (§5.4) and the card's
-// propagation path as text. The view choice (`graph=table`) lives in the URL.
+// propagation path as text. The view choice (`graph=table`) lives in the URL and replaces the history
+// entry, so Back leaves the run instead of flipping the view.
 import { useQuery } from "@tanstack/react-query";
 import { Suspense, lazy, useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -9,7 +10,7 @@ import type { Card, Verdict } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
 import { useTokens } from "../tokens";
 import { anomalousText, buildGraph, type GraphModel } from "./graphModel";
-import { Failure, num, useSearchWith } from "./ui";
+import { Failure, Skeleton, num, shownError, useSearchWith } from "./ui";
 
 const GraphCanvas = lazy(() => import("./GraphCanvas"));
 
@@ -128,6 +129,7 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
     [graph.data, verdict.candidate_set, path],
   );
   const view = params.get("graph") === "table" ? "table" : "graph";
+  const graphError = shownError(graph);
   const anomalous = model?.edges.filter((e) => e.anomalous === true).length ?? 0;
   return (
     <section aria-label="Propagation graph" className="card">
@@ -136,6 +138,7 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
         <div className="segmented" role="group" aria-label="Graph view">
           <Link
             to={{ search: searchWith({ graph: null }) }}
+            replace
             aria-current={view === "graph" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -143,6 +146,7 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
           </Link>
           <Link
             to={{ search: searchWith({ graph: "table" }) }}
+            replace
             aria-current={view === "table" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -167,7 +171,10 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
           </>
         )}
       </div>
-      {graph.error !== null && <Failure error={graph.error} />}
+      {graphError !== null && <Failure error={graphError} />}
+      {model === undefined && graphError === null && (
+        <Skeleton label="Loading the graph…" block className="skeleton-graph" />
+      )}
       {model?.nodes.length === 0 && <p className="empty">The graph has no nodes.</p>}
       {model !== undefined && model.nodes.length > 0 && (
         <>
@@ -182,7 +189,7 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
                 role="img"
                 aria-label={`Dependency graph with ${String(model.nodes.length)} nodes and ${String(model.edges.length)} edges; the table view lists them.`}
               >
-                <Suspense fallback={<p className="muted">Loading graph…</p>}>
+                <Suspense fallback={<Skeleton label="Loading the graph…" block className="skeleton-graph" />}>
                   <GraphCanvas model={model} tokens={tokens} />
                 </Suspense>
               </div>

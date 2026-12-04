@@ -12,7 +12,7 @@ import type {
   VerdictRankedTrials,
 } from "../../../contracts/generated/ts/api";
 import { TRIAL_TEXT, trialResultText } from "./trials";
-import { AiModeChip, AtomLink, Drawer, Field, STATUS_SHAPE } from "./ui";
+import { AiModeChip, AtomLink, Drawer, Field, SHEET, STATUS_SHAPE, Skeleton, useCloseSheet } from "./ui";
 
 type TrialId = VerdictRankedTrials["id"];
 
@@ -93,8 +93,10 @@ export function StatusBanner(props: {
   alert: Alert;
   aiMode: RunStatus["ai_mode"];
   lock: ConfigLock | undefined;
+  /** The run's config.lock.json could not be read; until then it is loading, not missing. */
+  lockFailed: boolean;
 }) {
-  const { verdict, alert, aiMode, lock } = props;
+  const { verdict, alert, aiMode, lock, lockFailed } = props;
   const c = verdict.confidence;
   const root = verdict.root;
   // The root's own row; never a stand-in under NO_FAULT or a leaderless INCONCLUSIVE (06 §5.3 rule 1).
@@ -142,11 +144,14 @@ export function StatusBanner(props: {
           </dd>
         </div>
       </dl>
-      {top !== undefined && (
-        <p className="trials-line">
-          <TrialsLine top={top} lock={lock} />
-        </p>
-      )}
+      {top !== undefined &&
+        (lock === undefined && !lockFailed ? (
+          <Skeleton label="Counting the mandatory trials…" lines={1} className="trials-line" />
+        ) : (
+          <p className="trials-line">
+            <TrialsLine top={top} lock={lock} />
+          </p>
+        ))}
       {verdict.asks.length > 0 && (
         <div className="asks">
           <h4>Asks</h4>
@@ -208,13 +213,14 @@ export function RankedTable({ verdict }: { verdict: Verdict }) {
   const [params, setParams] = useSearchParams();
   const openTrial = params.get("trial");
   const openRank = params.get("rank");
-  // Keyed by rank, which is unique per row; a service can appear on more than one row.
+  // Keyed by rank, which is unique per row; a service can appear on more than one row. The sheet is
+  // a pushed history entry, so the Back button closes it.
   const open = (rank: number, id: TrialId) => {
     const next = new URLSearchParams(params);
     next.set("trial", id);
     next.set("rank", String(rank));
     next.delete("atom");
-    setParams(next);
+    setParams(next, { state: SHEET });
   };
   const root = verdict.root;
   return (
@@ -302,18 +308,13 @@ export function RankedTable({ verdict }: { verdict: Verdict }) {
 
 /** The trial drawer: the selected badge's result, reason and atoms (from `?trial=&rank=`). */
 export function TrialPanel({ verdict }: { verdict: Verdict }) {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const close = useCloseSheet(["trial", "rank"]);
   const id = TRIALS.find((t) => t === params.get("trial"));
   const row = verdict.ranked.find((r) => String(r.rank) === params.get("rank"));
   const trial = row?.trials.find((t) => t.id === id);
   if (row === undefined || trial === undefined) return null;
   const name = candidateName(row);
-  const close = () => {
-    const next = new URLSearchParams(params);
-    next.delete("trial");
-    next.delete("rank");
-    setParams(next);
-  };
   return (
     <Drawer
       label={`Trial ${trial.id} of ${name}`}
@@ -365,7 +366,8 @@ export function Glossary() {
       <h3>Verdict fields</h3>
       <ul>
         {defs.map(([name, text]) => (
-          <li key={name} id={`def-${name}`}>
+          // Focusable from a field link (ui.tsx Field), which moves the focus here.
+          <li key={name} id={`def-${name}`} tabIndex={-1}>
             {text}
           </li>
         ))}
