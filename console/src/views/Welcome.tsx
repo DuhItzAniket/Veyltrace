@@ -21,6 +21,7 @@ import { ApiError, api, connection, isUnreachable, phoneLink, resolvedOrigin } f
 import { guideDue, markOnboardingPending, saveOnboarded } from "../prefs";
 import { shellAction, shellInfo } from "../shell";
 import { useDocumentTitle } from "../title";
+import { PAGE as CASES_PAGE } from "./CaseList";
 import { PhoneAlerts } from "./PhoneAlerts";
 import { Chip, ErrorDetails, Failure } from "./ui";
 
@@ -69,7 +70,6 @@ const COMPUTER_STEPS = ["Choose your setup", "Check the engine", "Set up", "Try 
 const PHONE_STEPS = ["What this app does", "Pair this phone", "Alerts", "Done"];
 
 const SAMPLE_DATASET = "synth"; // the bundled synthetic incidents (docs/04)
-const SAMPLE_PAGE = 50; // as the case list asks, so both share one cached page
 
 function setupOf(raw: string | null): Setup {
   // "laptop" was this setup's id before the copy said "PC"; an old bookmarked link still opens it.
@@ -324,7 +324,8 @@ function SampleStep({ onRun }: { onRun: (runId: string) => void }) {
   const has = datasets.data?.some((d) => d.dataset === SAMPLE_DATASET && d.cases > 0) === true;
   const cases = useQuery({
     queryKey: ["cases", SAMPLE_DATASET, 0],
-    queryFn: () => api.cases(SAMPLE_DATASET, SAMPLE_PAGE, 0),
+    // The case list's page size, under the same query key, so both share one cached page.
+    queryFn: () => api.cases(SAMPLE_DATASET, CASES_PAGE, 0),
     enabled: has,
   });
   const [chosen, setChosen] = useState<string | null>(null);

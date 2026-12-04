@@ -9,6 +9,7 @@ import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } fr
 import { AppRoutes } from "../App";
 import { NO_GATEWAY_EVENT, PIN_MISMATCH_EVENT, resolvedOrigin, setConnection } from "../api";
 import { loadOnboarded, saveRoute } from "../prefs";
+import { PAGE as CASES_PAGE } from "./CaseList";
 import { navigation } from "../shell";
 import { CONFIRMED, health, present, renderAt, stubGateway } from "../test/gateway";
 
@@ -287,6 +288,9 @@ describe("guide on a computer", () => {
       ai_mode: "off",
     });
     expect(loadOnboarded()).toBe(true);
+    // The case list's page size, as under the same query key the case list caches its first page.
+    const listed = present(calls.find((c) => c.url.pathname === "/api/v1/cases"));
+    expect(listed.url.searchParams.get("limit")).toBe(String(CASES_PAGE));
     // The run page of the started run (the stub answers with the confirmed run's status).
     await waitFor(() => {
       expect(calls.some((c) => c.url.pathname === `/api/v1/runs/${CONFIRMED}`)).toBe(true);
