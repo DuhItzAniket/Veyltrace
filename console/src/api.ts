@@ -327,6 +327,9 @@ export const api = {
   caseManifest: (dataset: string, caseId: string) =>
     get("/api/v1/cases/{dataset}/{case_id}", { dataset, case_id: caseId }),
   runs: (dataset: string) => get("/api/v1/runs", {}, { dataset }),
+  /** Cases and runs of every dataset matching every word of `q`; the gateway's default limit when
+   * `limit` is omitted (`api.search_limit`). */
+  search: (q: string, limit?: number) => get("/api/v1/search", {}, { q, limit }),
   run: (runId: string) => get("/api/v1/runs/{run_id}", { run_id: runId }),
   startRun: (request: RunRequest) => post("/api/v1/runs", {}, request),
   verdict: (runId: string) => get("/api/v1/runs/{run_id}/verdict", { run_id: runId }),

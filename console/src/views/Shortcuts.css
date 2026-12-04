@@ -1,0 +1,29 @@
+/* The list of keyboard shortcuts (views/Shortcuts.tsx), in the side sheet of ui.tsx. Tokens only. */
+
+.shortcut-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.shortcut-table th,
+.shortcut-table td {
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+.shortcut-keys {
+  white-space: nowrap;
+}
+.shortcut-keys kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.85em;
+  text-align: center;
+}

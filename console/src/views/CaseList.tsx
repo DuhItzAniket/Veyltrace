@@ -26,7 +26,7 @@ import {
   shownError,
 } from "./ui";
 
-const PAGE = 50; // cases per page (a priori: one screen of rows)
+export const PAGE = 50; // cases per page (a priori: one screen of rows); search links a case to its page
 const AI_MODES: RunRequest["ai_mode"][] = ["off", "record", "replay"];
 const LIVE_DATASET = "live"; // the gateway's snapshot dataset (veyltrace_gateway.snapshot)
 

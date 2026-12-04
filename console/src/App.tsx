@@ -13,6 +13,7 @@ import {
   NavLink,
   Route,
   Routes,
+  matchPath,
   useLocation,
   useNavigate,
 } from "react-router";
@@ -36,8 +37,9 @@ import { Help } from "./views/Help";
 import { Import } from "./views/Import";
 import { Live } from "./views/Live";
 import { OfflineBanner } from "./views/Offline";
+import { ReportPage } from "./views/Report";
 import { RunView } from "./views/RunView";
-import { Search } from "./views/Search";
+import { HeaderSearch, Search } from "./views/Search";
 import { Settings } from "./views/Settings";
 import { Shortcuts } from "./views/Shortcuts";
 import { ThemeSwitch } from "./views/ThemeSwitch";
@@ -177,6 +179,8 @@ function NotFound() {
 export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) {
   const { pathname } = useLocation();
   const casesCurrent = pathname === "/" || pathname.startsWith("/runs/");
+  // The printable report (Report.tsx) is a page of its own: the app header is hidden above it.
+  const report = matchPath("/runs/:runId/report", pathname) !== null;
   const header = useRef<HTMLElement>(null);
   useHeaderHeight(header);
   return (
@@ -199,7 +203,7 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
       <RouteMemory restore={restoreRoute} />
       <FirstRunGate />
       <Shortcuts />
-      <header className="app-header" ref={header}>
+      <header className="app-header" ref={header} hidden={report}>
         <div className="app-header-inner">
           <h1 className="brand">
             <Link to="/" className="brand">
@@ -235,6 +239,7 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
             </ul>
           </nav>
           <div className="header-tools">
+            <HeaderSearch />
             <HealthChip />
             <ThemeSwitch />
           </div>
@@ -245,6 +250,7 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
         <Routes>
           <Route path="/" element={<CaseList />} />
           <Route path="/runs/:runId" element={<RunView />} />
+          <Route path="/runs/:runId/report" element={<ReportPage />} />
           <Route path="/live" element={<Live />} />
           <Route path="/devices" element={<Devices />} />
           <Route path="/connection" element={<Connection />} />
