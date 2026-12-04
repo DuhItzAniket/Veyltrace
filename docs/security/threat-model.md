@@ -95,7 +95,7 @@ Each row names the code or config that implements the mitigation. Paths are unde
 |---|---|---|
 | Uses the in-app forwarder on `127.0.0.1` to reach the gateway | The forwarder refuses a request without its random 32-byte key, made at each launch and handed to the webview through an initialization script | `apps/veyltrace/src-tauri/src/mobile/` (ADR, "Phone app: pinning forwarder") |
 | Reads the token | The token sits in the app's webview storage, which the OS sandbox keeps from other apps. Android backups are off, so it is not copied to a cloud backup | the phone app; §6 for the limit |
-| Reads the QR code | The app scans in-app; the code never passes through the camera app or the clipboard. Camera permission is asked only when scanning | `tauri-plugin-barcode-scanner`, `capabilities/mobile.json` |
+| Reads the QR code | The app scans in-app; the code never passes through the camera app or the clipboard. Camera permission is asked only when scanning. Every Android permission the app holds is listed in §4.4.1 | `tauri-plugin-barcode-scanner`, `capabilities/mobile.json` |
 
 ### 4.4 A thief with the phone (A4)
 
@@ -104,6 +104,29 @@ Each row names the code or config that implements the mitigation. Paths are unde
 | Uses the stolen token | Revoke the phone: the console's Devices page (`POST /api/v1/devices/{device_id}/revoke`), or `python -m veyltrace_gateway devices revoke <device_id>` on the gateway machine. The revoke works on the token's very next request, from either path, even in a running gateway: the registry re-reads `devices/` when its modification time changes | `devices.DeviceRegistry.revoke`; `pair._devices` |
 | Uses it before the person notices | **Limited.** "Last seen" in Devices and `auth_failed`/`diagnose_requested` lines in the audit log show use. Nothing expires a token by itself | §6 |
 | Pairs more devices | A `device` token cannot pair or revoke (403 `admin_required`) | `pairing_routes.require_admin` |
+
+#### 4.4.1 What the phone app may do on Android (A3, A4)
+
+A permission bounds what the app, or anyone who takes it over, can do on the phone. The list is the merged manifest of the APK, not only the app's own file: `aapt dump permissions` on the arm64 debug APK built from this branch on 4 Dec 2026, traced to its source with the manifest merger report (`gen/android/app/build/outputs/logs/manifest-merger-arm64-debug-report.txt`). "Install time" means a normal or signature permission that Android grants without asking; "runtime" means Android shows a prompt. Paths are under `apps/veyltrace/src-tauri/` unless shown otherwise.
+
+| Permission | Declared by | Granted | Why | Used by the app |
+|---|---|---|---|---|
+| `INTERNET` | the app's `AndroidManifest.xml` | install time | the pinning forwarder's HTTPS to the paired gateway; the webview reaches only the forwarder on `127.0.0.1` | yes. The v1.0.1 APK (release asset) declared `INTERNET`, `ACCESS_NETWORK_STATE` and the AndroidX receiver permission below |
+| `FOREGROUND_SERVICE` | the app's manifest | install time | `WatchService`, which keeps the alert stream open with the screen off | only after the person turns on "Keep watching with the screen off" |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | the app's manifest | install time (Android 14+ needs a type permission per foreground service; the subtype text is in the `<service>` element) | `WatchService` has type `specialUse`: no other type fits a connection to the person's own server | as above |
+| `CAMERA` | `tauri-plugin-barcode-scanner` 2.5.3 (`android/src/main/AndroidManifest.xml`) | runtime: asked by the Connection view (`scanner.requestPermissions()`) when the person taps Scan, never at start | the in-app QR scanner. Refusing leaves typing the URL and code. The plugin declares `uses-feature camera.any` as required; the app's manifest overrides it with `tools:replace="android:required"` to `required="false"`, and also declares `android.hardware.camera` optional (the `CAMERA` permission would otherwise imply it as required), so phones without a camera can install (check the merged manifest of a build; the override needs `tools:replace`, a plain re-declaration loses to the plugin's) | yes, while scanning |
+| `VIBRATE` | `tauri-plugin-barcode-scanner` 2.5.3 | install time | the plugin's `vibrate` command | **no**: `capabilities/mobile.json` does not grant `allow-vibrate`, so the console cannot call it |
+| `RECEIVE_BOOT_COMPLETED` | `tauri-plugin-notification` 2.8.1 (`android/src/main/AndroidManifest.xml`) | install time | the plugin's `LocalNotificationRestoreReceiver` re-arms scheduled notifications after a reboot | **no**: the app only shows notifications at once (`mobile.rs`, `builder().show()`), and the watcher does not start at boot |
+| `WAKE_LOCK` | `tauri-plugin-notification` 2.8.1 | install time | declared by the plugin for its timed notifications | **no**: the app schedules none |
+| `POST_NOTIFICATIONS` | `tauri-plugin-notification` 2.8.1 | runtime on Android 13+ (the permission does not exist below 13, where notifications are allowed by default): asked by `mobile.rs` (`permission(ask = true)`) when the person turns alerts on | the `alert_fired` and run-done notifications, and the silent "watching" notification of the foreground service | yes, once alerts are on |
+| `dev.veyltrace.console.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | `androidx.core:core` 1.13.1 (merged); the app both defines it (`protectionLevel="signature"`) and uses it | install time, and only to apps signed with the app's own key | lets `ContextCompat.registerReceiver(..., RECEIVER_NOT_EXPORTED)` keep receivers registered at run time private on Android below 13 | by AndroidX internals; no user-facing effect |
+| `ACCESS_NETWORK_STATE` | Google's `com.google.android.datatransport` (`transport-backend-cct` 2.3.3, `transport-runtime` 2.2.6), pulled in by ML Kit (`play-services-mlkit-barcode-scanning` 18.1.0) through the scanner plugin | install time | lets ML Kit's log uploader wait for a network | **not by Veyltrace code**. Still in the APK: the 4 Dec `aapt` dump lists it after the nine above |
+
+Notes:
+
+- The app's own manifest adds only `INTERNET` and the two foreground-service permissions. The plugins and AndroidX add the rest when Gradle merges the manifests. A permission's absence from `gen/android/app/src/main/AndroidManifest.xml` therefore says nothing; check the APK.
+- `VIBRATE`, `RECEIVE_BOOT_COMPLETED` and `WAKE_LOCK` are unused and could be removed with `tools:node="remove"` in the app's manifest. Not done in #685: a candidate for Phase 3, with a check that the plugins still work without them.
+- The scanner on Android is Google ML Kit's **unbundled** model (`play-services-mlkit-barcode-scanning`, delivered through Google Play services). No `com.google.mlkit.vision.DEPENDENCIES` meta-data is set, so Play services fetches the model the first time the app scans, unless another app already did. A phone without Google Play services, or offline at that moment, cannot scan and must type the code. On iOS the plugin uses Apple's AVFoundation, not ML Kit. See §6, item 14.
 
 ### 4.5 A malicious web page (A5)
 
@@ -166,6 +189,7 @@ Stated plainly. Each is accepted for v1.1.0 unless a follow-up is named.
 11. **The OTLP receiver has no authentication.** It binds loopback only, so any local process or Docker Desktop container can send it telemetry, fill the buffer and fire the alert watcher. Forward remote telemetry through a Collector on this machine.
 12. **No token expires by itself.** A device stays paired until it is revoked.
 13. **Every token reads everything.** There is no per-device data scope. This follows from one person, several devices ([02 §11](../02-architecture.md#11-out-of-scope-for-v10-do-not-build)).
+14. **The Android QR scanner talks to Google.** ML Kit is under Google's ML Kit Terms of Service, not an open-source licence. Google's ML Kit documentation says its APIs download models and send usage metrics to Google; that is why `ACCESS_NETWORK_STATE` and Google's `datatransport` uploader are in the APK (§4.4.1). ML Kit decodes the camera frames on the phone, and those frames show the QR code, so the pairing code passes through Google's library; the same documentation says images and results stay on the device. No token or run data ever reaches the scanner. Neither claim about Google's traffic was measured on the wire for #685 (*not verified*). Typing the URL and code avoids the scanner entirely.
 
 ## 7. How this is checked
 

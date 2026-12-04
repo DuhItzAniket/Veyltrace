@@ -1530,7 +1530,8 @@ textarea {
 }
 .pair-card,
 .pair-form,
-.pair-panel {
+.pair-panel,
+.pair-result {
   display: grid;
   gap: 0.75rem;
 }

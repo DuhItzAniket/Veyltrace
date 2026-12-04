@@ -86,6 +86,7 @@ Tailscale fits b and c without changes: the phone uses the tailnet address of th
 - The forwarder refuses a request without the key, refuses plain `http://` to anything but loopback (adb reverse), and on `https://` uses rustls with a verifier that accepts exactly the pinned SHA-256 (the handshake signature is still checked), or the Mozilla CA roots when no pin is given. Responses stream, so the event streams work.
 - Android: cleartext is allowed only to `127.0.0.1` (the forwarder); the base config forbids it. The webview never speaks TLS to the gateway.
 - QR scanning uses `tauri-plugin-barcode-scanner` (camera permission asked only when scanning). This is the first IPC permission the app grants: a capabilities file for **mobile only** (`capabilities/mobile.json`, `scan`, `cancel`, `check/request permissions`). The desktop app still grants none.
+- **Android permissions.** The APK now holds ten: `INTERNET` and the two foreground-service permissions from the app's own manifest, `CAMERA` and `VIBRATE` from the scanner plugin, `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK` and `POST_NOTIFICATIONS` from the notification plugin, AndroidX's signature-only `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, and `ACCESS_NETWORK_STATE` from Google's ML Kit uploader. Only `CAMERA` and `POST_NOTIFICATIONS` prompt, each when the feature is first used; three are declared by a plugin but unused by the app. Who declares each, when it is granted and why: [threat model §4.4.1](../security/threat-model.md#441-what-the-phone-app-may-do-on-android-a3-a4).
 
 ### Rate limits and CSRF (`veyltrace_gateway.guard`)
 
@@ -117,10 +118,47 @@ Tailscale fits b and c without changes: the phone uses the tailnet address of th
 - **Positive:** each device has its own revocable token; nothing secret is long-lived in a QR code; off-loopback traffic is always TLS and pinned; brute force and cross-site requests are bounded; security events leave a tamper-evident trail; phones are told when an alert fires.
 - **Negative / costs:**
   - v1.0 setups that ran `--allow-lan` over plain HTTP now get HTTPS with a generated certificate: the phone must pair again (the old token keeps working, the URL changes to `https://`).
-  - The phone app gains two plugins, a forwarder (hyper, rustls) and a mobile capabilities file; the APK grows (*estimate* a few MB).
+  - The phone app gains two plugins, a forwarder (hyper, rustls) and a mobile capabilities file; the APK grows (*estimate* a few MB). Every new dependency is listed under [Dependencies](#dependencies).
+  - The Android scanner brings Google ML Kit, which is under Google's terms rather than an open-source licence, needs Google Play services, and talks to Google ([threat model §6](../security/threat-model.md#6-remaining-risks), item 14). Typing the code does not avoid that: ML Kit's `MlKitInitProvider` starts at every app launch, and its log uploader (`com.google.android.datatransport`) may send usage logs whether or not the person scans. Follow-up: switch to an open-source decoder, or remove the uploader from the merged manifest after checking that scanning still works.
   - Rate-limit buckets are per process and lost on restart.
   - A browser on another machine (mode c) shows a certificate warning; the person compares the fingerprint the browser shows with the one `pair` prints.
 - **Follow-ups:** keep the device token in the Android Keystore instead of webview storage (audit AND-16, Phase 3); iOS background alerts would need APNs (out of scope); per-device rate limits if multi-user ever happens (02 §11 still excludes it).
+
+## Dependencies
+
+Every dependency this change adds, checked on 4 Dec 2026. `tokio`, `hyper`, `hyper-util`, `http-body-util` and `bytes` were already locked through `tauri`: they are new as direct dependencies only. Versions are the locked ones (`uv.lock`, `apps/veyltrace/src-tauri/Cargo.lock`, `console/pnpm-lock.yaml`, and for Android the versions in the scanner plugin's `android/build.gradle.kts`). Licences come from the package metadata: `cargo metadata --format-version 1`, the wheel's `METADATA` in the uv cache, `npm view`, and the Maven POMs in the Gradle cache. Latest release and maintainer come from the crates.io API, `npm view <pkg> time`, the PyPI JSON API and Google's Maven repository. Scope: *phone* = only the Android and iOS builds; *all targets* = compiled into every build of the app (so `cargo test` checks it on a desktop), but started only on phones; *dev* = tests only.
+
+| Name | Version | Scope | Licence | Maintainer | Latest release | Why |
+|---|---|---|---|---|---|---|
+| **Python** | | | | | | |
+| `cryptography` | 50.0.2 (`>=44`) | gateway, all setups | Apache-2.0 OR BSD-3-Clause | Python Cryptographic Authority (pyca) | 51.0.1, 2026-12-04 (50.0.2: 2026-09-30) | the self-signed certificate and its fingerprint (`tls.py`). Now a direct dependency of `veyltrace-gateway`; it was already locked through `mcp`, so no new package |
+| **Rust** (`apps/veyltrace/src-tauri`) | | | | | | |
+| `tokio` | 1.54.1 | all targets | MIT | tokio-rs | 1.54.1, 2026-10-21 | the forwarder's runtime and sockets |
+| `hyper` | 1.13.0 | all targets | MIT | hyperium | 1.13.0, 2026-11-23 | the forwarder's HTTP/1 server (webview side) and client (gateway side) |
+| `hyper-util` | 0.1.21 | all targets | MIT | hyperium | 0.1.21, 2026-09-24 | tokio I/O adapters for hyper |
+| `http-body-util` | 0.1.5 | all targets | MIT | hyperium | 0.1.5, 2026-08-12 | streamed bodies, so the event streams pass through |
+| `bytes` | 1.12.2 | all targets | MIT | tokio-rs | 1.12.2, 2026-11-17 | body buffers |
+| `rustls` (`ring` provider, `tls12`) | 0.23.48 | all targets | Apache-2.0 OR ISC OR MIT | rustls project | 0.23.48, 2026-12-03 | TLS to the gateway with the pinning verifier |
+| `tokio-rustls` | 0.26.6 | all targets | MIT OR Apache-2.0 | rustls project | 0.26.6, 2026-09-28 | rustls on tokio sockets |
+| `webpki-roots` | 1.0.12 | all targets | CDLA-Permissive-2.0 (a data licence: the crate is Mozilla's CA list) | rustls project | 1.0.12, 2026-11-10 | the CA roots used when the QR code carries no `fp` |
+| `ring` | 0.17.14 | all targets | Apache-2.0 AND ISC | Brian Smith; the rustls team has commit access | 0.17.14, 2025-03-11. Commits continue (latest 2026-11-07); the RustSec "unmaintained" advisory RUSTSEC-2025-0007 was withdrawn on 2025-02-22 | TLS crypto, SHA-256 and the random forwarder key, with no aws-lc build tools for Android |
+| `rcgen` (`ring`, `pem`) | 0.14.10 | dev | MIT OR Apache-2.0 | rustls project | 0.14.10, 2026-08-28 | throw-away certificates in the forwarder tests |
+| `tauri-plugin-barcode-scanner` | 2.5.3 (pinned `=`) | phone | Apache-2.0 OR MIT | Tauri (`tauri-apps/plugins-workspace`) | 2.5.3, 2026-10-14 | in-app QR scanning |
+| `tauri-plugin-notification` | 2.8.1 (pinned `=`) | phone | Apache-2.0 OR MIT | Tauri (`tauri-apps/plugins-workspace`) | 2.8.1, 2026-11-10 | local alert notifications |
+| **npm** (`console/`) | | | | | | |
+| `@tauri-apps/plugin-barcode-scanner` | 2.5.3 | console (the scan path runs only in the phone app) | MIT OR Apache-2.0 | Tauri | 2.5.3, 2026-10-14 | the JavaScript side of the scanner |
+| `@tauri-apps/api` | 2.13.0 (transitive, `^2.12.0`) | console | Apache-2.0 OR MIT | Tauri | 2.13.0, 2026-11-28 | the scanner plugin imports `invoke` and the permission helpers from `@tauri-apps/api/core`. One minor ahead of the Rust `tauri` 2.12.7 |
+| **Android** (Gradle, through the scanner plugin) | | | | | | |
+| CameraX (`androidx.camera` core, camera2, lifecycle, view) | 1.5.1 | phone (Android) | Apache-2.0 (`camera-core` also lists BSD for libyuv) | Google (AndroidX) | 1.7.0 (Google Maven file date 2026-11-18) | camera preview and frames for the scanner |
+| `com.google.android.gms:play-services-mlkit-barcode-scanning` | 18.1.0 | phone (Android) | **ML Kit Terms of Service**, Google's terms, not an OSI licence | Google | 18.3.1 (Google Maven file date 2024-08-07); 18.1.0 is dated 2022-08-16 | decodes the QR code. This is the **unbundled** model, delivered through Google Play services and fetched at first use ([threat model §4.4.1](../security/threat-model.md#441-what-the-phone-app-may-do-on-android-a3-a4)) |
+| `com.google.android.datatransport` (`transport-runtime`, `transport-backend-cct`, `transport-api`) | 2.2.6, 2.3.3, 2.2.1 (transitive, through ML Kit) | phone (Android) | Apache-2.0 | Google (Firebase) | `transport-runtime` 5.0.0; 2.2.6 is dated 2021-02-11 | ML Kit's log uploader. It adds `ACCESS_NETWORK_STATE` |
+
+Notes:
+
+- New transitive Rust crates compiled on every target: `rustls-webpki` 0.103.17 (ISC) and `rustls-pki-types` 1.16.0 (MIT OR Apache-2.0) for certificate parsing and chain checks, and `untrusted` (ISC), `subtle` (BSD-3-Clause) and `zeroize` (Apache-2.0 OR MIT) through `ring` and `rustls`. `rcgen` (dev only) brings its own, among them `pem`, `yasna`, `x509-parser`, `der-parser`, `asn1-rs` and `nom`. The full list is `git diff 2de0151e -- apps/veyltrace/src-tauri/Cargo.lock`. ML Kit also pulls in Google Play services (`play-services-base` 18.1.0, `play-services-basement` 18.1.0, `play-services-tasks` 18.0.2), `firebase-components` and `firebase-encoders` (all at the versions its POM names).
+- The Android libraries' versions are set by the scanner plugin, not by us: ML Kit 18.1.0 and CameraX 1.5.1 are each two minor releases behind. Moving them means a newer plugin or a Gradle dependency constraint in the app; not done in #685.
+- Google Maven gives no release date; the dates above are the `Last-Modified` header of each POM on `dl.google.com` (*estimate* of the release date).
+- Licence compatibility: the Python, Rust and npm packages are under permissive OSI licences (MIT, Apache-2.0, ISC, BSD-3-Clause) or, for `webpki-roots`, the permissive CDLA-Permissive-2.0 data licence, whose text should travel with the phone app (the app's Rust notices are not collected yet: follow-up). ML Kit (ML Kit Terms of Service) and the Google Play services libraries it pulls in (`play-services-base`, `-basement`, `-tasks`: the Android Software Development Kit License, per their POMs) are under Google's terms, not OSI licences. They are free to use and not redistributed as source, but an APK built from this repository includes them, so those terms apply to whoever ships that APK.
 
 ## Confirmation
 

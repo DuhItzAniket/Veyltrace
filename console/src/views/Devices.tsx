@@ -2,8 +2,10 @@
 // gateway, each with its own token that Revoke cuts off on its next request, and a panel that makes a
 // one-time pairing code with its QR code. Only an admin may do either: the computer that runs
 // Veyltrace (loopback) or a device paired as admin; others get 403 `admin_required`. A code lives in
-// this page's memory only, never in a URL, storage or a log. The desktop app's Engine > Pair a
-// phone… opens `/devices?pair=1`, which makes a code at once and then drops `pair` from the URL.
+// this page's memory only, never in a URL, storage or a log, and only after a click: the desktop app's
+// Engine > Pair a phone… opens `/devices?pair=1`, which counts as one, makes a code at once and then
+// drops `pair` from the URL. The code leaves the screen (and memory) as soon as a new device shows up
+// in the list, polled while it is shown, or when its countdown runs out.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -41,7 +43,22 @@ function clock(seconds: number): string {
   return `${String(Math.floor(s / 60))}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Seconds left on a code shown since `shownAt` (ms), ticking once a second while one is shown. */
+/**
+ * What the pairing panel shows. The code (and so its QR code) lives only in the `shown` stage, in this
+ * component's state: leaving that stage, because a device claimed it or it ran out, drops it.
+ * `before` holds the device ids listed when the code was made (null until the list has loaded).
+ */
+type Stage =
+  | { kind: "idle" }
+  | { kind: "shown"; code: PairingCode; shownAt: number; before: ReadonlySet<string> | null }
+  | { kind: "claimed"; name: string }
+  | { kind: "expired" };
+
+function idsOf(devices: readonly DeviceInfo[]): ReadonlySet<string> {
+  return new Set(devices.map((d) => d.device_id));
+}
+
+/** Seconds left on the code shown since `shownAt` (ms), ticking once a second while one is shown. */
 function useRemaining(code: PairingCode | null, shownAt: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -58,13 +75,21 @@ function useRemaining(code: PairingCode | null, shownAt: number): number {
   return Math.max(0, code.expires_in_s - elapsed);
 }
 
-function PairingPanel({ onCode }: { onCode: (shown: boolean) => void }) {
+function PairingPanel({
+  devices,
+  onShown,
+}: {
+  /** The paired devices as last listed (polled while a code is shown); undefined until loaded. */
+  devices: readonly DeviceInfo[] | undefined;
+  /** Told whether a code is on screen, so the page polls the device list only then. */
+  onShown: (shown: boolean) => void;
+}) {
   const [params, setParams] = useSearchParams();
-  const [code, setCode] = useState<PairingCode | null>(null);
-  const [shownAt, setShownAt] = useState(0);
+  const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const remaining = useRemaining(code, shownAt);
+  const shown = stage.kind === "shown" ? stage : null;
+  const remaining = useRemaining(shown?.code ?? null, shown?.shownAt ?? 0);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -72,28 +97,47 @@ function PairingPanel({ onCode }: { onCode: (shown: boolean) => void }) {
       mounted.current = false;
     };
   }, []);
+  const showing = shown !== null;
+  useEffect(() => {
+    onShown(showing);
+  }, [showing, onShown]);
+
+  // Leave the `shown` stage (dropping the code) once a device that was not listed when the code was
+  // made shows up, or once the countdown reaches zero. Adjusting state while rendering, as React
+  // documents, so the code is never painted again after either.
+  if (shown !== null && devices !== undefined) {
+    if (shown.before === null) {
+      setStage({ ...shown, before: idsOf(devices) });
+    } else {
+      const before = shown.before;
+      const fresh = devices.filter((d) => !before.has(d.device_id));
+      const claimant = fresh.find((d) => d.scope === shown.code.scope) ?? fresh[0];
+      if (claimant !== undefined) setStage({ kind: "claimed", name: claimant.name });
+      else if (remaining === 0) setStage({ kind: "expired" });
+    }
+  } else if (shown !== null && remaining === 0) {
+    setStage({ kind: "expired" });
+  }
 
   const make = async (scope: "device" | "admin") => {
+    const before = devices === undefined ? null : idsOf(devices);
     setBusy(true);
     setError(null);
     try {
       const made = await api.createPairing(scope);
       if (!mounted.current) return;
-      setCode(made);
-      setShownAt(Date.now());
-      onCode(true);
+      setStage({ kind: "shown", code: made, shownAt: Date.now(), before });
     } catch (e) {
       if (!mounted.current) return;
-      setCode(null);
-      onCode(false);
+      setStage({ kind: "idle" });
       setError(e instanceof Error ? e : new Error(String(e)));
     } finally {
       if (mounted.current) setBusy(false);
     }
   };
 
-  // `?pair=1` (the desktop app's Pair a phone…): make a code once, then drop the flag from the URL so
-  // a reload or Back does not make another.
+  // `?pair=1` (the desktop app's Pair a phone…) counts as the click: make a code once, then drop the
+  // flag from the URL so a reload or Back does not make another.
   const makeLatest = useRef(make);
   useEffect(() => {
     makeLatest.current = make;
@@ -113,22 +157,30 @@ function PairingPanel({ onCode }: { onCode: (shown: boolean) => void }) {
     void makeLatest.current("device");
   }, [pair, setParams]);
 
-  const expired = code !== null && remaining === 0;
+  const code = shown?.code ?? null;
   return (
     <section className="card pair-panel" aria-labelledby="pair-device-heading">
       <h3 id="pair-device-heading">Pair a device</h3>
       <p className="muted small">
         Makes a one-time code that a phone scans in its Veyltrace app (Connection &gt; Scan QR code), or that
-        a browser types in on its Connection screen. The code works once, for a few minutes.
+        a browser types in on its Connection screen. The code works once, for a few minutes, and disappears
+        from this page as soon as a device uses it.
       </p>
-      <div className="actions">
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void make("device")}>
-          {code === null ? "Make a pairing code" : "New code"}
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => void make("admin")}>
-          Pair an admin browser
-        </button>
-      </div>
+      {stage.kind !== "claimed" && (
+        <div className="actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => void make("device")}
+          >
+            {code === null ? "Make a pairing code" : "New code"}
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void make("admin")}>
+            Pair an admin browser
+          </button>
+        </div>
+      )}
       <div aria-live="polite">
         {busy && <p className="muted small">Making a code…</p>}
         {error !== null &&
@@ -148,6 +200,34 @@ function PairingPanel({ onCode }: { onCode: (shown: boolean) => void }) {
               ▲
             </span>
             <p>{NOT_REACHABLE}</p>
+          </div>
+        )}
+        {stage.kind === "claimed" && (
+          <div className="pair-result">
+            <div className="notice notice-ok">
+              <span className="shape" aria-hidden="true">
+                ✔
+              </span>
+              <p>Paired: {stage.name}</p>
+            </div>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void make("device")}
+              >
+                Pair another device
+              </button>
+            </div>
+          </div>
+        )}
+        {stage.kind === "expired" && (
+          <div className="notice notice-info">
+            <span className="shape" aria-hidden="true">
+              ●
+            </span>
+            <p>This code expired; make a new one.</p>
           </div>
         )}
       </div>
@@ -178,13 +258,9 @@ function PairingPanel({ onCode }: { onCode: (shown: boolean) => void }) {
             </dd>
             <dt>Expires in</dt>
             <dd>
-              {expired ? (
-                <span>This code has expired. Make a new one.</span>
-              ) : (
-                <span role="timer" aria-label="Time left on this code">
-                  {clock(remaining)}
-                </span>
-              )}
+              <span role="timer" aria-label="Time left on this code">
+                {clock(remaining)}
+              </span>
             </dd>
           </dl>
         </div>
@@ -311,7 +387,7 @@ export function Devices() {
               </div>
             )}
           </section>
-          <PairingPanel onCode={setPolling} />
+          <PairingPanel devices={devices.data?.items} onShown={setPolling} />
         </div>
       )}
       {revoking !== null && (

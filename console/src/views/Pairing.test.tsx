@@ -243,6 +243,91 @@ describe("pairing panel", () => {
   });
 });
 
+/** The code, its QR code and its countdown are nowhere in the page. */
+function expectNoCode() {
+  expect(document.body.innerHTML).not.toContain("ABCDE");
+  expect(screen.queryByRole("img", { name: /^QR code to pair/ })).toBeNull();
+  expect(screen.queryByRole("timer")).toBeNull();
+}
+
+describe("pairing code as a secret on screen", () => {
+  it("shows no code until a button is pressed", async () => {
+    const calls = stubGateway({ "/devices": deviceList, "/pairing": answer(201, pairingCode()) });
+    renderAt("/devices");
+    expect(await screen.findByRole("button", { name: "Make a pairing code" })).toBeTruthy();
+    expectNoCode();
+    expect(calls.some((c) => c.url.pathname === "/api/v1/pairing")).toBe(false);
+  });
+
+  it("drops the code once a new device shows up in the list, names it, and pairs another on request", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const kitchen = {
+      ...present(deviceList.items[0]),
+      device_id: "3a4b5c6d7e8f9001",
+      name: "Kitchen tablet",
+      last_seen_at: null,
+    };
+    let listed = deviceList;
+    const calls = stubGateway({ "/devices": () => listed, "/pairing": answer(201, pairingCode()) });
+    renderAt("/devices");
+    fireEvent.click(await screen.findByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    // A poll with the same devices leaves the code up.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
+
+    listed = { ...deviceList, items: [...deviceList.items, kitchen] };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    expectNoCode();
+    expect(screen.queryByRole("button", { name: "New code" })).toBeNull();
+    expect(screen.getByRole("rowheader", { name: /Kitchen tablet/ })).toBeTruthy();
+
+    // Polling stops with the code gone.
+    const polls = calls.filter((c) => c.url.pathname === "/api/v1/devices").length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(calls.filter((c) => c.url.pathname === "/api/v1/devices").length).toBe(polls);
+
+    fireEvent.click(screen.getByRole("button", { name: "Pair another device" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    expect(screen.queryByText("Paired: Kitchen tablet")).toBeNull();
+    expect(calls.filter((c) => c.url.pathname === "/api/v1/pairing").map((c) => c.body)).toEqual([
+      '{"scope":"device"}',
+      '{"scope":"device"}',
+    ]);
+  });
+
+  it("drops the code when its countdown reaches zero", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    stubGateway({ "/devices": deviceList, "/pairing": answer(201, pairingCode({ expires_in_s: 3 })) });
+    renderAt("/devices");
+    fireEvent.click(await screen.findByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(await screen.findByText("This code expired; make a new one.")).toBeTruthy();
+    expectNoCode();
+    expect(screen.getByRole("button", { name: "Make a pairing code" })).toBeTruthy();
+  });
+
+  it("keeps the code out of storage", async () => {
+    stubGateway({ "/devices": deviceList, "/pairing": answer(201, pairingCode()) });
+    renderAt("/devices?pair=1");
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    const stored = [localStorage, sessionStorage].flatMap((s) =>
+      Array.from({ length: s.length }, (_, i) => `${s.key(i) ?? ""}=${s.getItem(s.key(i) ?? "") ?? ""}`),
+    );
+    expect(stored.some((entry) => entry.includes("ABCDE"))).toBe(false);
+  });
+});
+
 /** Fill the manual pairing form and press Pair. */
 async function pairByHand(address: string, code = "abcde-fghjk", name?: string) {
   fireEvent.change(await screen.findByLabelText("Server address"), { target: { value: address } });

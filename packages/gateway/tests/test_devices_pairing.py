@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import io
 import json
 from collections.abc import Mapping
@@ -33,7 +34,15 @@ from veyltrace_gateway.live import live_event_stream
 from veyltrace_gateway.pairing import PairingCodes, normalise_code
 from veyltrace_gateway.pairing_routes import pair_payload
 from veyltrace_gateway.session import LiveEvents
-from veyltrace_gateway.settings import GatewaySettings, RateLimit, load_settings, settings_from
+from veyltrace_gateway.settings import (
+    GatewaySettings,
+    RateLimit,
+    auth_needed,
+    is_loopback,
+    lan_listener,
+    load_settings,
+    settings_from,
+)
 from veyltrace_gateway.tls import ensure_certificate, fingerprint, format_fingerprint
 
 CONFIG = repo_root() / "config"
@@ -406,8 +415,6 @@ def test_generated_certificate_is_stable_and_its_fingerprint_is_the_der_hash(tmp
     again = ensure_certificate(tmp_path)
     assert again == (cert, key, False)
     loaded = x509.load_pem_x509_certificate(cert.read_bytes())
-    import hashlib
-
     assert fingerprint(cert) == hashlib.sha256(loaded.public_bytes(serialization.Encoding.DER)).hexdigest()
     names = loaded.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     assert "192.168.1.5" in {str(ip) for ip in names.get_values_for_type(x509.IPAddress)}
@@ -644,3 +651,114 @@ def test_audit_keeps_several_rotated_files_and_verifies_across_them(tmp_path: Pa
     rotated = sorted(p.name for p in tmp_path.glob("audit.*.log"))
     assert rotated == [f"audit.{n}.log" for n in range(1, 6)]
     assert verify(path)[0] == "ok"
+
+
+# --- the default stays loopback-only (manager's check of #685 Phase 2) --------------------------
+
+
+def test_committed_defaults_are_loopback_only_with_no_lan_listener(tmp_path: Path) -> None:
+    """Mode a of the ADR: config/gateway.yaml as committed opens no listener off this machine and
+    generates no certificate."""
+    raw = _thaw(load_section_file("gateway", config_dir=CONFIG))
+    assert is_loopback(raw["api"]["host"]) and raw["api"]["lan_port"] is None
+    assert raw["api"]["public_url"] is None and raw["api"]["auth_required"] is False
+    assert raw["api"]["tls_cert"] is None and raw["api"]["tls_key"] is None
+    assert all(is_loopback(host.strip("[]")) for host in raw["api"]["allowed_hosts"])
+    assert is_loopback(raw["live"]["otlp_host"]) and is_loopback(raw["mcp"]["http_host"])
+    defaults = load_settings(CONFIG)
+    assert lan_listener(defaults) is None and not auth_needed(defaults)
+    plan = plan_listeners(defaults, tmp_path)
+    assert (plan.lan, plan.lan_tls, plan.main_tls, plan.info, plan.created) == (None, None, None, None, False)
+    assert not (tmp_path / "gateway" / "tls").exists()
+    assert not (tmp_path / "gateway").exists()  # nothing written under the data root at all
+
+
+def test_starting_with_no_flags_binds_only_loopback(data: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`python -m veyltrace_gateway` with no flags: one plain-HTTP loopback listener, no second
+    socket, no certificate."""
+    import socket
+
+    import uvicorn
+
+    seen: dict[str, Any] = {}
+    binds: list[tuple[str, object]] = []
+    real_create_server = socket.create_server
+
+    def fake_run(app: Any, **kwargs: Any) -> None:
+        seen.update(kwargs, app=app)
+
+    def record_create_server(address: Any, *args: Any, **kwargs: Any) -> socket.socket:
+        binds.append(("create_server", address))
+        return real_create_server(address, *args, **kwargs)
+
+    def refuse(name: str) -> Any:
+        def bind(host: str, port: int) -> socket.socket:
+            binds.append((name, (host, port)))
+            raise AssertionError(f"{name}({host!r}, {port}) with the default config")
+
+        return bind
+
+    def refuse_two(*_args: Any) -> int:
+        raise AssertionError("serve_two (a second listener) with the default config")
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    monkeypatch.setattr(socket, "create_server", record_create_server)
+    monkeypatch.setattr(cli, "_bind_api", refuse("_bind_api"))
+    monkeypatch.setattr(cli, "_bind", refuse("_bind"))
+    monkeypatch.setattr(cli, "serve_two", refuse_two)
+    assert cli.main([]) == 0
+    assert is_loopback(seen["host"]) and seen["host"] == "127.0.0.1" and seen["port"] == 8000
+    assert "ssl_certfile" not in seen and "ssl_keyfile" not in seen  # plain HTTP, as in v1.0
+    assert seen["proxy_headers"] is False
+    assert all(is_loopback(str(address[0])) for _, address in cast(list[tuple[str, tuple[Any, ...]]], binds))
+    assert binds == []  # the default opens no socket of its own: only uvicorn's loopback one
+    assert not (data / "gateway" / "tls").exists()
+    assert _request(seen["app"], "/api/v1/datasets")[0] == 200  # this machine, open as in v1.0
+
+
+def test_audit_lines_name_devices_but_never_hold_codes_tokens_or_hash_prefixes(
+    tmp_path: Path, data: Path
+) -> None:
+    """After a pairing claim, a wrong claim, a revoke and a refused token, the log carries
+    device_id and nothing a secret can be recovered or matched from."""
+    app, security = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    shown = json.loads(_request(app, "/api/v1/pairing", method="POST")[2])["code"]
+    canonical = cast(str, normalise_code(shown))
+    # A wrong code one character away from the real one, so a log of "the code tried" would show.
+    near = canonical[:-1] + ("A" if canonical[-1] != "A" else "B")
+    wrong = _request(lan, "/api/v1/pairing/claim", method="POST", body={"code": near, "name": "x"},
+                     client="10.0.0.3")  # fmt: skip
+    assert wrong[0] == 401
+    status, _, body = _request(lan, "/api/v1/pairing/claim", method="POST",
+                               body={"code": shown, "name": "Pixel"}, client="10.0.0.4")  # fmt: skip
+    assert status == 201
+    claim = json.loads(body)
+    token, device_id = claim["token"], claim["device"]["device_id"]
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)], client="10.0.0.4")[0] == 200
+    assert _request(app, f"/api/v1/devices/{device_id}/revoke", method="POST")[0] == 200
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)], client="10.0.0.4")[0] == 401  # refused
+    guess = "never-a-valid-token-0123456789abcdef"
+    assert _request(lan, "/api/v1/datasets", [_bearer(guess)], client="10.0.0.5")[0] == 401
+
+    log = cast(Path, security.audit.path).read_text(encoding="utf-8")
+    lines = [json.loads(line) for line in log.splitlines()]
+    by_event = {line["event"]: line for line in lines}
+    expected = {"pairing_code_created", "pairing_refused", "pairing_claimed", "device_revoked", "auth_failed"}
+    assert expected <= set(by_event)
+    assert by_event["pairing_claimed"]["device_id"] == device_id
+    assert by_event["device_revoked"]["device_id"] == device_id
+    folded = log.lower()
+    secrets = {
+        "displayed code": shown, "canonical code": canonical, "wrong code": near,
+        "wrong code displayed": f"{near[:5]}-{near[5:]}", "token": token, "refused guess": guess,
+    }  # fmt: skip
+    for label, value in secrets.items():
+        assert value.lower() not in folded, label
+    for label, value in (("token", token), ("refused guess", guess)):
+        digest = token_sha256(value)
+        assert digest[:8] not in folded, f"an 8-character prefix of the {label}'s SHA-256"  # covers 8+
+    for label, value in (("code", canonical), ("wrong code", near)):
+        digest = hashlib.sha256(f"veyltrace-pair:{value}".encode("ascii")).hexdigest()
+        assert digest[:8] not in folded, f"an 8-character prefix of the {label}'s stored hash"
+    assert verify(cast(Path, security.audit.path))[0] == "ok"

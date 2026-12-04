@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- HTTPS to the paired gateway. The QR scanner plugin adds CAMERA (asked only while
          scanning) and the notification plugin adds POST_NOTIFICATIONS (asked only when alerts are
          turned on). The foreground service below keeps the alert watcher alive with the screen
@@ -8,8 +9,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- The scanner plugin declares the camera as required; a phone without one can still pair by
-         typing the code. -->
-    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+         typing the code. tools:replace is needed: a plain re-declaration loses to the plugin's in the
+         manifest merge (seen in the 4 Dec 2026 build, #685). -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false"
+        tools:replace="android:required" />
+    <!-- The CAMERA permission implies android.hardware.camera as required unless it is declared. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- networkSecurityConfig: cleartext only to 127.0.0.1, the app's own pinning forwarder; the
          rationale is in res/xml/network_security_config.xml. It overrides usesCleartextTraffic,
