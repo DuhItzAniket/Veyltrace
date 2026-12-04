@@ -52,7 +52,7 @@ Topics are typed data in the console bundle (no fetch, no Markdown parser, no HT
 
 - Errors name the file, the line and the reason ("line 3 is not JSON", "spans have no service.name"); all problems of all files are collected, and nothing is written while any file has one.
 - The incident time follows core's alert rules (inside the data, more than the minimum window of data before it from `core.windows`); less than the full baseline is a warning, not a refusal. The same files give the same case id in any order.
-- Limits are config keys (`imports.max_mb`, `imports.max_files`, `imports.max_problems_per_file`); the body limit applies inside the token guard (`auth.BodyLimit`), so no body is read without a valid token. Imports are audited (`import_requested`). `POST /api/v1/imports/{case_id}/diagnose` queues a run like "Diagnose now". See [06 §3.7](../06-gateway-and-console.md) and the guide [import-telemetry](../guide/import-telemetry.md).
+- Limits are config keys (`imports.max_mb`, `imports.max_files`, `imports.max_problems_per_file`, `imports.max_requests`), and one import runs at a time (409 `import_busy`); the body limit applies inside the token guard (`auth.BodyLimit`), so no body is read without a valid token. Imports are audited (`import_requested`). `POST /api/v1/imports/{case_id}/diagnose` queues a run like "Diagnose now". See [06 §3.7](../06-gateway-and-console.md) and the guide [import-telemetry](../guide/import-telemetry.md).
 - The conversion runs in the gateway process: a large import holds it for up to about a minute (*estimate* from a 1.6 MB import taking 2.8 s). Moving it to the worker process is a follow-up.
 
 ### 6. Search, report export, shortcuts

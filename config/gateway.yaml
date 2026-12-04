@@ -178,6 +178,10 @@ imports:
   # Problems listed per file at most; the rest are counted, so one broken file cannot make an
   # answer of thousands of lines (a priori: a screenful).
   max_problems_per_file: 20
+  # Export requests (JSON lines) one import may carry, all files together. Each one goes through the
+  # converter, so this bounds the time an import holds the engine (a priori: 20 min of a Collector
+  # batching every second is about 3,600 requests across traces, metrics and logs; #685 review).
+  max_requests: 20000
 
 watcher:
   # The live alert watcher (06 §3.4): every interval it calls Anomara's detect_alert on the buffer;
