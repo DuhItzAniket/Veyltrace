@@ -18,6 +18,7 @@ from vt_lib import (
     RGBA,
     Vec3,
     cyl,
+    ease_trip,
     empty,
     mat_emit,
     mat_glass,
@@ -33,41 +34,139 @@ from vt_lib import (
 # ----------------------------------------------------------------------------------- the guide
 
 
+EMOTES = {
+    # eye openness (L, R), eye x-scale, eye lift, look (x, y), head tilt (deg about Y, about X)
+    "sleep": ((0.1, 0.1), 1.0, -0.6, (0.0, -0.6), (-6.0, 10.0)),
+    "neutral": ((1.0, 1.0), 1.0, 0.0, (0.0, 0.0), (0.0, 0.0)),
+    "surprise": ((1.4, 1.4), 1.15, 0.5, (0.0, 0.6), (0.0, -6.0)),
+    "curious": ((1.15, 0.85), 1.0, 0.2, (0.4, 0.1), (-14.0, 0.0)),
+    "doubt": ((0.55, 0.8), 1.05, 0.0, (0.5, -0.2), (12.0, 4.0)),
+    "happy": ((0.38, 0.38), 1.2, 0.9, (0.0, 0.4), (0.0, -8.0)),
+    "focus": ((0.75, 0.75), 1.1, 0.0, (0.0, 0.0), (0.0, 6.0)),
+}
+
+
 @dataclass
 class LanternBot:
-    """Handles of the guide's rig: animate ``root`` (travel), ``body`` (tilt/squash), eyes, lantern."""
+    """The guide's rig. Hierarchy: root (travel, yaw) > squash (volume-keeping scale at the base)
+    > body (head tilt) > parts; the antenna pivot lags the body for overlapping action."""
 
     root: bpy.types.Object
+    squash_pv: bpy.types.Object
     body: bpy.types.Object
+    antenna: bpy.types.Object
     eye_l: bpy.types.Object
     eye_r: bpy.types.Object
-    lid: bpy.types.Object
     lantern: bpy.types.Object
     lantern_mat: bpy.types.Material
     eye_mat: bpy.types.Material
     hand_l: bpy.types.Object
     hand_r: bpy.types.Object
-    glow: bpy.types.Object
     light: bpy.types.Object
     parts: list[bpy.types.Object] = field(default_factory=list)
 
-    def blink(self, frame: int, dur: int = 5) -> None:
-        for e in (self.eye_l, self.eye_r):
+    # -- basic keys ------------------------------------------------------------------------------
+    def at(self, frame: int, loc: Vec3 | None = None, yaw: float | None = None) -> None:
+        """Keyframe travel (world location) and/or heading (degrees) at ``frame``."""
+        if loc is not None:
+            self.root.location = loc
+            self.root.keyframe_insert("location", frame=frame)
+        if yaw is not None:
+            self.root.rotation_euler = (0, 0, math.radians(yaw))
+            self.root.keyframe_insert("rotation_euler", frame=frame)
+
+    def squash(self, frame: int, s: float = 1.0) -> None:
+        """Squash (<1) or stretch (>1) on Z, keeping volume."""
+        w = 1.0 / math.sqrt(s)
+        self.squash_pv.scale = (w, w, s)
+        self.squash_pv.keyframe_insert("scale", frame=frame)
+
+    def emote(
+        self, frame: int, kind: str, look: tuple[float, float] | None = None, tilt: bool = True
+    ) -> None:
+        """Key an emotion: eye shapes (openness, width, lift, look) and the matching head tilt."""
+        (ol, orr), wx, lift, lk, (ty, tx) = EMOTES[kind]
+        lk = look or lk
+        for e, x0, o in ((self.eye_l, -0.058, ol), (self.eye_r, 0.058, orr)):
+            e.scale = (0.95 * wx, 0.4, 1.3 * max(o, 0.06))
+            e.location.x = x0 + lk[0] * 0.03
+            e.location.z = 0.012 + lk[1] * 0.022 + lift * 0.02 - (1 - min(o, 1.0)) * 0.012
             e.keyframe_insert("scale", frame=frame)
-            sz = e.scale.copy()
-            e.scale = (sz.x * 1.1, sz.y, sz.z * 0.08)
+            e.keyframe_insert("location", frame=frame)
+        if tilt:
+            self.body.rotation_euler = (math.radians(tx), math.radians(ty), 0)
+            self.body.keyframe_insert("rotation_euler", frame=frame)
+
+    def blink(self, frame: int, dur: int = 6) -> None:
+        """A quick blink around ``frame``: the eyes close and reopen to whatever is keyed around it."""
+        for e in (self.eye_l, self.eye_r):
+            bpy.context.scene.frame_set(frame)
+            sz = e.matrix_basis.to_scale()
+            e.keyframe_insert("scale", frame=frame)
+            e.scale = (sz.x * 1.08, sz.y, max(sz.z * 0.06, 0.02))
             e.keyframe_insert("scale", frame=frame + dur // 2)
             e.scale = sz
             e.keyframe_insert("scale", frame=frame + dur)
 
-    def eyes(self, frame: int, open_: float, look: tuple[float, float] = (0.0, 0.0)) -> None:
-        """Eye openness 0..1 (0 = asleep) and look offset in face space; keyframed at ``frame``."""
-        for e, x0 in ((self.eye_l, -0.058), (self.eye_r, 0.058)):
-            e.scale = (0.95, 0.4, 1.3 * max(open_, 0.06))
-            e.location.x = x0 + look[0] * 0.03
-            e.location.z = 0.01 + look[1] * 0.025 - (1 - open_) * 0.012
-            e.keyframe_insert("scale", frame=frame)
-            e.keyframe_insert("location", frame=frame)
+    def lantern_glow(self, frame: int, color: RGBA, strength: float) -> None:
+        b = self.lantern_mat.node_tree.nodes["Principled BSDF"]
+        b.inputs["Emission Color"].default_value = color
+        b.inputs["Base Color"].default_value = color
+        b.inputs["Emission Strength"].default_value = strength
+        for n in ("Emission Color", "Base Color", "Emission Strength"):
+            b.inputs[n].keyframe_insert("default_value", frame=frame)
+        self.light.data.color = color[:3]
+        self.light.data.keyframe_insert("color", frame=frame)
+
+    # -- composite motions ---------------------------------------------------------------------------
+    def breathe(self, f0: int, f1: int, period: int = 48, amp: float = 0.03) -> None:
+        """Idle hover: a slow bob with a soft squash at the bottom of each breath."""
+        f = f0
+        while f <= f1:
+            self.squash_pv.location.z = 0.0
+            self.squash_pv.keyframe_insert("location", frame=f)
+            self.squash(f, 0.97)
+            mid = f + period // 2
+            self.squash_pv.location.z = amp
+            self.squash_pv.keyframe_insert("location", frame=mid)
+            self.squash(mid, 1.02)
+            f += period
+
+    def hop(self, f: int, height: float = 0.25, dur: int = 16) -> None:
+        """Anticipation squash, stretch on the way up, overshoot, squash on landing, settle."""
+        z = self.squash_pv
+        z.location.z = 0.0
+        z.keyframe_insert("location", frame=f)
+        self.squash(f, 1.0)
+        self.squash(f + 3, 0.78)  # anticipation
+        z.location.z = -0.03
+        z.keyframe_insert("location", frame=f + 3)
+        self.squash(f + 6, 1.18)  # launch stretch
+        z.location.z = height
+        z.keyframe_insert("location", frame=f + dur // 2)
+        self.squash(f + dur // 2, 1.0)
+        z.location.z = 0.0
+        z.keyframe_insert("location", frame=f + dur)
+        self.squash(f + dur, 0.85)  # landing squash
+        self.squash(f + dur + 4, 1.04)  # follow-through
+        self.squash(f + dur + 8, 1.0)
+
+    def antenna_follow(self, f0: int, f1: int, gain: float = 6.0, lag: int = 3, step: int = 2) -> None:
+        """Overlapping action: the antenna swings against the body's acceleration, a few frames late."""
+        sc = bpy.context.scene
+        pos = {}
+        for f in range(f0 - 2 * step, f1 + 2 * step + 1, step):
+            sc.frame_set(f)
+            pos[f] = self.body.matrix_world.translation.copy()
+        for f in range(f0, f1 + 1, step):
+            src = f - lag - (f - lag - f0) % step if f - lag >= f0 else f0
+            a = pos.get(src + step, pos[src]) - 2 * pos[src] + pos.get(src - step, pos[src])
+            inv = self.body.matrix_world.to_3x3().inverted()
+            al = inv @ a
+            rx = max(min(al.y * gain * 10, 0.6), -0.6)
+            ry = max(min(-al.x * gain * 10, 0.6), -0.6)
+            self.antenna.rotation_euler = (rx, ry, 0)
+            self.antenna.keyframe_insert("rotation_euler", frame=f)
 
 
 def lantern_bot(name: str = "Bot", loc: Vec3 = (0, 0, 0), scale: float = 1.0) -> LanternBot:
@@ -82,8 +181,10 @@ def lantern_bot(name: str = "Bot", loc: Vec3 = (0, 0, 0), scale: float = 1.0) ->
 
     root = empty(f"{name}_root", loc)
     root.scale = (scale, scale, scale)
+    sq = empty(f"{name}_squash", (0, 0, 0))
+    parent(sq, root)
     body = empty(f"{name}_body", (0, 0, 0.28))
-    parent(body, root)
+    parent(body, sq)
 
     head = sphere(f"{name}_head", 0.21, (0, 0, 0), shell, scale=(1.0, 0.92, 1.0), segs=48)
     parent(head, body)
@@ -98,20 +199,18 @@ def lantern_bot(name: str = "Bot", loc: Vec3 = (0, 0, 0), scale: float = 1.0) ->
     eye_r = sphere(f"{name}_eyeR", 0.041, (0.058, -0.2, 0.012), eye, scale=(0.95, 0.4, 1.3))
     for e in (eye_l, eye_r):
         parent(e, body)
-    # a visor highlight strip sells the glossy face even in dim light
-    lid = sphere(f"{name}_lid", 0.16, (0, -0.108, 0.075), face, scale=(1.02, 0.56, 0.2))
-    lid.hide_render = True  # reserved for a future eyelid; the eye scale already carries sleepiness
-    parent(lid, body)
     for side in (-1, 1):
         ear = cyl(
             f"{name}_ear{side}", 0.055, 0.04, (side * 0.205, 0, 0.0), trim, rot=(0, math.radians(90), 0)
         )
         parent(ear, body)
-    stem = cyl(f"{name}_stem", 0.008, 0.16, (0, 0.02, 0.27), mat_plastic("bot_stem", PAL["steel"], 0.3))
+    antenna = empty(f"{name}_antenna", (0, 0.0, 0.19))
+    parent(antenna, body)
+    stem = cyl(f"{name}_stem", 0.008, 0.16, (0, 0.02, 0.08), mat_plastic("bot_stem", PAL["steel"], 0.3))
     stem.rotation_euler = (math.radians(-12), 0, 0)
-    parent(stem, body)
-    lantern = empty(f"{name}_lantern", (0, 0.04, 0.37))
-    parent(lantern, body)
+    parent(stem, antenna)
+    lantern = empty(f"{name}_lantern", (0, 0.04, 0.18))
+    parent(lantern, antenna)
     bulb = sphere(f"{name}_bulb", 0.045, (0, 0, 0), glass, segs=32)
     parent(bulb, lantern)
     core = sphere(f"{name}_core", 0.026, (0, 0, 0), lamp)
@@ -126,7 +225,7 @@ def lantern_bot(name: str = "Bot", loc: Vec3 = (0, 0, 0), scale: float = 1.0) ->
     parent(glow, body)
     light = point_light(f"{name}_lanternLight", (0, 0, 0), 4.0, PAL["lantern"], radius=0.05)
     parent(light, lantern)
-    return LanternBot(root, body, eye_l, eye_r, lid, lantern, lamp, eye, hand_l, hand_r, glow, light)
+    return LanternBot(root, sq, body, antenna, eye_l, eye_r, lantern, lamp, eye, hand_l, hand_r, light)
 
 
 # ---------------------------------------------------------------------------------- the city
@@ -465,7 +564,7 @@ def packets(
         o = sphere(f"{name}{i}", size, (0, 0, 0), m, segs=16)
         off = i / n + rnd.uniform(-0.03, 0.03)
         for f in range(f0, f1 + 1, step):
-            u = ((f - f0) / travel + off) % 1.0
+            u = ease_trip(((f - f0) / travel + off) % 1.0)
             idx = u * 255
             a = int(idx)
             b = min(a + 1, 255)

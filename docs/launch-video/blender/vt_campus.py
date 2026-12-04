@@ -29,12 +29,21 @@ STATIONS = [
 DISTRICTS = {"Observe": (-10.0, 18.0), "Reason": (4.6, 9.0), "Explain": (14.2, 7.6)}  # centre x, width
 
 
-def build_campus(f0: int = 1, f1: int = 240) -> dict[str, object]:
+OVERVIEW_CAM = (-0.5, -31.0, 17.5)
+
+
+def build_campus(
+    f0: int = 1,
+    f1: int = 240,
+    face: tuple[float, float, float] = OVERVIEW_CAM,
+    letters: bool = True,
+    letter_size: float = 2.3,
+) -> dict[str, object]:
     out: dict[str, object] = {}
     pos = {name: (x, y) for name, _lane, (x, y), _p in STATIONS}
     # each district is named by big standing letters
-    for lane, (cx, _w) in DISTRICTS.items():
-        st.lane_letters(lane, (cx, -7.4, 0.0), size=1.5)
+    for lane, (cx, _w) in DISTRICTS.items() if letters else ():
+        st.lane_letters(lane, (cx, -7.4, 0.0), size=letter_size, face=face, lean=math.radians(28))
     x, y = pos["Infralume"]
     out["Infralume"] = st.intake_dock((x, y, 0))
     x, y = pos["Signalyth"]
@@ -65,7 +74,7 @@ def build_campus(f0: int = 1, f1: int = 240) -> dict[str, object]:
     v.root.scale = (0.6, 0.6, 0.6)
     out["Causivra"] = v
     for name, lane, (x, y), (px, py) in STATIONS:
-        st.plaque(name, lane, (x + px, y + py, 0.0), scale=1.0)
+        st.plaque(name, lane, (x + px, y + py, 0.0), scale=1.0, face=face)
     # the route: the pipeline order, a green line on the page with packets riding it
     route = [(-19.5, -0.6), *[(x, y - 1.0) for _n, _l, (x, y), _p in STATIONS], (18.5, 3.0)]
     pts = [(rx, ry, 0.08) for rx, ry in route]

@@ -29,9 +29,24 @@ def main() -> None:
     ap.add_argument("--samples", type=int, default=128)
     ap.add_argument("--res", default="1920x1080")
     ap.add_argument("--save")
+    ap.add_argument("--cues", help="write the shot's sound cues (JSON) and exit without rendering")
+
     a = ap.parse_args(argv)
     w, h = (int(v) for v in a.res.split("x"))
     scene = vt_shots.build(a.shot, res=(w, h), samples=a.samples, pct=a.pct)
+    if h > w:  # the 4:5 LinkedIn cut: same cameras, fitted on a share of the master's width
+        share, shift = vt_shots.FRAME_45.get(a.shot, vt_shots.FRAME_45_DEFAULT)
+        for cam in [o for o in scene.objects if o.type == "CAMERA"]:
+            cam.data.sensor_fit = "HORIZONTAL"
+            cam.data.sensor_width = 36.0 * share
+            cam.data.shift_x = shift
+    if a.cues:
+        import json
+
+        with open(a.cues, "w", encoding="utf-8") as fh:
+            json.dump({"shot": a.shot, "fps": scene.render.fps, "cues": sorted(vt_shots.CUES)}, fh)
+        print(f"VT_CUES {a.shot} {len(vt_shots.CUES)} -> {a.cues}")
+        return
     if a.save:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(a.save))
     os.makedirs(a.out, exist_ok=True)

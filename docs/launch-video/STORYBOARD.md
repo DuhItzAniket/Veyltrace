@@ -85,7 +85,32 @@ The font is Inter (OFL-1.1, bundled with Blender), which is also the console's U
 | 9 | 0:46–0:51 | 120 | **It ran here.** Pull back: the campus becomes the laptop screen with the desktop app's verdict card. The guide sits on the laptop's edge, content. | continuous pull-back | music resolves; a single soft key click |
 | 10 | 0:51–0:56 | 120 | **End card.** The lantern's orb floats to the centre and becomes the bottom node of the V; the logo tile forms; the wordmark and one line appear. | locked | last chord; silence on the final half-second |
 
-The LinkedIn 4:5 cut (1080×1350) reframes each shot from the same scenes with a second camera, not by cropping the 16:9 master. The plaques and letters sit near frame centre so both cuts keep them.
+**4:5 cut.** The LinkedIn version (1080×1350) re-renders each shot rather than cropping the 16:9 master:
+- the same camera is fitted on a per-shot share of the master's width (`FRAME_45` in `vt_shots.py`); the extra height is white page;
+- the end card stacks the logo above the wordmark;
+- the district letters are bigger in portrait.
+
+## Build notes (manager review, 5 Dec)
+
+- **Lighting:**
+  - a warm key, a cool fill and a bright rim (`studio_lights`); contact shadows come from the shadow-catcher floor.
+  - Exposure is measured, not judged by eye: `exposure_check.py` on frames rendered with `VT_BGKEY=1`. Target: white clip < 1 % of object pixels, p99 luma ≤ 245; the lit green panels may clip one channel.
+- **Vignette: none.** Aniket asked for a pure white page, and a vignette would grey its edges.
+- **Legibility:**
+  - plaques turn to face the camera at the moment they are read (`face=`);
+  - names have a cap height ≥ 3 % of frame height and hold ≥ 1 s;
+  - the district letters are flat and matte, with no bevel;
+  - checked at 1080×1350 too.
+- **Motion:**
+  - every camera and character key is Bezier-eased;
+  - the guide squashes and stretches, anticipates and follows through, and its antenna lags the body;
+  - emotions use the eye shapes and head tilts in `EMOTES` (sleep, surprise, curious, doubt, focus, happy);
+  - packets ease out of and into each port (`ease_trip`).
+- **Motion blur:** only on the fast shot 3.
+- **Sound:**
+  - cues are synthesised by `make_sfx.py` and placed frame-exact from each shot's cue list (`render.py --cues`);
+  - `make_clip.py` mixes the music and cues to −14 LUFS / −1 dBTP and muxes H.264.
+- **Script names:** `sh01`…`sh10` follow the shot numbers above. `sh04a`–`e` are the five Observe beats.
 
 ## Style frames
 

@@ -96,12 +96,20 @@ class Gate:
 
 
 def trial_arch(
-    name: str, loc: Vec3, w: float = 1.7, h: float = 0.9
+    name: str, loc: Vec3, w: float = 1.7, h: float = 0.9, mandatory: bool = False
 ) -> tuple[bpy.types.Object, bpy.types.Material]:
-    """One trial: a small arch with a lamp that turns green (pass), coral (fail) or stays dim (untestable)."""
+    """One trial: an arch whose lamp shows pass (green), fail (red) or untestable (grey).
+
+    Mandatory trials (T1-T4 in Causentra) get green caps, so the audience can see why a candidate
+    that fails one is turned away.
+    """
     root = empty(f"{name}_root", loc)
     stone = mat_plastic("arch_stone", PAL["cream"], 0.55, sss=0.05)
-    brass = mat_metal("brass", PAL["brass"], 0.3)
+    brass = (
+        mat_plastic("arch_cap_mand", PAL["green_dark"], 0.4)
+        if mandatory
+        else mat_metal("brass", PAL["brass"], 0.3)
+    )
     for sx in (-1, 1):
         col = rbox(f"{name}_col{sx}", (0.18, 0.18, h), (sx * w / 2, 0, h / 2), stone, bevel=0.05)
         parent(col, root)
@@ -130,7 +138,8 @@ def courthouse_gate(loc: Vec3 = (0, 0, 0), n_trials: int = 10, spacing: float = 
     root = empty("gate_root", loc)
     g = Gate(root)
     for i in range(n_trials):
-        a, m = trial_arch(f"trial{i}", (0, -i * spacing - 2.5, 0))
+        # arch i sits i steps from the gate; a candidate meets T1 first, so T_k is arch n-k
+        a, m = trial_arch(f"trial{i}", (0, -i * spacing - 2.5, 0), mandatory=i >= n_trials - 4)
         a.parent = root
         g.arches.append((a, m))
     stone = mat_plastic("gate_stone", PAL["cream"], 0.5, sss=0.05)
@@ -568,10 +577,21 @@ def signal_tower(name: str, loc: Vec3, h: float = 2.4, bars: int = 6, lit: int =
 LANES = {"Observe": "Observe", "Reason": "Reason", "Explain": "Explain"}
 
 
-def plaque(engine: str, lane: str, loc: Vec3, yaw: float = 0.0, scale: float = 1.0) -> bpy.types.Object:
-    """A station sign: the engine's name, and under it its lane, on a small white board."""
+def face_yaw(loc: Vec3, toward: Vec3) -> float:
+    """Yaw (radians) that turns a sign whose front is -Y at ``loc`` to face the point ``toward``."""
+    return math.atan2(toward[0] - loc[0], -(toward[1] - loc[1]))
+
+
+def plaque(
+    engine: str, lane: str, loc: Vec3, yaw: float = 0.0, scale: float = 1.0, face: Vec3 | None = None
+) -> bpy.types.Object:
+    """A station sign: the engine's name, and under it its lane, on a small white board.
+
+    Pass ``face`` (usually the camera's position at the moment the sign must be read) to turn the
+    sign square to the lens; legibility rule: within 25 degrees, cap height >= 3% of frame height.
+    """
     root = empty(f"plaque_{engine}", loc)
-    root.rotation_euler = (0, 0, yaw)
+    root.rotation_euler = (0, 0, face_yaw(loc, face) if face is not None else yaw)
     root.scale = (scale, scale, scale)
     w = 0.16 * len(engine) + 0.5
     board = rbox(
@@ -624,17 +644,24 @@ def plaque(engine: str, lane: str, loc: Vec3, yaw: float = 0.0, scale: float = 1
     return root
 
 
-def lane_letters(lane: str, loc: Vec3, yaw: float = 0.0, size: float = 1.6) -> bpy.types.Object:
-    """Big standing letters naming a district of the campus (Observe, Reason, Explain)."""
+def lane_letters(
+    lane: str, loc: Vec3, yaw: float = 0.0, size: float = 1.6, face: Vec3 | None = None, lean: float = 0.0
+) -> bpy.types.Object:
+    """Big standing letters naming a district (Observe, Reason, Explain): flat, matte and crisp.
+
+    Thin extrusion and no bevel, so the letter faces stay clean at a distance; ``lean`` tips them
+    back toward a high camera so they read square-on.
+    """
+    y = face_yaw(loc, face) if face is not None else yaw
     t = text(
         f"lane_{lane}",
         lane,
         size,
         loc,
-        rot=(math.radians(90), 0, yaw),
-        mat=mat_plastic("lane_letters", PAL["green"], 0.35, coat=0.4),
-        extrude=0.18,
-        bevel=0.03,
+        rot=(math.radians(90) - lean, 0, y),
+        mat=mat_plastic("lane_letters", PAL["green"], 0.6),
+        extrude=0.04,
+        bevel=0.0,
     )
     t.location.z = loc[2] + size * 0.36
     return t
@@ -837,3 +864,26 @@ def ranking_podium(loc: Vec3 = (0, 0, 0)) -> dict[str, object]:
     ring = torus("arena_ring", 2.6, 0.12, (0, 0.3, 0.12), mat_plastic("block_trim", PAL["cream_dark"], 0.45))
     parent(ring, root)
     return {"root": root, "steps": steps}
+
+
+def screen_dissolve(
+    name: str, img_a: str, img_b: str, strength: float = 1.0
+) -> tuple[bpy.types.Material, object]:
+    """Emissive screen that dissolves from image A to image B; key the returned socket 0 -> 1."""
+    m = bpy.data.materials.new(name)
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (0.005, 0.005, 0.008, 1)
+    b.inputs["Roughness"].default_value = 0.08
+    b.inputs["Coat Weight"].default_value = 1.0
+    b.inputs["Emission Strength"].default_value = strength
+    ta = nt.nodes.new("ShaderNodeTexImage")
+    ta.image = bpy.data.images.load(img_a, check_existing=True)
+    tb = nt.nodes.new("ShaderNodeTexImage")
+    tb.image = bpy.data.images.load(img_b, check_existing=True)
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    nt.links.new(ta.outputs["Color"], mix.inputs["A"])
+    nt.links.new(tb.outputs["Color"], mix.inputs["B"])
+    nt.links.new(mix.outputs["Result"], b.inputs["Emission Color"])
+    return m, mix.inputs["Factor"]

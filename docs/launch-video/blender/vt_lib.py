@@ -43,7 +43,7 @@ PAL = {
     "sky_low": hex_lin("#ffffff"),
     "ground": hex_lin("#edf1ef"),  # --surface-2
     "ground_hi": hex_lin("#f6f8f7"),
-    "cream": hex_lin("#f7f9f8"),  # block white (a hair under pure white so forms read on the page)
+    "cream": hex_lin("#f0efea"),  # warm block white, under the page's #fff so forms and highlights read
     "cream_dark": hex_lin("#dfe4e1"),  # --border
     "roof_teal": hex_lin("#00873a"),  # --brand-strong
     "roof_coral": hex_lin("#dfe4e1"),
@@ -189,7 +189,7 @@ def setup_compositor(
     lk(mix.outputs["Result"], out.inputs["Image"])
 
 
-def world_white(scene: bpy.types.Scene, light: float = 0.45, tint: RGBA = (1.0, 1.0, 1.0, 1.0)) -> None:
+def world_white(scene: bpy.types.Scene, light: float = 0.12, tint: RGBA = (0.9, 0.95, 1.0, 1.0)) -> None:
     """Pure white page for the camera (exactly #ffffff with the Standard view), dimmer for lighting
     so white objects keep their form; contact shadows come from a shadow-catcher floor."""
     w = bpy.data.worlds.new("VT_World")
@@ -198,7 +198,8 @@ def world_white(scene: bpy.types.Scene, light: float = 0.45, tint: RGBA = (1.0, 
     nt.nodes.clear()
     lp = nt.nodes.new("ShaderNodeLightPath")
     cam_bg = nt.nodes.new("ShaderNodeBackground")
-    cam_bg.inputs["Color"].default_value = (1, 1, 1, 1)
+    # VT_BGKEY=1 paints the page magenta so exposure_check.py can measure the objects alone.
+    cam_bg.inputs["Color"].default_value = (1, 0, 1, 1) if os.environ.get("VT_BGKEY") else (1, 1, 1, 1)
     cam_bg.inputs["Strength"].default_value = 1.0
     lit_bg = nt.nodes.new("ShaderNodeBackground")
     lit_bg.inputs["Color"].default_value = tint
@@ -209,6 +210,34 @@ def world_white(scene: bpy.types.Scene, light: float = 0.45, tint: RGBA = (1.0, 
     nt.links.new(lit_bg.outputs["Background"], mix.inputs[1])
     nt.links.new(cam_bg.outputs["Background"], mix.inputs[2])
     nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+
+
+def studio_lights(center: Vec3 = (0, 0, 0), r: float = 10.0, key_e: float = 1.0) -> None:
+    """Warm key, cool fill, bright rim: the white world stays warm and every form reads.
+
+    Energies scale with r^2 so the same look holds for a desk-sized set and the whole campus.
+    """
+    cx, cy, cz = center
+    k = (r / 10.0) ** 2 * key_e * float(os.environ.get("VT_LIGHT", "0.62"))
+    area_light(
+        "key",
+        (cx - 0.75 * r, cy - 0.95 * r, cz + 1.05 * r),
+        center,
+        2400 * k,
+        (1.0, 0.88, 0.74, 1),
+        size=0.7 * r,
+    )
+    area_light(
+        "fill", (cx + 1.0 * r, cy - 0.7 * r, cz + 0.35 * r), center, 650 * k, (0.74, 0.84, 1.0, 1), size=r
+    )
+    area_light(
+        "rim",
+        (cx + 0.35 * r, cy + 1.05 * r, cz + 0.8 * r),
+        center,
+        1900 * k,
+        (1.0, 0.96, 0.9, 1),
+        size=0.5 * r,
+    )
 
 
 def shadow_floor(size: float = 200.0, z: float = 0.0) -> bpy.types.Object:
@@ -740,6 +769,17 @@ def _fcurves(action: bpy.types.Action) -> Iterable[bpy.types.FCurve]:
         for strip in layer.strips:
             for bag in getattr(strip, "channelbags", []):
                 yield from bag.fcurves
+
+
+def ease_io(t: float) -> float:
+    """Smoothstep-like ease in/out on 0..1 (cubic)."""
+    t = min(max(t, 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def ease_trip(u: float) -> float:
+    """Travel along a pipe with weight: slow out of a port, fast mid-way, slow into the next."""
+    return u - math.sin(2 * math.pi * u) / (2 * math.pi)
 
 
 def linear_all(obj: bpy.types.ID) -> None:
