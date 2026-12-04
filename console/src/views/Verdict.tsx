@@ -20,9 +20,16 @@ const BADGE: Record<VerdictRankedTrials["result"], string> = { pass: "●", fail
 const MISSED: Record<string, string> = { fail: "failed", untestable: "untestable", absent: "not run" };
 const TRIALS: TrialId[] = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"];
 
+/** "checkout (cpu)" when the fault class and the indicator are the same word, else "checkout (cpu, latency)". */
+export function rootName(root: NonNullable<Verdict["root"]>): string {
+  const what =
+    root.fault_class === root.indicator ? root.fault_class : `${root.fault_class}, ${root.indicator}`;
+  return `${root.service} (${what})`;
+}
+
 function Headline({ verdict }: { verdict: Verdict }) {
   const root = verdict.root;
-  const named = root === null ? "" : `${root.service} (${root.fault_class}, ${root.indicator})`;
+  const named = root === null ? "" : rootName(root);
   switch (verdict.status) {
     case "CONFIRMED":
       return <p className="headline">Root cause: {named}</p>;

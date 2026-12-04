@@ -17,8 +17,9 @@ import {
   renderAt,
   stubGateway,
 } from "../test/gateway";
+import { candidateFirst } from "./Evidence";
 import { pollInterval } from "./RunView";
-import { mandatoryTrials } from "./Verdict";
+import { mandatoryTrials, rootName } from "./Verdict";
 
 afterEach(() => {
   cleanup();
@@ -43,6 +44,9 @@ describe("run view: status banner", () => {
     const b = await banner();
     expect(b.getByText("CONFIRMED")).toBeTruthy();
     expect(b.getByText("Root cause: payment (exception, logs)")).toBeTruthy();
+    // v1.0 W-05: a fault class equal to its indicator is said once.
+    const root = { ...confirmedVerdict.root, fault_class: "cpu", indicator: "cpu", service: "checkout" };
+    expect(rootName(root as never)).toBe("checkout (cpu)");
     expect(fact(b, "Confidence")).toBe("high");
     expect(fact(b, "Set size")).toBe("1");
     expect(fact(b, "AI mode")).toBe("AI off");
@@ -272,6 +276,62 @@ describe("run view: ranked table and trial drawer", () => {
 });
 
 describe("run view: evidence table", () => {
+  it("opens with the candidate set first, then the ranked services, in the browser only", async () => {
+    // v1.0 W-22: atom-id order opened on `cart`, which is not in the candidate set ({payment}).
+    const calls = stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = within(await screen.findByRole("region", { name: "Evidence" }));
+    expect(await region.findByText("235 atoms, showing 1–50")).toBeTruthy();
+    expect(region.getByText("Candidate set first, then the other services by rank.")).toBeTruthy();
+    const rows = within(region.getByRole("table")).getAllByRole("row").slice(1);
+    const candidates = rows.map((r) => r.querySelectorAll("td")[0]?.textContent);
+    // payment's 40 atoms, then checkout (ranked second).
+    expect(candidates.slice(0, 40).every((c) => c === "payment")).toBe(true);
+    expect(candidates.slice(40).every((c) => c === "checkout")).toBe(true);
+    // One request for the whole evidence, no `candidate` sent: the order is display only.
+    // (The claim matrix asks for origin=claim_check on its own.)
+    const asked = calls.filter(
+      (c) => c.url.pathname.endsWith("/evidence") && !c.url.searchParams.has("origin"),
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.url.searchParams.get("limit")).toBe("1000");
+    expect(asked[0]?.url.searchParams.has("candidate")).toBe(false);
+  });
+
+  it("keeps the gateway's atom order and pages when a run has too many atoms to reorder", async () => {
+    const calls = stubGateway({
+      [`/runs/${CONFIRMED}/evidence`]: (url: URL) => ({
+        items: [],
+        total: 5000,
+        limit: Number(url.searchParams.get("limit")),
+        offset: Number(url.searchParams.get("offset")),
+      }),
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = within(await screen.findByRole("region", { name: "Evidence" }));
+    await waitFor(() => {
+      expect(
+        calls.some((c) => c.url.pathname.endsWith("/evidence") && c.url.searchParams.get("limit") === "50"),
+      ).toBe(true);
+    });
+    expect(await region.findByText("5000 atoms")).toBeTruthy();
+  });
+
+  it("orders rows by a service list, stable within each service", () => {
+    const row = (atom_id: string, candidate: string) => ({ atom_id, candidate }) as never;
+    const ordered = candidateFirst(
+      [
+        row("E1", "cart"),
+        row("E2", "payment"),
+        row("E3", "zeta"),
+        row("E4", "payment"),
+        row("E5", "checkout"),
+      ],
+      ["payment", "checkout"],
+    );
+    expect(ordered.map((r) => r.atom_id)).toEqual(["E2", "E4", "E5", "E1", "E3"]);
+  });
+
   it("pages all atoms and filters them by candidate on the server", async () => {
     const calls = stubGateway();
     renderAt(`/runs/${CONFIRMED}`);

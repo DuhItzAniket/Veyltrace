@@ -2,18 +2,33 @@
 // filters, and the atom drawer every atom link opens (`?atom=`). Filters and page live in the URL,
 // replacing the history entry (Back leaves the run, not the last filter); the drawer is pushed, so
 // Back closes it. On a phone each page starts with its first rows and "Show more" adds the next ones
-// (the 50 rows of a page were four phone screens; v1.0 Android audit AND-05).
+// (the 50 rows of a page were four phone screens; v1.0 Android audit AND-05); "Next page" there moves
+// on from the last row shown, so no atom is skipped. With no candidate chosen, the table reads the
+// whole (filtered) evidence once and puts the candidate set first, then the ranked services, then the
+// rest (v1.0 W-22: atom-id order opened on services outside the candidate set). Display order only.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
-import type { EvidenceRow } from "../../../contracts/generated/ts/api";
-import { api } from "../api";
+import type { EvidencePage, EvidenceRow } from "../../../contracts/generated/ts/api";
+import { ApiError, api } from "../api";
 import { useNarrowScreen } from "../tokens";
 import { AtomLink, Chip, Drawer, Failure, Pager, Skeleton, num, shownError, useCloseSheet } from "./ui";
 
 const PAGE = 50; // atoms per page (a priori: one screen; the gateway default is 200)
 const PHONE_ROWS = 10; // rows a phone shows first, and adds per "Show more" (a priori: about one screen)
+// Most atoms the table reorders in the browser (a priori: api.page_limit_max's default, which the claim
+// matrix also reads in one request). A run with more keeps the gateway's atom-id order, paged there.
+const ORDER_MAX = 1000;
+
+/** `items` with the services of `order` first, in that order, then the rest; stable within each. */
+export function candidateFirst(items: readonly EvidenceRow[], order: readonly string[]): EvidenceRow[] {
+  const place = new Map(order.map((service, i) => [service, i]));
+  return items
+    .map((row, i) => ({ row, i, at: place.get(row.candidate) ?? order.length }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .map((x) => x.row);
+}
 
 // Keyed by the generated unions, so tsc fails if the contract vocabulary changes.
 const KINDS = Object.keys({
@@ -104,6 +119,10 @@ export function AtomPanel({ runId }: { runId: string }) {
   );
 }
 
+/**
+ * `services` is the order rows are shown in with no candidate chosen (candidate set first, then rank)
+ * and the order of the Candidate filter's options.
+ */
 export function EvidenceTable({ runId, services }: { runId: string; services: string[] }) {
   const [params, setParams] = useSearchParams();
   const filter = {
@@ -112,9 +131,32 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
     origin: params.get("ev_origin") ?? undefined,
   };
   const offset = Number(params.get("ev_offset") ?? "0");
+  // No candidate chosen: every matching atom in one request, reordered here.
+  const whole = useQuery({
+    queryKey: ["evidence", runId, "whole", filter.kind, filter.origin],
+    queryFn: () =>
+      api.evidence(runId, { kind: filter.kind, origin: filter.origin, limit: ORDER_MAX, offset: 0 }),
+    enabled: filter.candidate === undefined,
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  });
+  const ordered = useMemo(
+    () =>
+      whole.data !== undefined && whole.data.total <= whole.data.items.length
+        ? candidateFirst(whole.data.items, services)
+        : null,
+    [whole.data, services],
+  );
+  // A candidate chosen, too many atoms to reorder, or a gateway whose page limit is lower (422):
+  // the gateway's pages, in atom-id order.
+  const serverPaged =
+    filter.candidate !== undefined ||
+    (whole.data !== undefined && ordered === null) ||
+    (whole.error instanceof ApiError && whole.error.status === 422);
   const page = useQuery({
     queryKey: ["evidence", runId, filter, offset],
     queryFn: () => api.evidence(runId, { ...filter, limit: PAGE, offset }),
+    enabled: serverPaged,
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   });
@@ -157,10 +199,14 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
       </select>
     </label>
   );
-  const data = page.data;
+  const data: EvidencePage | undefined = serverPaged
+    ? page.data
+    : ordered === null
+      ? undefined
+      : { items: ordered.slice(offset, offset + PAGE), total: ordered.length, limit: PAGE, offset };
   // The previous rows stay only while a new filter or page loads: a request that failed has no data,
   // so its error replaces them and they never look like its answer.
-  const error = shownError(page);
+  const error = shownError(serverPaged ? page : whole);
   const rows = data === undefined ? [] : narrow ? data.items.slice(0, phoneRows) : data.items;
   const hidden = (data?.items.length ?? 0) - rows.length;
   return (
@@ -176,6 +222,13 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
           </p>
         )}
       </div>
+      {data !== undefined && error === null && rows.length > 0 && filter.candidate === undefined && (
+        <p className="muted small">
+          {serverPaged
+            ? "In atom order: too many atoms to put the candidate set first. Choose a candidate to see its atoms."
+            : "Candidate set first, then the other services by rank."}
+        </p>
+      )}
       <div className="filters">
         {select("Candidate", "ev_candidate", services)} {select("Kind", "ev_kind", KINDS)}{" "}
         {select("Origin", "ev_origin", ORIGINS)}
@@ -233,9 +286,10 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
               <span className="muted small">{hidden} more on this page</span>
             </div>
           )}
+          {/* On a phone a page step is the rows shown, so Next goes on from the last row seen. */}
           <Pager
             offset={data.offset}
-            limit={data.limit}
+            limit={narrow && rows.length > 0 ? rows.length : data.limit}
             total={data.total}
             onPage={(next) => {
               set("ev_offset", String(next));

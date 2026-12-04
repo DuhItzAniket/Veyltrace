@@ -164,6 +164,24 @@ describe("evidence on a phone", () => {
     expect(await evidence.findByText("40 atoms, showing 1–10")).toBeTruthy();
   });
 
+  it("moves on from the last row shown with Next page, so no atom is skipped", async () => {
+    // v1.0.1 final review: 1–10 went straight to 51–60 (the gateway's page of 50).
+    phoneScreen();
+    stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = await screen.findByRole("region", { name: "Evidence" });
+    const evidence = within(region);
+    expect(await evidence.findByText("235 atoms, showing 1–10")).toBeTruthy();
+    fireEvent.click(evidence.getByRole("button", { name: "Next page" }));
+    expect(await evidence.findByText("235 atoms, showing 11–20")).toBeTruthy();
+    fireEvent.click(evidence.getByRole("button", { name: "Show more" }));
+    expect(await evidence.findByText("235 atoms, showing 11–30")).toBeTruthy();
+    fireEvent.click(evidence.getByRole("button", { name: "Next page" }));
+    expect(await evidence.findByText("235 atoms, showing 31–40")).toBeTruthy();
+    fireEvent.click(evidence.getByRole("button", { name: "Previous page" }));
+    expect(await evidence.findByText("235 atoms, showing 21–30")).toBeTruthy();
+  });
+
   it("shows the whole page of 50 on a wider screen", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}`);

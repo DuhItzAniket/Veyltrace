@@ -223,8 +223,14 @@ function FinishedRun({ status }: { status: RunStatus }) {
         {card.data !== undefined && <IncidentCard runId={runId} card={card.data} />}
       </div>
       <div id="run-evidence" className="run-part">
-        {/* A service is ranked once per component, but the filter names it once. */}
-        <EvidenceTable runId={runId} services={[...new Set(v.ranked.map((r) => r.service))]} />
+        {/* A service is ranked once per component, but the filter names it once; the candidate set
+            comes first, then the ranked services (the evidence's default order). */}
+        <EvidenceTable
+          runId={runId}
+          services={[
+            ...new Set([...v.candidate_set.map((m) => m.service), ...v.ranked.map((r) => r.service)]),
+          ]}
+        />
         <ClaimMatrix runId={runId} verdict={v} />
       </div>
       <ProposalsPanel runId={runId} verdict={v} aiMode={status.ai_mode} />
