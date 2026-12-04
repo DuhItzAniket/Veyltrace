@@ -14,6 +14,7 @@ import math
 
 import numpy as np
 
+from veyltrace_anomara.portable import scalar_log1p
 from veyltrace_anomara.robust import Score
 from veyltrace_anomara.series import BoolArray, IntArray, Series, Window, grid
 from veyltrace_anomara.settings import SilenceConfig
@@ -45,11 +46,14 @@ def silence(
     incident: Window,
     source_end_ns: int | None,
     cfg: SilenceConfig,
+    *,
+    portable: bool = False,
 ) -> Score:
     """Score = longest qualifying run / L (0 if none); onset = start of the first qualifying run.
 
     `source_end_ns` is the last `t_ns` of the series' source anywhere in the case (None: the source
-    has no point, so nothing can be absent). Direction is `down` (03-anomara §3.5).
+    has no point, so nothing can be absent). Direction is `down` (03-anomara §3.5). `portable` takes
+    `score_norm`'s log1p from `veyltrace_anomara.portable` (#256).
     """
     g = grid(series.t, series.x, step, (baseline[0], incident[1]))
     length = max(cfg.min_gap_ns, cfg.min_steps * step)
@@ -67,4 +71,5 @@ def silence(
     if not runs:
         return Score(0.0, 0.0, "down", None, SILENCE_THRESHOLD)
     score = max(d for _, d in runs) / length
-    return Score(score, math.log1p(score), "down", min(s for s, _ in runs), SILENCE_THRESHOLD)
+    log1p = scalar_log1p if portable else math.log1p
+    return Score(score, log1p(score), "down", min(s for s, _ in runs), SILENCE_THRESHOLD)
