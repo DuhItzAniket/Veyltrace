@@ -1,5 +1,6 @@
 // Desktop shell pages. Rust passes data in `window.__VT__` through an initialization script and
 // receives button presses as navigations to http://shell-action.invalid/<name>, which it cancels.
+// Pages whose state changes while they are open (splash, updates) also get calls through `eval`.
 // The desktop app registers no commands and grants no IPC permissions, to these pages or to the
 // console (the phone app's mobile-only capability covers its QR scanner alone, #685).
 "use strict";
@@ -36,6 +37,84 @@ function renderPair() {
   document.getElementById("firewall").hidden = !data.windows;
 }
 
+function show(id, visible) {
+  const el = document.getElementById(id);
+  if (el) el.hidden = !visible;
+}
+
+function megabytes(bytes) {
+  return (bytes / 1e6).toFixed(1);
+}
+
+// The Updates window (#685). Rust sends the whole view each time (window.__VT_UPDATE__ through
+// `eval`); every field is rendered as text.
+function renderUpdates(view) {
+  const state = view.state || { phase: "idle" };
+  const phase = state.phase;
+  setText("version", view.version);
+  setText("commit", view.commit);
+  show("off", !view.enabled);
+  show("on", !!view.enabled);
+  const busy = phase === "checking" || phase === "downloading" || phase === "installing";
+  const check = document.getElementById("check");
+  check.hidden = !view.enabled;
+  check.disabled = busy;
+  const auto = document.getElementById("auto-check");
+  auto.checked = !!view.autoCheck;
+  auto.disabled = busy;
+  if (!view.enabled) {
+    show("install", false);
+    return;
+  }
+
+  const words = {
+    idle: "Veyltrace has not checked for updates since it started.",
+    checking: "Checking GitHub for a newer version…",
+    upToDate: "Veyltrace " + view.version + " is the latest version.",
+    available: "Version " + state.version + " is available.",
+    downloading: "Downloading version " + state.version + "…",
+    installing: "Installing version " + state.version + ". Veyltrace stops its engine and starts again.",
+    failed: "",
+  };
+  setText("status-text", words[phase] ?? "");
+  show("status-text", phase !== "failed");
+
+  show("progress-box", phase === "downloading");
+  if (phase === "downloading") {
+    const progress = document.getElementById("progress");
+    const received = Number(state.received) || 0;
+    const total = Number(state.total) || 0;
+    if (total > 0) {
+      progress.value = Math.min(100, Math.floor((received * 100) / total));
+      setText("progress-text", megabytes(received) + " of " + megabytes(total) + " MB");
+    } else {
+      progress.removeAttribute("value"); // indeterminate
+      setText("progress-text", megabytes(received) + " MB");
+    }
+  }
+
+  show("failed", phase === "failed");
+  if (phase === "failed") setText("failed-text", state.message);
+
+  const found = phase === "available";
+  show("found", found);
+  if (found) {
+    setText("found-title", "Version " + state.version);
+    setText("found-date", state.date ? "published " + state.date : "");
+    setText("notes", state.notes || "This release has no notes.");
+    setText("confirm-title", "Install version " + state.version + " now?");
+    const note = {
+      windows: "The Windows installer shows its progress, then Veyltrace opens again.",
+      linux: "Linux may ask for your password to replace the installed package.",
+      macos: "",
+    };
+    setText("confirm-platform", note[view.platform] ?? "");
+  } else {
+    show("confirm", false);
+  }
+  show("install", found && document.getElementById("confirm").hidden);
+}
+
 function errorDetails() {
   return [
     data.title,
@@ -52,6 +131,25 @@ document.addEventListener("DOMContentLoaded", () => {
   const page = document.body.dataset.page;
   if (page === "error") renderError();
   if (page === "pair") renderPair();
+  if (page === "updates") {
+    window.__VT_UPDATE__ = renderUpdates;
+    renderUpdates(data);
+    // The switch saves at once; Rust answers with the new view.
+    document.getElementById("auto-check").addEventListener("change", (event) => {
+      window.location.href = ACTION_ORIGIN + (event.target.checked ? "auto-check-on" : "auto-check-off");
+    });
+    // Install asks first, on the page (no dialog permission needed).
+    document.getElementById("install").addEventListener("click", () => {
+      show("confirm", true);
+      show("install", false);
+      document.querySelector("#confirm button.primary").focus();
+    });
+    document.getElementById("confirm-cancel").addEventListener("click", () => {
+      show("confirm", false);
+      show("install", true);
+      document.getElementById("install").focus();
+    });
+  }
   for (const button of document.querySelectorAll("button[data-action]")) {
     button.addEventListener("click", () => {
       window.location.href = ACTION_ORIGIN + encodeURIComponent(button.dataset.action);

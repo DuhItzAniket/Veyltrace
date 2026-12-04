@@ -4,7 +4,7 @@ version = "1.0.1"
 description = "Veyltrace desktop and mobile shells: the console UI over a local (desktop) or paired (mobile) gateway"
 license = "Apache-2.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.90"
 publish = false
 
 [lib]
@@ -39,6 +39,11 @@ ring = "0.17"
 # Desktop only: the engine sidecar, one instance per user, remembered window size.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "~2.5"
+# Desktop updates (#685, ADR 20261205): registered only in a build made with the updater signing
+# key (build.rs, `cfg(veyltrace_updates)`), driven from Rust, no IPC permission. rustls (with the
+# ring provider the forwarder already uses) instead of the system TLS library; no `zip` feature,
+# which only Tauri v1-style updater archives need. 2.14 needs Rust 1.90 (rust-version above).
+tauri-plugin-updater = { version = "~2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-window-state = "~2.5"
 
 # Phone only (#685): in-app QR scanning (camera permission asked only while scanning) and the

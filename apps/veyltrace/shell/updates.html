@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Veyltrace updates</title>
+    <link rel="stylesheet" href="shell.css" />
+    <script src="shell.js" defer></script>
+  </head>
+  <body data-page="updates">
+    <main class="page">
+      <div class="brand"><img src="mark.svg" alt="" /><b>Updates</b></div>
+      <dl>
+        <dt>This version</dt>
+        <dd id="version" class="mono"></dd>
+        <dt>Engine build</dt>
+        <dd id="commit" class="mono"></dd>
+      </dl>
+
+      <!-- A build without the updater signing key (development, self-built). -->
+      <div id="off" class="notice" hidden>
+        <span class="shape" aria-hidden="true">●</span>
+        <div>
+          <strong>Updates are off in this build</strong>
+          <span>
+            This copy of Veyltrace was built without the update signing key, so it never checks
+            for or installs updates. New versions are on the
+            <a href="https://github.com/DuhItzAniket/Veyltrace/releases">releases page</a>.
+          </span>
+        </div>
+      </div>
+
+      <div id="on" hidden>
+        <label class="switch-row">
+          <input id="auto-check" type="checkbox" />
+          <span>
+            <strong>Check for updates when Veyltrace starts</strong>
+            <span class="muted">
+              Off unless you turn it on. Veyltrace then asks GitHub for the latest version number
+              once per start; it sends nothing about you or your data.
+            </span>
+          </span>
+        </label>
+
+        <div id="status" class="update-status" role="status" aria-live="polite">
+          <p id="status-text"></p>
+          <div id="progress-box" hidden>
+            <progress id="progress" max="100"></progress>
+            <p id="progress-text" class="muted"></p>
+          </div>
+        </div>
+
+        <div id="failed" class="notice bad" role="alert" hidden>
+          <span class="shape" aria-hidden="true">✖</span>
+          <div>
+            <strong>That did not work</strong>
+            <span id="failed-text"></span>
+          </div>
+        </div>
+
+        <section id="found" hidden>
+          <p><strong id="found-title"></strong> <span id="found-date" class="muted"></span></p>
+          <pre id="notes" class="notes" tabindex="0"></pre>
+          <p class="muted">
+            Full notes on the
+            <a href="https://github.com/DuhItzAniket/Veyltrace/releases">releases page</a>.
+          </p>
+        </section>
+
+        <!-- Asked before anything is downloaded or stopped. -->
+        <div id="confirm" class="notice warn" hidden>
+          <span class="shape" aria-hidden="true">▲</span>
+          <div>
+            <strong id="confirm-title"></strong>
+            <span>
+              Veyltrace downloads it from GitHub, checks its signature, stops the engine (a run in
+              progress stops), installs it and starts again. Your cases, runs and settings stay.
+            </span>
+            <span id="confirm-platform" class="muted"></span>
+            <div class="actions">
+              <button class="primary" data-action="install">Install now</button>
+              <button type="button" id="confirm-cancel">Not now</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="check" class="primary" data-action="check" hidden>Check now</button>
+        <button id="install" type="button" class="primary" hidden>Install and restart</button>
+        <button data-action="close">Close</button>
+      </div>
+    </main>
+  </body>
+</html>

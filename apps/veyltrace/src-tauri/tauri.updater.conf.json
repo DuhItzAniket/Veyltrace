@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYyM0JCRTJBQzYzMjZBNEQKUldSTmFqTEdLcjQ3WW5VaVQ3SjBXMUQ2bXRZeFAyQ2cwNnNtN0VMM1owTjNrenozQnduM2l1bnMK",
+      "endpoints": [
+        "https://github.com/DuhItzAniket/Veyltrace/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}
