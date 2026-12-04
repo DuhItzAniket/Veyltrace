@@ -131,12 +131,9 @@ Rendered in Cycles (OptiX) at 1920×1080, 128 samples, denoised. Files are in `v
 
 See [LICENSES.md](LICENSES.md) for every asset, its source and its licence evidence.
 
-**Music (CC0), recommended: "At Home – Orchestral"** (OpenGameArt, 74 s).
-- Calm and warm through most of the track, then it swells near the end (short-term loudness rises from about −25 to −21 LUFS from 0:56). Measured with ffmpeg; nobody has listened to it yet.
-- Edit plan: start at 0:18 in the source, so the swell lands on the verdict and the seal (0:38–0:46 in the film). The last chord then sits under the end card.
-- **Alternative: "Once Upon a Time (loop)"** (CC0, 57.7 s, storybook orchestral). Almost exactly our length, but it is a loop with flat dynamics (LRA 1.7 LU), so it does not build.
-- **Third: Grieg's "Morning Mood"** (public-domain Musopen recording). It builds best but is very familiar, so it risks sounding like an ad.
-- All three are in `veyltrace-logs/video/audio/music/candidates/` for a human to audition before the mix.
+**Music: "At Home – Orchestral"** (wolfgang, OpenGameArt, CC0, 74 s). Aniket chose it after auditioning the three candidates on 5 Dec.
+- It is calm and warm through most of the track, and swells near the end.
+- Edit: the film uses 0:18–1:14 of the source, so the swell lands on the verdict and the seal (film 0:38–0:46) and the last chord sits under the end card.
 
 **Sound effects:**
 - CC0 packs by Kenney (from OpenGameArt): Interface Sounds, UI Audio and Sci-fi Sounds, plus single CC0 OpenGameArt sounds (sonar ping, clock tick, swishes).

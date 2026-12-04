@@ -8,8 +8,8 @@ Every asset in the film is self-made or CC0 / public domain. Copies of each lice
 |---|---|
 | All 3D geometry: campus, lab blocks, the ten stations, the guide bot, laptop, logo | `blender/*.py` (procedural, no imported models or textures) |
 | All materials and lighting | `blender/vt_lib.py` |
-| Laptop screen texture | `make_textures.py` from the repo's own console screenshot (`docs/images/console-run.png`; the Phase 3 screenshot for the final) |
-| Tonal sound cues (arch chimes, confirmation chord, alert pings) | `make_sfx.py` (synthesised) |
+| Laptop screen texture | `make_textures.py`: a placeholder verdict view drawn in the console's light theme; the final uses a Phase 3 console screenshot of a synthetic case |
+| All sound cues (alert pings, fault sputter, whooshes, hops, arch chimes, gate, confirmation chord, logo) | `make_sfx.py` (synthesised from sines, filtered noise and envelopes; fixed seed) |
 | The Veyltrace logo | the repo's `console/public/favicon.svg`, rebuilt in 3D |
 
 ## Third-party
@@ -19,26 +19,18 @@ Every asset in the film is self-made or CC0 / public domain. Copies of each lice
 | Inter typeface | bundled with Blender 5.3 (`datafiles/fonts/Inter.woff2`); also the console's UI font | SIL OFL 1.1 (use in rendered video is allowed) | Blender's bundled licence files |
 | Blender 5.3 | blender.org | GPL (renders are the user's own; the GPL does not cover output) | blender.org/about/license |
 
-## Music candidates (one is chosen at approval)
+## Music (chosen 5 Dec by Aniket)
 
-| Track | Author (OpenGameArt user / performer) | Length | Licence | Source |
-|---|---|---|---|---|
-| At Home – Orchestral | wolfgang | 74.3 s | CC0 (page licence field) | https://opengameart.org/content/at-home-orchestral |
-| Once Upon a Time (loop) | tad | 57.7 s | CC0 (page licence field) | https://opengameart.org/content/once-upon-a-time-loop |
-| Grieg, Peer Gynt Suite No. 1, "Morning Mood" | Musopen Symphony recording | 229 s | public domain (Commons: "released into the public domain by its author, Musopen"); the composition is PD (Grieg †1907) | https://commons.wikimedia.org/wiki/File:Musopen_-_Morning.ogg |
+| Track | Author (OpenGameArt user) | Length | Licence | Source | Use |
+|---|---|---|---|---|---|
+| **At Home – Orchestral** | wolfgang | 74.3 s | CC0 (page licence field, "CC0") | https://opengameart.org/content/at-home-orchestral (file: `cinematic-calm.wav`) | 0:18–1:14 of the source under the whole 56 s film; the swell lands on the verdict and the seal |
 
-## Sound-effect packs (downloaded after approval)
+The licence page is saved with the download: `veyltrace-logs/video/audio/music/candidates/evidence/oga-at-home-orchestral.html`.
 
-| Pack | Licence | Source |
-|---|---|---|
-| Kenney Interface Sounds | CC0 | https://opengameart.org/content/interface-sounds |
-| Kenney UI Audio | CC0 | https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks |
-| Kenney Sci-Fi Sounds | CC0 | https://opengameart.org/content/sci-fi-sounds |
-| Swishes Sound Pack | CC0 | https://opengameart.org/content/swishes-sound-pack |
-| Sonar Ping | CC0 | https://opengameart.org/content/sonar-ping |
-| Tick and Tock | CC0 | https://opengameart.org/content/tick-and-tock |
-| 100 CC0 SFX (stamp / thunk) | CC0 | https://opengameart.org/content/100-cc0-sfx |
+These candidates were auditioned and not used: "Once Upon a Time (loop)" (tad, CC0) and the Musopen recording of Grieg's "Morning Mood" (public domain).
 
-The final table lists only what the mix really uses, with each file's name.
+## Sound effects
+
+None are third-party. Every cue is synthesised by `make_sfx.py`. If a third-party sound is ever added, it must be CC0 (for example the Kenney packs on OpenGameArt) and listed here with its file name and licence page.
 
 The film has no credits. CC0 needs none, and no CC-BY asset is used. If one ever is, its credit goes in the video description, never in the video.
