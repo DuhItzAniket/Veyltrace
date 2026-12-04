@@ -16,8 +16,11 @@ authors:
 version: 1.0.1
 date-released: 2026-12-04
 license: Apache-2.0
-doi: "10.5281/zenodo.24648868"
+doi: "10.5281/zenodo.24838810"
 identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24838810"
+    description: "The archived v1.0.1 release"
   - type: doi
     value: "10.5281/zenodo.24648869"
     description: "The archived v1.0.0 release"
