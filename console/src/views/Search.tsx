@@ -193,7 +193,7 @@ function onResultsKey(e: KeyboardEvent<HTMLElement>, input: HTMLInputElement | n
   if (!onInput && at === -1) return;
   let next: HTMLElement | null | undefined;
   if (e.key === "ArrowDown") next = onInput ? hits[0] : hits[at + 1];
-  else if (e.key === "ArrowUp") next = onInput ? undefined : at === 0 ? input : hits[at - 1];
+  else if (e.key === "ArrowUp" && !onInput) next = at === 0 ? input : hits[at - 1];
   else if (e.key === "Home" && !onInput) next = hits[0];
   else if (e.key === "End" && !onInput) next = hits[hits.length - 1];
   else if (e.key === "Escape" && !onInput) next = input;
