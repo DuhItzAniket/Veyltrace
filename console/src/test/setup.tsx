@@ -3,9 +3,15 @@
 // tested directly (graphModel, graphView, timelineModel, timelineOption); the table views are the
 // same data. Every test starts with empty storage: the console remembers the dataset and the last
 // page there (prefs.ts), which would otherwise leak from one test into the next.
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import type { TimelineOption } from "../views/timelineOption";
+
+// Every test starts as a device that finished the first-run guide, so pages open where the test
+// renders them; Welcome.test.tsx removes the key to test the guide's gate.
+beforeEach(() => {
+  window.localStorage.setItem("veyltrace.onboarded", "1");
+});
 
 afterEach(() => {
   window.localStorage.clear();

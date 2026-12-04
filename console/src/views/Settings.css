@@ -1,0 +1,70 @@
+/* Settings page (views/Settings.tsx). Tokens from styles.css, so light and dark both work. */
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.settings-grid > .card {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 0;
+}
+.settings-grid > .card > p,
+.settings-grid > .card > h3 {
+  margin: 0;
+}
+.settings-devices {
+  display: grid;
+  gap: 0.5rem;
+}
+.settings-devices li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.settings-devices li:last-child {
+  border-bottom: 0;
+}
+.settings-device-text {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.settings-device-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.settings-kept {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.settings-folders {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+}
+.settings-folder dt {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.settings-folder dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  margin: 0.15rem 0 0;
+  min-width: 0;
+}
+.settings-folder code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-links {
+  display: grid;
+  gap: 0.35rem;
+}
