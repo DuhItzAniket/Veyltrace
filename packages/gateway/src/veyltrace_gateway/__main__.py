@@ -281,7 +281,10 @@ def _start_receiver(
         max_body_mb=live.max_body_mb,
         counters=counters,
     )
-    server = uvicorn.Server(uvicorn.Config(app, host=live.otlp_host, port=live.otlp_port))
+    config = uvicorn.Config(
+        app, host=live.otlp_host, port=live.otlp_port, timeout_keep_alive=live.otlp_keep_alive_s
+    )
+    server = uvicorn.Server(config)
     threading.Thread(target=server.run, args=([listener],), name="veyltrace-otlp", daemon=True).start()
     return buffer, counters
 

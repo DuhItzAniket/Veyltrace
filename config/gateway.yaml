@@ -70,6 +70,11 @@ live:
   # The receiver's own listener, loopback like the API (06 §3.6); not the Collector's own 4318 (06 §6).
   otlp_host: "127.0.0.1"
   otlp_port: 4319
+  # Seconds the receiver keeps an idle connection open. Above the Collector's own 90 s idle
+  # timeout (its Go HTTP client's default), so the Collector closes first; with uvicorn's 5 s
+  # default it sometimes reused a connection the receiver was closing and logged `EOF` before a
+  # retry (v1.0.1 live re-test, #685; a priori: 90 s plus margin).
+  otlp_keep_alive_s: 120
   # Largest OTLP request body in MiB, compressed or not; bigger is 413 (06 §3.3, §6; a priori).
   max_body_mb: 16
   # Buffer retention by data time: the 20-min baseline plus the 8-min incident window of

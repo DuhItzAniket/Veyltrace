@@ -60,9 +60,11 @@ class _Server:
     """Stands in for uvicorn.Server: keeps the receiver app, closes its socket, serves nothing."""
 
     apps: ClassVar[list[Any]] = []
+    configs: ClassVar[list[uvicorn.Config]] = []
 
     def __init__(self, config: uvicorn.Config) -> None:
         _Server.apps.append(config.app)
+        _Server.configs.append(config)
 
     def run(self, sockets: list[socket.socket]) -> None:
         for sock in sockets:
@@ -92,6 +94,7 @@ def _start(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
         api.append(app)
 
     _Server.apps.clear()
+    _Server.configs.clear()
     monkeypatch.setattr(uvicorn, "Server", _Server)
     monkeypatch.setattr(uvicorn, "run", run)
     assert cli.main([]) == 0
@@ -106,6 +109,19 @@ def test_start_up_passes_the_infralume_converter_to_the_receiver(monkeypatch: py
     assert status == 200
     assert body["requests"] == {"accepted": 1, "duplicate": 0, "rejected": 0}
     assert body["rows"]["spans"] == 1
+
+
+def test_the_receiver_outlasts_the_collectors_idle_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression (#685, v1.0.1 live re-test): uvicorn's 5 s keep-alive made the Collector log EOF.
+
+    The Collector's Go HTTP client keeps an idle connection for 90 s; a receiver that closes it
+    sooner races the client's next request on it. The receiver must keep it longer.
+    """
+    monkeypatch.setitem(sys.modules, cli.CONVERTER_MODULE, _fake_module())
+    _start(monkeypatch)
+    keep_alive = load_settings(CONFIG).live.otlp_keep_alive_s
+    assert _Server.configs[0].timeout_keep_alive == keep_alive
+    assert keep_alive > 90
 
 
 def test_without_the_converter_start_up_logs_it_and_the_receiver_is_503(

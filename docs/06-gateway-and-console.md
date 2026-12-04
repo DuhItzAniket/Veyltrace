@@ -356,6 +356,7 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | runs root | `runs/` | path | 02 §4.1; read from `config/core.yaml` `paths.runs`, not a gateway key, so the gateway reads the root `run_case` writes (X-04) |
 | `live.enabled` | `false` | bool | only on the demo laptop |
 | `live.otlp_host` / `live.otlp_port` | `127.0.0.1` / 4319 | — | a priori; not the Collector's own 4318 |
+| `live.otlp_keep_alive_s` | 120 | s | a priori: above the Collector's 90 s idle-connection timeout, so the Collector closes an idle connection first; uvicorn's 5 s default made it log `EOF` and retry now and then (v1.0.1 live re-test, #685) |
 | `live.max_body_mb` | 16 | MiB | a priori |
 | `live.buffer_minutes` | 30 | min | 02 §5.1 windows + margin |
 | `live.buffer_max_mb` | 512 | MiB | a priori (*estimate*); Arrow bytes, not RSS; a batch over the cap is refused |

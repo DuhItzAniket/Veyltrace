@@ -100,6 +100,7 @@ def test_no_runtime_module_imports_the_test_stub() -> None:
     [
         ("otlp_port", 0),
         ("otlp_host", ""),
+        ("otlp_keep_alive_s", 0),
         ("max_body_mb", 0),
         ("buffer_max_mb", "512"),
         ("future_tolerance_s", 0),
