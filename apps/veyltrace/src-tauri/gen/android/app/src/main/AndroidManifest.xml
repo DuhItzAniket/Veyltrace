@@ -8,6 +8,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- ML Kit's usage-log uploader (com.google.android.datatransport, through the scanner plugin)
+         would send logs to Google. Lead decision for #685: nothing goes to Google by default. So
+         its upload backend, its job scheduler and alarm receiver, and the network-state permission
+         only it uses, are removed from the merged manifest; ML Kit then drops its logs. Check a
+         build with `aapt dump xmltree <apk> AndroidManifest.xml | grep datatransport`. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <!-- The scanner plugin declares the camera as required; a phone without one can still pair by
          typing the code. tools:replace is needed: a plain re-declaration loses to the plugin's in the
          manifest merge (seen in the 4 Dec 2026 build, #685). -->
@@ -39,6 +45,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:node="remove" />
 
         <service
             android:name=".WatchService"

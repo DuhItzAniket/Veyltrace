@@ -97,6 +97,12 @@ rust {
 }
 
 dependencies {
+    // #685: the scanner plugin uses ML Kit's *unbundled* barcode model, which Google Play services
+    // downloads at first use. The bundled artifact puts the model and its native decoder in the APK
+    // instead, so scanning never asks Google for anything; it also lifts the API library to 18.3.1.
+    // ML Kit's usage-log uploader is removed in AndroidManifest.xml. Lead decision: the APK sends
+    // nothing to Google by default (docs/01 NFR-6; ADR 20261204-ak-connections-and-security).
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
