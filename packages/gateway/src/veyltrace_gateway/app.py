@@ -3,10 +3,12 @@ routes of finished runs (X-04, `veyltrace_gateway.runs`), the built console on t
 the request guards of 06 §3.6.
 
 The gateway holds no analysis logic (package rule 1). Health is computed once, when the app is
-created, from config and the code commit; only `ai.reachable` (and so `status`) and
+created, from config and the code commit; only `ai.reachable` (and so `status` and `reason`) and
 `live.receiving` change, from the LLM runtime probe's cached answer (`veyltrace_gateway.probe`,
-refreshed in a background thread) and the live buffer. A request handler never calls an LLM,
-waits on the network or starts a run.
+refreshed in a background thread) and the live buffer. An unreachable runtime degrades `status`
+only when the configured defaults need the model (`ai_needed`, #685): with AI off it is a
+`reason`, not a degraded gateway. A request handler never calls an LLM, waits on the network or
+starts a run.
 
 Middleware, outermost first: the Host-header allowlist (loopback binds only), the Origin guard
 (state-changing requests from another site), the console's static files, CORS, then the bearer
@@ -51,6 +53,7 @@ __all__ = [
     "ERRORS",
     "HEALTH_PATH",
     "add_guards",
+    "ai_needed",
     "build_health",
     "console_dist_path",
     "cors_allowed",
@@ -84,16 +87,43 @@ def build_health(settings: GatewaySettings, llm: Mapping[str, Any], commit: str)
         status="ok",
         version=__version__,
         code_commit=commit,
+        reason=None,
         ai=HealthAI(default_mode=settings.default_ai_mode, provider=provider, model=name, reachable=None),
         live=HealthLive(enabled=settings.live_enabled, receiving=False),
     )
 
 
-def health_now(health: Health, reachable: bool | None, receiving: bool) -> Health:
-    """`health` with the probe's answer and the live buffer's state; unreachable is `degraded`."""
+def ai_needed(settings: GatewaySettings) -> bool:
+    """Whether the configured defaults call the model: AI on by default (`jobs.default_ai_mode` is
+    not `off`), or a live receiver whose snapshots also queue a `record` run (`live.ai_modes`)."""
+    live_record = settings.live_enabled and "record" in settings.live.ai_modes
+    return settings.default_ai_mode != "off" or live_record
+
+
+def _reason(health: Health, settings: GatewaySettings) -> str:
+    """One plain sentence on an unreachable model runtime, and on what it means here."""
+    runtime = f"its model runtime ({health.ai.provider}) does not answer"
+    if settings.default_ai_mode != "off":
+        return (
+            f"AI is on by default (jobs.default_ai_mode: {settings.default_ai_mode}), but {runtime}; "
+            "AI-off runs and replays still work."
+        )
+    if ai_needed(settings):
+        return (
+            f"Live diagnoses include an AI run (live.ai_modes: record), but {runtime}; AI-off runs "
+            "and replays still work."
+        )
+    return f"AI is off; {runtime}, which only AI record runs need."
+
+
+def health_now(health: Health, reachable: bool | None, receiving: bool, settings: GatewaySettings) -> Health:
+    """`health` with the probe's answer and the live buffer's state. An unreachable runtime is
+    `degraded` only when `ai_needed(settings)`; it always sets `reason`."""
+    unreachable = reachable is False
     return health.model_copy(
         update={
-            "status": "degraded" if reachable is False else "ok",
+            "status": "degraded" if unreachable and ai_needed(settings) else "ok",
+            "reason": _reason(health, settings) if unreachable else None,
             "ai": health.ai.model_copy(update={"reachable": reachable}),
             "live": health.live.model_copy(update={"receiving": receiving}),
         }
@@ -223,7 +253,7 @@ def create_app(
     @app.get(HEALTH_PATH, response_model=Health)
     def get_health() -> Health:
         receiving = live is not None and live.receiving(resolved.live.receiving_s)
-        return health_now(health, probe.reachable() if probe is not None else None, receiving)
+        return health_now(health, probe.reachable() if probe is not None else None, receiving, resolved)
 
     app.include_router(case_router(resolved, root), prefix=API_PREFIX, responses=ERRORS)
     app.include_router(submit_router(resolved, root, runner), prefix=API_PREFIX, responses=ERRORS)

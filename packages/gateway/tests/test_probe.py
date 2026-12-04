@@ -1,4 +1,5 @@
-"""Health's LLM runtime probe (06 §3.2, §7; C-16): cached, in the background, never blocking."""
+"""Health's LLM runtime probe (06 §3.2, §7; C-16): cached, in the background, never blocking; and the
+`degraded` rule (#685): only when the configured defaults need the model."""
 
 from __future__ import annotations
 
@@ -6,12 +7,16 @@ import asyncio
 import json
 import threading
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Literal
+
+import pytest
 
 from veyltrace_core.config import load_section_file
 from veyltrace_core.testing import repo_root
-from veyltrace_gateway.app import create_app
+from veyltrace_gateway.app import ai_needed, create_app
 from veyltrace_gateway.probe import ProviderProbe
+from veyltrace_gateway.settings import load_settings
 from veyltrace_llm.guard import Endpoint
 from veyltrace_llm.transport import HttpResponse, TransportError
 
@@ -116,16 +121,57 @@ def _health(app: Any) -> dict[str, Any]:
     return json.loads(b"".join(m.get("body", b"") for m in sent[1:]))
 
 
-def test_health_reports_the_probe_and_degrades_when_unreachable() -> None:
+def _settings(mode: str = "off", live: bool = False, modes: tuple[str, ...] = ("off", "record")) -> Any:
+    loaded = load_settings(CONFIG)
+    return replace(
+        loaded,
+        default_ai_mode=mode,
+        live_enabled=live,
+        live=replace(loaded.live, ai_modes=modes),
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "live", "modes", "needed"),
+    [
+        ("off", False, ("off", "record"), False),  # the shipped default: live off, AI off
+        ("off", True, ("off",), False),
+        ("off", True, ("off", "record"), True),
+        ("record", False, ("off",), True),
+        ("replay", False, ("off", "record"), True),  # #685: "not off"
+    ],
+)
+def test_ai_is_needed_only_when_the_defaults_call_the_model(
+    mode: str, live: bool, modes: tuple[str, ...], needed: bool
+) -> None:
+    assert ai_needed(_settings(mode, live, modes)) is needed
+
+
+def test_health_degrades_only_when_the_ai_is_needed() -> None:
+    """#685 W-02/D5: with AI off an unreachable runtime is a reason, not a degraded gateway."""
     transport = FakeTransport(status=None)
     probe = ProviderProbe(LLM, timeout_s=2, ttl_s=30, transport=transport)
-    app = create_app(config_dir=CONFIG, probe=probe)
+    app = create_app(config_dir=CONFIG, probe=probe)  # AI off, live off
     first = _health(app)
-    assert (first["status"], first["ai"]["reachable"]) == ("ok", None)
+    assert (first["status"], first["ai"]["reachable"], first["reason"]) == ("ok", None, None)
     probe.join(WAIT_S)
     second = _health(app)
-    assert (second["status"], second["ai"]["reachable"]) == ("degraded", False)
+    assert (second["status"], second["ai"]["reachable"]) == ("ok", False)
+    runtime = f"its model runtime ({LLM['provider']}) does not answer"
+    assert second["reason"] == f"AI is off; {runtime}, which only AI record runs need."
     transport.status = 200
     assert probe.check() is True
     third = _health(app)
-    assert (third["status"], third["ai"]["reachable"]) == ("ok", True)
+    assert (third["status"], third["ai"]["reachable"], third["reason"]) == ("ok", True, None)
+
+
+@pytest.mark.parametrize(
+    ("mode", "live", "says"),
+    [("record", False, "jobs.default_ai_mode: record"), ("off", True, "live.ai_modes: record")],
+)
+def test_health_is_degraded_when_needed_ai_is_unreachable(mode: str, live: bool, says: str) -> None:
+    probe = ProviderProbe(LLM, timeout_s=2, ttl_s=30, transport=FakeTransport(status=None))
+    assert probe.check() is False
+    health = _health(create_app(_settings(mode, live), config_dir=CONFIG, probe=probe))
+    assert (health["status"], health["ai"]["reachable"]) == ("degraded", False)
+    assert says in health["reason"] and health["reason"].endswith("AI-off runs and replays still work.")
