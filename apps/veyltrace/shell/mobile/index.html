@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Veyltrace</title>
+    <link rel="stylesheet" href="shell.css" />
+    <link rel="stylesheet" href="mobile.css" />
+    <script type="module" src="mobile.js"></script>
+  </head>
+  <!-- The phone app's stand-in Connection screen (apps/veyltrace/README.md). It is bundled only
+       while the console build has no Connection screen of its own; scripts/mobile_web.mjs decides. -->
+  <body data-page="connect">
+    <main class="connect">
+      <div class="brand"><img src="mark.svg" alt="" /><b>Veyltrace</b></div>
+      <p class="muted">
+        This phone has no engine. Connect it to a Veyltrace engine on a computer: on that computer,
+        choose Engine &gt; Pair a phone… in the desktop app, or run
+        <span class="mono">python -m veyltrace_gateway pair</span>.
+      </p>
+
+      <form id="connect" novalidate>
+        <label for="pairing">Pairing code <span class="muted">(optional)</span></label>
+        <textarea id="pairing" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
+          placeholder='{"token":"…","url":"http://192.168.1.20:8765","veyltrace_pair":1}'></textarea>
+        <p class="hint muted">Scan the QR code with the camera app, copy its text and paste it here. It fills in both fields.</p>
+
+        <label for="origin">Engine address</label>
+        <input id="origin" type="url" inputmode="url" autocomplete="url" autocapitalize="off"
+          spellcheck="false" placeholder="http://192.168.1.20:8765" required />
+
+        <label for="token">Token</label>
+        <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
+          placeholder="Leave empty if the engine needs none" />
+
+        <div class="actions">
+          <button id="go" class="primary" type="submit">Connect</button>
+          <button id="forget" type="button">Forget</button>
+        </div>
+      </form>
+
+      <div id="status" class="status-line" role="status" aria-live="polite"></div>
+
+      <p class="note muted">
+        Plain <span class="mono">http://</span> sends the token unencrypted. Use it only on a network you
+        trust. Elsewhere, use an <span class="mono">https://</span> address (the engine's TLS keys,
+        <span class="mono">tailscale serve</span> or a reverse proxy).
+      </p>
+    </main>
+  </body>
+</html>

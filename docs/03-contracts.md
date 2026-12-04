@@ -1,6 +1,6 @@
 # 03 · Data contracts
 
-> **Status:** v1.0 (frozen at tag `contracts-1.0`, [ADR](adr/20261116-ak-contracts-1-0-freeze.md); changes only as in §1 "After M1") · **Owner:** lead (file), producer lane (semantics) · **Last updated:** 2026-11-22 (#440: bench_replay, bench_replay_summary 1.0)
+> **Status:** v1.0 (frozen at tag `contracts-1.0`, [ADR](adr/20261116-ak-contracts-1-0-freeze.md); changes only as in §1 "After M1") · **Owner:** lead (file), producer lane (semantics) · **Last updated:** 2026-12-04 (#685: §14 `Health` gains `reason?` and the `degraded` rule; no artifact contract shape changed)
 > Master spec: [02-architecture](02-architecture.md). This doc is the field-level truth for every artifact that crosses a package boundary. If a field is not here, no engine may rely on it.
 
 ## 1. How contracts work
@@ -28,7 +28,7 @@ Catalog (producer → consumers):
 | Contract | Kind | Producer | Consumers |
 |---|---|---|---|
 | `case_manifest` | JSON | Infralume | all engines, core |
-| `alert` | JSON | core (alert step) | all engines from Signalyth on |
+| `alert` | JSON | core (alert step) | Signalyth, Anomara, Causalith, FaultLoom, Causivra (Causync, Causatrix, Causentra and Relentra do not read it) |
 | `telemetry.metrics` / `.logs` / `.spans` / `.events` | Parquet | Infralume | core alert step (`detect_alert`), Signalyth, Causync, Causalith |
 | `signal_cube.series` / `.edges` / `.templates` / `.critical_path` | Parquet | Signalyth | Anomara, Causalith, FaultLoom, Relentra tools |
 | `anomalies` | Parquet | Anomara | Causync, Causalith, FaultLoom, Relentra tools |
@@ -406,8 +406,8 @@ Parameter types follow FaultLoom's `Param` ([engines/06 §3.5](engines/06-faultl
 | Field | Type | Notes |
 |---|---|---|
 | `schema_version`, `case_id` | str | `schema_version` is `1.1.x` (`proposals[].rank` in 1.1.0, CCR #409) |
-| `status` | str | `complete \| budget_exhausted \| failed \| skipped` |
-| `mode` | str | `brief \| investigate \| external` (`external`: hypotheses submitted through the MCP `verify_hypothesis` tool, [06](06-gateway-and-console.md)) |
+| `status` | str | `complete \| budget_exhausted \| failed \| skipped` (`skipped`: no LLM call, because the slate is empty or `relentra.enabled` is false; since v1.0.0 (#679) `mode = investigate` runs the investigator instead of skipping, [08 §3.1](engines/08-relentra.md) step 4) |
+| `mode` | str | `brief \| investigate \| external` (`external`: hypotheses not produced by Relentra. The MCP `verify_hypothesis` tool writes them into a derived run `runs/<dataset>/<case_id>/<run_id>-x<12 hex>/` ([06 §4](06-gateway-and-console.md#4-mcp-server)), and bench writes them for planted proposals) |
 | `model`? | {`provider`, `name`, `gguf_sha256`?, `params`: {`temperature`, `seed`, `top_k`?, `top_p`?, `presence_penalty`?, `thinking`?: bool, `max_tokens`}} | null for `mode = external` and for `status = skipped`; `provider` ∈ `ollama \| llamacpp \| openai_compat \| fake`; `seed` is an integer in [0, 2³¹ − 1) |
 | `budget_used` | {`turns`, `tokens_in`, `tokens_out`, `wall_ms`} | `wall_ms` is a float; it comes from the cassette in replay, so replays match |
 | `proposals` | [ {`proposal_id`, `hypothesis`: {`service`, `component`?, `fault_class`, `indicator`?}, `claims`: [ {`claim_id`, `predicate`, `args`, `cites`: [str]} ], `requested_trials`: [`T1`…`T10`], `rationale`: str ≤ 280 chars, `rank`?: int ≥ 1} ] | `proposal_id` matches `^P[0-9a-f]{8}$` (preimage in [engines/08 §2.2](engines/08-relentra.md)); `claim_id` = `<proposal_id>-<i>`; `requested_trials` unique, at most 4, sorted by trial number (T1 < T2 < … < T10); `rationale` ≤ 280 Unicode code points, display-only and never read by code; `rank` is the 1-based position of the hypothesis in the model's validated reply after drops (before the [engines/08 §3.6](engines/08-relentra.md) merge; a merged proposal keeps the smallest rank of its members, and after the `budget.max_hypotheses` cap the kept proposals are renumbered 1..k in rank order), the submission order for `mode = external`, and null when the order is unknown (a 1.0 file); the non-null ranks of one file are exactly 1..k (writer check). `rank` never changes the canonical order, `proposal_id` or `claim_id`, and Causentra never reads it; bench `agent_only` ranks by it ([04 §4](04-evaluation-protocol.md)) |
@@ -530,7 +530,7 @@ The fully resolved configuration of the run, so replay never depends on the repo
 | Field | Type | Notes |
 |---|---|---|
 | `schema_version` | str | `"1.0.0"` |
-| `sections` | {section: object} | one entry per config file, keyed by file stem (`core`, the ten engines, `llm`), each the section body after overrides. Every `paths` and `fetch` subtree is left out, and `config/gateway.yaml` never enters the lock. `ai.mode` is a run parameter, not a config key, so it is not in the lock. Path-valued keys are stored unexpanded, as POSIX paths relative to a named root (never absolute, never with backslashes) |
+| `sections` | {section: object} | one entry per config file, keyed by file stem (`core`, the ten engines, `llm`), each the section body after overrides. For a run of dataset `live`, the live profile `config/profiles/live/<section>.yaml` is merged in before the overrides, and `core.profile` is `"live"`; no other run has a `core.profile` key (ADR [live-profile](adr/20261204-ak-live-profile.md)). The `paths` subtree of `core`, the `signing` subtree of `causivra` and every `fetch` subtree are left out, and `config/gateway.yaml` never enters the lock. `ai.mode` is a run parameter, not a config key, so it is not in the lock. Path-valued keys are stored unexpanded, as POSIX paths relative to a named root (never absolute, never with backslashes) |
 | `calibration`? | {`family_id`, `sha256`, `content`} | the calibration file selected for this run: its `family_id` (§12.1), its SHA-256 (the same value as `run_manifest.calibration_sha256`) and its content (a `calibration` object, §12.1); null when the run is uncalibrated |
 
 ---
@@ -652,4 +652,15 @@ Both tiers hold `n` (the tier's rows), `k`, `k_verdict` (rows whose `verdict_has
 
 ## 14. API types (gateway)
 
-The gateway's FastAPI app is the source for HTTP types: `run_request`, `run_status`, `case_summary`, `replay_report`, `live_status` and the response wrappers listed in [06-gateway-and-console](06-gateway-and-console.md). Its OpenAPI document is exported to `packages/gateway/openapi.json` by the gateway (Explain lane, so no cross-lane edit is needed), and `scripts/gen_contracts.py` (lead) reads it and generates TypeScript types into `contracts/generated/ts/api/`. Run artifacts inside API responses reuse the schemas above; the API never redefines them. API types follow the same change process (§1) after M1.
+The gateway's FastAPI app is the source for HTTP types: `run_request`, `run_status`, `case_summary`, `replay_report`, `live_status` and the response wrappers listed in [06-gateway-and-console](06-gateway-and-console.md). Its OpenAPI document is exported to `packages/gateway/openapi.json` by the gateway (Explain lane, so no cross-lane edit is needed), and `scripts/gen_contracts.py` (lead) reads it and generates TypeScript types into `contracts/generated/ts/api/`. Run artifacts inside API responses reuse the schemas above; the API never redefines them. API types follow the same change process (§1) after M1. The generated module also carries `export interface paths`, every route in the layout `openapi-fetch` reads ([06 §3.5](06-gateway-and-console.md#35-openapi--typescript-types)). The MCP server's tool results are not HTTP types: they are Pydantic models in `veyltrace_gateway.mcp.models`, published as each tool's MCP `outputSchema`, and they reuse the contract types above for every verdict field ([06 §4](06-gateway-and-console.md#4-mcp-server)).
+
+| API type | Fields | Route ([06 §3.2](06-gateway-and-console.md#32-routes)) |
+|---|---|---|
+| `Health` | `status` (`ok` \| `degraded`), `version`, `code_commit`, `reason?` (#685: one plain sentence while the model runtime does not answer), `ai: HealthAI {default_mode, provider, model, reachable: bool \| null}`, `live: HealthLive {enabled, receiving}` | `GET /health`; `degraded` exactly when `reachable` is `false` and the configured defaults need the model: `jobs.default_ai_mode` is `record`, or `live.enabled` with `record` in `live.ai_modes` (AI `replay` reads cassettes and never calls it) |
+| `RunRequest` | `dataset`, `case_id`, `ai_mode` | `POST /runs` body |
+| `RunStatus` | `run_id`, `dataset`, `case_id`, `ai_mode`, `state`, `step`, `step_name`, `error` | `POST /runs` (200 and 202), `GET /runs`, `GET /runs/{run_id}` |
+| `LiveStatus` | `receiving`, `seconds_since_last_batch`, `rows`, `bytes`, `oldest_ns`, `newest_ns`, `requests`, `dropped`, `scrub`, `snapshots`, `run_ids`, `watcher: LiveWatcher {state (off \| watching \| settling), interval_s, cooldown_s, settle_s, last_alert_ns, pending_trigger_ns, alerts, checks, last_check_ms, last_error}` | `GET /live/status` ([06 §3.4](06-gateway-and-console.md#34-live-buffer-snapshot-alert-watcher-diagnose-now)) |
+| `LiveSeries` | `bucket_s`, `entry_services`, `series: [LiveSeriesLine {service, signal (latency \| errors \| span_rate), sli, unit, t_ns, value}]` | `GET /live/series`; display only |
+| `ReplayReport` | `run_id`, `state`, `exit_code`, `meaning`, `error`, `checks: [ReplayCheck {id, ok, detail}]`, `env_drift: [str]`, `first_divergence`, `verdict_hash` / `card_hash` / `agent_trace_head: ReplayHash {expected, actual} \| null`, `card_diff: ReplayCardDiff {narrative: [str], deterministic: [str]} \| null` | `POST` / `GET /runs/{run_id}/replay`; the detail fields come from Causivra's report ([10 §3.9](engines/10-causivra.md#39-replay)), `card_diff` from the gateway's card comparison |
+| (route only) | `GET /runs/{run_id}/config-lock` returns the run's `config.lock.json` (§12.2) unchanged, for display | adds a route, not a type |
+| (route only) | `GET /live/events` streams `alert_fired`, `snapshot_written` and `run_progress` events as `text/event-stream` with increasing ids, resumable with `Last-Event-ID` ([06 §3.4](06-gateway-and-console.md#34-live-buffer-snapshot-alert-watcher-diagnose-now)) | adds a route, not a type |

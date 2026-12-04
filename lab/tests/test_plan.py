@@ -36,7 +36,68 @@ def test_defaults_and_duration_override() -> None:
         _plan(extra=1),
         _plan(durations_s={"baseline": 0}),
         _plan(durations_s={"nap": 5}),
-        _plan(entries=[{"fault": "F01", "target": "frontend", "decoy": True}]),
+        _plan(entries=[{"fault": "F01", "target": "frontend", "decoy": {"target": "frontend"}}]),
+        _plan(entries=[{"fault": "F01", "target": "frontend", "decoy": {"offset_s": 121}}]),
+        _plan(entries=[{"fault": "F01", "target": "frontend", "decoy": "yes"}]),
+        _plan(entries=[{"fault": "F01", "target": "frontend", "noise": True, "users": 30}]),
+        _plan(entries=[{"fault": "F01", "target": "frontend", "noise": True}], durations_s={"baseline": 120}),
+        _plan(entries=[{"fault": "F11", "target": "frontend", "variant": "colour"}]),
+        _plan(entries=[{"fault": "F11", "target": "frontend", "variant": "target-port", "severity": "L2"}]),
+        _plan(entries=[{"fault": "F01", "target": "frontend", "roots": []}]),
+        _plan(entries=[{"fault": "F15", "roots": [{"fault": "F01", "target": "frontend"}]}]),
+        _plan(
+            entries=[
+                {
+                    "fault": "F15",
+                    "roots": [{"fault": "F01", "target": "frontend"}, {"fault": "F04", "target": "frontend"}],
+                }
+            ]
+        ),
+        _plan(
+            entries=[
+                {
+                    "fault": "F15",
+                    "roots": [
+                        {"fault": "F01", "target": "frontend"},
+                        {"fault": "F06", "target": "cartservice"},
+                    ],
+                }
+            ]
+        ),
+        _plan(
+            entries=[
+                {
+                    "fault": "F15",
+                    "roots": [
+                        {"fault": "F01", "target": "frontend", "offset_s": 5},
+                        {"fault": "F04", "target": "cartservice"},
+                    ],
+                }
+            ]
+        ),
+        _plan(
+            entries=[
+                {
+                    "fault": "F15",
+                    "roots": [
+                        {"fault": "F01", "target": "frontend"},
+                        {"fault": "F04", "target": "cartservice", "offset_s": 600},
+                    ],
+                }
+            ]
+        ),
+        _plan(
+            entries=[
+                {
+                    "fault": "F15",
+                    "target": "frontend",
+                    "roots": [
+                        {"fault": "F01", "target": "frontend"},
+                        {"fault": "F04", "target": "cartservice"},
+                    ],
+                }
+            ]
+        ),
         _plan(entries=[{"fault": "F01", "target": "loadgenerator"}]),
         _plan(entries=[{"fault": "F01", "target": "frontend", "colour": "red"}]),
     ],

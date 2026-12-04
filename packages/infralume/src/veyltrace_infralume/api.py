@@ -1,10 +1,11 @@
 """Engine entry point of Infralume (registered as `veyltrace.engines:infralume`; 01 §3.1).
 
 Pipeline step 0: resolve the case through its dataset adapter, convert it (through the cache when
-the adapter allows), then materialise it into the run directory: drop the sources named in
-`sources.drop` (dropped and absent sources look the same: zero rows, `false`), merge the events
-overlay named by `events.overlay_path`, blank the hint under the detected protocol, and write
-`case_manifest` and the four telemetry tables over the full available span. Core's alert step
+the adapter allows and the run does not bypass it), then materialise it into the run directory:
+drop the sources named in `sources.drop` (dropped and absent sources look the same: zero rows,
+`false`), merge the events overlay named by `events.overlay_path`, blank the hint under the
+detected protocol, and write `case_manifest` and the four telemetry tables over the full available
+span. Core's alert step
 reads the hint and chooses the windows; Infralume never reads `alert.shift_s`. Never imports the
 fetcher (the network exemption is `veyltrace_infralume.fetch`).
 """
@@ -116,9 +117,9 @@ def run(ctx: RunContext) -> EngineResult:
         raise ContractValidationError(
             "case_manifest", f"{adapter.name} resolved {ctx.case_id} to {ref.case_id}"
         )
-    case = (
+    case = (  # replay --full sets convert_cache False to re-read and re-hash the raw files (10 §3.9)
         convert_cached(adapter, ref, ctx.config, root)
-        if adapter.cacheable
+        if adapter.cacheable and ctx.convert_cache
         else adapter.convert(ref, ctx.config)
     )
     rel = ""

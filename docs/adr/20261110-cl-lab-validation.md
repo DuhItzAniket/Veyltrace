@@ -1,6 +1,6 @@
 # Lab validation floors, F14 reference time and the collection grid
 
-- **Status:** Proposed
+- **Status:** Accepted (lead, 29 Nov 2026, #679: the code in `lab/` matches the decision)
 - **Date:** 2026-11-10
 - **Author:** C Lakshanaa (cl)
 - **Deciders:** the lead

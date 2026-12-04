@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vt_bg">#FF0E1110</color>
+    <color name="vt_text">#FFE7ECEA</color>
+    <color name="vt_brand">#FF2CD36B</color>
+    <color name="vt_brand_strong">#FF2CD36B</color>
+</resources>

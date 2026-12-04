@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veyltrace-anomara"
-version = "0.1.0"
+version = "1.0.1"
 description = "Veyltrace engine 3 (Anomara): anomalies and incident onsets."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -18,6 +18,16 @@ dependencies = [
     "pyarrow>=17",
 ]
 
+[project.optional-dependencies]
+# 03-anomara §3.9 (O-10): the TSFM residual scorer, off by default and never installed by
+# `uv sync --all-packages` or CI. Install with `uv sync --all-packages --extra tsfm`. torch and
+# chronos (which imports transformers) are imported only inside veyltrace_anomara.tsfm model
+# loaders, when tsfm.enabled is true (AGENTS §4.3 exemption; 02 §9).
+tsfm = [
+    "chronos-forecasting>=1.5",  # Chronos-Bolt (Apache-2.0); BaseChronosPipeline.predict_quantiles
+    "torch>=2.2",
+]
+
 # Engine entry point (AGENTS §5): the pipeline resolves engines by this name, never by import path.
 [project.entry-points."veyltrace.engines"]
 anomara = "veyltrace_anomara.api:run"
@@ -25,6 +35,11 @@ anomara = "veyltrace_anomara.api:run"
 # Core's alert step calls this under the detected-alert protocol (D-2; 03-anomara §3.8).
 [project.entry-points."veyltrace.alert_detectors"]
 default = "veyltrace_anomara.alert:detect_alert"
+
+# TSFM models of the optional plugin (03-anomara §3.9): tsfm.model name -> TsfmModel. The engine
+# resolves `veyltrace_anomara.tsfm.<name with _ for ->`, as Causatrix resolves its rankers.
+[project.entry-points."veyltrace.tsfm_models"]
+chronos-bolt-tiny = "veyltrace_anomara.tsfm.chronos_bolt_tiny:MODEL"
 
 [tool.uv.sources]
 veyltrace-core = { workspace = true }
@@ -38,4 +53,6 @@ packages = ["src/veyltrace_anomara"]
 # (M0 lead decision 2026-11-06). The lead's global deny-list always wins; the owning lane fills it.
 [tool.veyltrace.isolation]
 # 03-anomara §5 allowed imports; veyltrace_causalith only through its pure `entry` module.
+# torch and chronos (the tsfm extra) are not listed: tests/test_isolation.py allows them only under
+# veyltrace_anomara.tsfm (TSFM_ALLOWED, 03-anomara §3.9).
 allow = ["numpy", "pyarrow", "veyltrace_causalith.entry"]

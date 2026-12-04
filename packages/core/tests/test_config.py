@@ -127,6 +127,52 @@ def test_environment_keys_stay_out_of_the_lock(cfg_dir: Path) -> None:
     assert fetch["mirror"] == "https://example.invalid/x" if probe_fetch else fetch
 
 
+def test_receipt_signing_is_environment(cfg_dir: Path) -> None:
+    """#679: causivra.signing (10 §4) changes no artefact, so it must not change the lock or run id;
+    a `signing` key elsewhere is an ordinary lock key. Overrides reach it like any other key."""
+    plain = resolve(cfg_dir)
+    signed = resolve(cfg_dir, {"causivra.signing.enabled": True, "causivra.signing.public_key_path": "k.pub"})
+    assert signed.lock_bytes() == plain.lock_bytes()
+    assert "signing" not in json.loads(plain.lock_bytes())["sections"]["causivra"]
+    assert signed.environment["causivra.signing"] == {"enabled": True, "public_key_path": "k.pub"}
+    rebuilt = ResolvedConfig.from_lock_bytes(signed.lock_bytes())
+    assert "causivra.signing" not in rebuilt.environment  # replay never sees the recorder's settings
+    append_yaml(cfg_dir, "relentra", "signing:\n  enabled: true\n")
+    assert json.loads(resolve(cfg_dir).lock_bytes())["sections"]["relentra"]["signing"] == {"enabled": True}
+
+
+def test_relentra_investigate_keys_enter_the_lock_only_in_investigate_mode(cfg_dir: Path) -> None:
+    """Final review of #679: the investigate-only keys must not move config_sha256 (and every run id)
+    of a default brief run away from results-v1; an investigate run locks every key it reads."""
+    brief = resolve(cfg_dir)
+    assert "investigate" not in json.loads(brief.lock_bytes())["sections"]["relentra"]
+    assert "relentra.investigate" in brief.environment
+    tuned = resolve(cfg_dir, {"relentra.investigate.budget.max_turns": 3})
+    assert tuned.lock_bytes() == brief.lock_bytes()
+    investigate = resolve(cfg_dir, {"relentra.mode": "investigate"})
+    locked = json.loads(investigate.lock_bytes())["sections"]["relentra"]["investigate"]
+    assert locked["budget"]["max_turns"] == 12
+    assert "relentra.investigate" not in investigate.environment
+    rebuilt = ResolvedConfig.from_lock_bytes(investigate.lock_bytes())
+    assert rebuilt.sections["relentra"]["investigate"]["max_tool_calls_per_hypothesis"] == 3
+    # brief again after an investigate config: the subtree leaves the lock, the override survives
+    back = tuned.with_overrides({"relentra.mode": "investigate"}).with_overrides({"relentra.mode": "brief"})
+    assert back.lock_bytes() == brief.lock_bytes()
+    assert back.environment["relentra.investigate"]["budget"]["max_turns"] == 3
+    sections = {name: dict(body) for name, body in json.loads(investigate.lock_bytes())["sections"].items()}
+    sections["relentra"]["mode"] = "brief"
+    with pytest.raises(ConfigError, match=r"relentra\.investigate enters the lock only"):
+        ResolvedConfig(sections=sections)
+
+
+def test_contract_example_lock_rebuilds() -> None:
+    """#679 review: contracts/examples/config_lock.example.json must stay a lock from_lock accepts
+    (it once carried a dormant causivra.signing subtree that the environment rule now rejects)."""
+    example = json.loads((REPO / "contracts" / "examples" / "config_lock.example.json").read_bytes())
+    rebuilt = ResolvedConfig.from_lock_bytes(canonical_json(example) + b"\n")
+    assert "signing" not in rebuilt.sections["causivra"]
+
+
 def test_config_dir_location_never_enters_the_lock(cfg_dir: Path, tmp_path: Path) -> None:
     other = tmp_path / "elsewhere" / "config"
     shutil.copytree(cfg_dir, other)

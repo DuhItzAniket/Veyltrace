@@ -14,6 +14,10 @@ grid:
   # 02-signalyth §3.1 buckets.traces_s = buckets.logs_s = 10 s). Also the step of a metric series
   # with fewer than two points, whose step cannot be inferred from t_ns (03 §3.1).
   bucket_s: 10
+  # Two optional keys are left out here, so no benchmark run reads them and the lock is unchanged;
+  # the live profile sets them (config/profiles/live/anomara.yaml; 03-anomara §3.1 and §4, #685):
+  # min_metric_step_s, the floor of a metric's effective step in whole seconds (absent: 1 ns), and
+  # max_steps, the grid size over which a series is not scored (absent: no cap).
 
 robust_z:
   # 03-anomara §3.2: s_B = max(mad_factor * MAD, IQR / iqr_divisor, epsilon(family, unit), eta * |median|).
@@ -86,3 +90,15 @@ slo:
   latency_metric_pattern: "latency|duration|response_time"
   error_metric_pattern: "^error$|error|fail|5xx"
   counter_name_patterns: ["_total$", "_count$", "_sum$", "_bucket$"]
+
+# tsfm: the optional TSFM residual scorer (03-anomara §3.9; O-10). Off by default: this file has no
+# `tsfm` section, so no run reads it and the default outputs and config hash are unchanged. To run
+# the ablation arm, install the extra (`uv sync --all-packages --extra tsfm`), put the weights under
+# VEYLTRACE_DATA, and add this section to a copy of config/ (VEYLTRACE_CONFIG_DIR or config_dir);
+# an override cannot add it, because overrides may only name keys present in this file.
+# tsfm:
+#   enabled: true
+#   model: chronos-bolt-tiny        # Apache-2.0, 9M parameters (novel_building_blocks §Q1)
+#   weights_path: tsfm/chronos-bolt-tiny   # relative POSIX path under VEYLTRACE_DATA, never downloaded
+#   weights_sha256: <64 hex>        # uv run python -m veyltrace_anomara.tsfm.digest <folder>
+#   max_context: 512                # baseline grid points given to the model, a priori

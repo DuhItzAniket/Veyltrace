@@ -1,0 +1,65 @@
+Veyltrace
+Copyright 2026 Aniket Kumar, Annapurna S, C Lakshanaa
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE).
+It includes or redistributes the third-party material listed below. Each item keeps its own
+licence; where a licence requires its text to travel with the material, the file named here
+carries it.
+
+1. Vendored in this repository
+------------------------------
+
+lab/ob/upstream/kubernetes-manifests.yaml
+    Online Boutique (GoogleCloudPlatform/microservices-demo) v0.10.7 release manifest,
+    Copyright Google LLC, Apache License 2.0. Vendored unchanged with its licence header
+    (lab/ob/upstream/README.md); the lab's kustomize overlay changes it at deploy time only.
+
+lab/otel/upstream/
+    Files of the OpenTelemetry Demo (open-telemetry/opentelemetry-demo) at tag 3.1.0,
+    Copyright The OpenTelemetry Authors, Apache License 2.0. The licence is
+    lab/otel/upstream/LICENSE; the upstream .env file is saved as demo.env, and
+    lab/otel/pins.yaml lists every vendored file.
+
+The lab pulls container images (Online Boutique, the OpenTelemetry Demo, the OpenTelemetry
+Collector contrib, Chaos Mesh, kindest/node) by digest at run time; it does not redistribute them.
+
+2. Bundled into the console build (console/dist) and the apps
+-------------------------------------------------------------
+
+The console build bundles its npm dependencies (console/package.json, locked in
+console/pnpm-lock.yaml), among them:
+
+    Inter (@fontsource-variable/inter 5.3.0), Copyright 2016 The Inter Project Authors,
+        SIL Open Font License 1.1
+    React and React DOM 19.3.1, MIT
+    React Router 8.5.1, MIT
+    TanStack Query 5.107.1, MIT
+    Apache ECharts 6.1.0, Apache License 2.0, with ZRender 6.1.0 (BSD-3-Clause) and
+        tslib 2.3.0 (0BSD)
+    Cytoscape.js 3.34.4, MIT
+
+openapi-fetch 0.17.0 (MIT) is a declared dependency in console/package.json but is not
+imported by console/src, so it is not bundled into console/dist.
+
+Each package's licence file is in its folder under console/node_modules after
+`pnpm -C console install`.
+
+3. Bundled into the desktop apps (apps/veyltrace)
+-------------------------------------------------
+
+The desktop app embeds a Python runtime: python-build-standalone CPython 3.12 (Python Software
+Foundation License, with the notices of the libraries CPython links in its LICENSE.txt) and
+the locked wheels of every workspace package except veyltrace-bench (numpy, scipy, pyarrow,
+DuckDB, FastAPI and their dependencies). apps/veyltrace/scripts/build_runtime.py writes
+py/THIRD_PARTY_NOTICES.txt into each bundle: this repository's LICENSE, CPython's licence, and
+for every wheel its name, version, declared licence and each licence file it ships. The build
+fails if a wheel ships no licence file.
+
+The Tauri shell is compiled from Rust crates (apps/veyltrace/src-tauri/Cargo.lock). Their
+notices are not collected into the bundle yet.
+
+4. The VeylLab dataset
+----------------------
+
+lab/release.py writes a NOTICE and the checked third-party licences into each VeylLab release
+build. VeylLab is not published with v1.0.0.

@@ -1,0 +1,14 @@
+{
+  "build": {
+    "frontendDist": "../.mobile-web",
+    "beforeBuildCommand": "pnpm run console && pnpm run mobile-web"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Veyltrace"
+      }
+    ]
+  }
+}

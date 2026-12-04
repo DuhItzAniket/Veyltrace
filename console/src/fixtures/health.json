@@ -1,0 +1,1 @@
+{"status":"ok","version":"1.0.0","code_commit":"b3a368559dc277aa2f215fe20996d3141ea30aef+dirty.7c3aee6bcfe4","reason":null,"ai":{"default_mode":"off","provider":"ollama","model":"qwen3.5:9b","reachable":null},"live":{"enabled":false,"receiving":false}}

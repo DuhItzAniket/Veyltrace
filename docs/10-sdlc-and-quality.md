@@ -1,6 +1,6 @@
 # 10 · SDLC and quality
 
-> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-11-08
+> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-12-04
 > Goal: one way of moving work from an idea to a release, with quality gates a machine can check. Lanes, branching and PR rules are in [08](08-collaboration-and-git.md); tasks and dates in [07](07-roadmap.md); agent setup in [09](09-ai-agent-playbook.md). Where this doc and [02](02-architecture.md) disagree, 02 wins.
 > GitHub Free is enough for a team of three: issue forms, labels, milestones, one Projects board, a PR template with the Definition of Done, required CI checks, SemVer tags and towncrier release notes ([multi_agent_dev_and_sdlc §Q4][q4]).
 
@@ -13,8 +13,8 @@
 | Build | P1–P3 engine tasks | 4 Nov – 22 Nov | engines, bench, console, lab | M2 `v0.2.0`, M3 `v0.3.0` |
 | Verify | continuous (CI, Wednesday integration checks) | every PR, every Wednesday | green `main`, scorecard | every merge |
 | Evaluate | P4: R-16, R-17, L-04 | Mon 23 – Sun 29 Nov | experiment matrix, frozen tables, paper draft | M4, `v0.9.0` |
-| Release | L-05, L-06, L-07 | Mon 30 Nov – Tue 1 Dec | release notes, DOI, verified `REPRODUCE.md`, retrospective | M5, `v1.0.0` |
-| Maintain | after the month | December 2026 → | preprint, v1.1 scope | ADR from L-07 |
+| Release | L-05, L-06, L-07 | planned Mon 30 Nov – Tue 1 Dec; moved past 1 Dec on 29 Nov ([07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)) | release notes, DOI, verified `REPRODUCE.md`, retrospective | M5, `v1.0.0` |
+| Maintain | after the release | December 2026 → | preprint; the v1.1 scope was folded into v1.0.0 ([07 §9](07-roadmap.md#9-v100-scope-decided-sun-29-nov-2026)) | ADR from L-07 |
 
 Exit criteria for each milestone are in [07 §1](07-roadmap.md#1-phases-and-milestones). A milestone that slips by more than a day triggers the cut list ([07 §1.1](07-roadmap.md#11-cut-list-if-a-milestone-slips-by--1-day)).
 
@@ -117,6 +117,7 @@ Workflow: [.github/workflows/ci.yml](../.github/workflows/ci.yml). Runs on every
 | `isolation` | same | `uv run python scripts/check.py --isolation` | import ban (§4) |
 | `determinism` | same | `uv run python scripts/check.py --determinism --require-synth --ai-fake` | two runs per synth case, identical hashes; fails instead of skipping if the synth adapter is missing; FakeProvider record/replay arm. The real case (`--require-real-case`, which reads `VEYLTRACE_DATA`) is added after O-01 |
 | `contracts-in-sync` | same | `uv run python scripts/check.py --contracts-in-sync` | regenerate contracts; fail on any diff |
+| `tables` | same | `uv run veyltrace bench tables --check` | every committed table and figure regenerates byte-identically on Linux (REPRODUCE.md §1; the recording host is Windows, #664); not a required check |
 | `changelog` | PRs, workspace exists | `uv run python scripts/check.py --changelog --base origin/<base>` | a valid fragment for this PR |
 | `console` | `console/package.json` exists and `console/`, `contracts/` or `.github/workflows/` changed | `pnpm -C console install --frozen-lockfile` then `pnpm -C console check` | tsc, eslint, vitest |
 | `fixtures-stale` (not required) | as `lint`, but PRs and manual runs only (not pushes to `main`) | `uv run python scripts/check.py --fixtures-stale` | fixtures older than their `upstream.lock.json`. The lead fixes them with `check.py --update-golden --cascade` and the `cross-lane` label (lead decision 2026-11-06) |
@@ -143,6 +144,7 @@ CI and humans call the same script, so a green local run predicts a green CI run
 | `--fixtures-stale` | `tests/test_fixture_consistency.py` with its opt-in flag: fixtures built from stale upstreams | the non-required `fixtures-stale` job; `--tests` skips these tests |
 | `--update-golden` (with `--package` or `--cascade`) | regenerate that package's fixtures from the current code | never in CI (refused when `CI` is set) |
 | `--cascade` (with `--update-golden`) | regenerate every producer in pipeline order, from `--package` if given | the fix for a red `fixtures-stale`: lead only, `cross-lane` label |
+| `--anomara-drift` | `scripts/observe/anomara_drift.py`: Anomara's synth goldens regenerated in a temporary directory and compared with the committed ones; byte drift is reported, a float more than 1e-13 apart (relative) or any other difference fails (#256 item 3) | manual only (most useful on a machine other than the recording host); no CI job, no default run |
 
 Conventions: exit 0 = pass, 1 = check failed, 2 = usage error; one summary line per check (`OK lint`, `FAIL tests (3 failed)`), so the tail is easy to paste into a PR; stdlib plus workspace dev tools only.
 
@@ -201,6 +203,7 @@ Breaking changes before 1.0 are allowed but are named in the release notes under
 Weekly tags at the Sunday review; the full process (DOI, citation) at `v1.0.0` (L-05). Only the lead tags.
 
 1. **Freeze.** All PRs for the milestone merged or moved; `main` green; the Wednesday integration check done; milestone exit criteria checked.
+   - **Desktop apps**, for a release that ships them. No CI job builds or tests the Windows or Linux shell (Actions builds only the Mac and iOS apps, the user's decision in [apps/veyltrace/README.md](../apps/veyltrace/README.md#building-in-ci)), and the shell's tests catch the v1.0.0 engine-lifetime bug only on Linux. So on Linux (WSL2 works), at the release commit: `cargo clippy --all-targets -- -D warnings` and `cargo test` in `apps/veyltrace/src-tauri`, then `smoke_app.py` against the .deb and the AppImage built from that commit ([Checking a bundle](../apps/veyltrace/README.md#checking-a-bundle)); on Windows, the same cargo checks. v1.0.0 shipped a Linux app that lost its engine a second after it was ready, because nothing ran the shell on Linux (#685).
 2. **Release PR** on branch `lead/<issue>-release-v0.N.0`, title `chore(release): v0.N.0`:
 
    ```bash
@@ -271,7 +274,7 @@ Roadmap issues and milestones are created by `python scripts/create_issues.py --
 | M2 AI-off scored | Sun 15 Nov | `v0.2.0` |
 | M3 AI-on, live | Sun 22 Nov | `v0.3.0` |
 | M4 Results frozen | Sun 29 Nov | `v0.9.0` |
-| M5 v1.0.0 | Tue 1 Dec | `v1.0.0` |
+| M5 v1.0.0 | planned Tue 1 Dec; date set at release | `v1.0.0` |
 
 ### 9.4 Weekly metrics
 

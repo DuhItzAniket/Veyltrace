@@ -34,6 +34,7 @@ __all__ = [
     "COMMANDS",
     "ENGINES",
     "GROUPS",
+    "TSFM_MODELS",
     "EngineFn",
     "Plugin",
     "Preflight",
@@ -53,6 +54,8 @@ TRIALS = "veyltrace.trials"
 PREDICATES = "veyltrace.predicates"
 ALERT_DETECTORS = "veyltrace.alert_detectors"
 COMMANDS = "veyltrace.commands"
+#: Anomara's optional TSFM models (03-anomara §3.9), resolved by the engine by module name.
+TSFM_MODELS = "veyltrace.tsfm_models"
 #: Every entry-point group Veyltrace defines (core_api_spec §9).
 GROUPS: tuple[str, ...] = (
     ENGINES,
@@ -63,6 +66,7 @@ GROUPS: tuple[str, ...] = (
     PREDICATES,
     ALERT_DETECTORS,
     COMMANDS,
+    TSFM_MODELS,
 )
 #: The one alert detector the detected protocol uses (D-2; Anomara declares it in O-04).
 ALERT_DETECTOR_NAME = "default"

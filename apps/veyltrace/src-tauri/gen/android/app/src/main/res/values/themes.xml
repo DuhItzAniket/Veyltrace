@@ -1,0 +1,10 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The window paints the page background before the webview's first frame, so there is no
+         white flash in dark mode; colours follow the system (values-night/colors.xml). -->
+    <style name="Theme.veyltrace_app" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/vt_brand_strong</item>
+        <item name="colorAccent">@color/vt_brand</item>
+        <item name="android:windowBackground">@color/vt_bg</item>
+        <item name="android:colorBackground">@color/vt_bg</item>
+    </style>
+</resources>

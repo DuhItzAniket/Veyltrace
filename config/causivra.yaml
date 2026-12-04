@@ -1,7 +1,7 @@
 # config/causivra.yaml: section "causivra" (file stem). Owner: Explain lane.
 # Spec: docs/engines/10-causivra.md §4. Overrides can only name keys present here
-# (packages/core/README.md). X-03: the deterministic card keys; narration, checker, signing and
-# replay keys arrive with X-09, which reads them.
+# (packages/core/README.md). X-03: the deterministic card keys; X-09 adds the checker (#458) and
+# narration (#466) keys; #679 adds the signing keys (environment, outside config.lock.json).
 
 card:
   # Atoms in the evidence table, trial atoms kept first (10 §3.1 step 3; a priori).
@@ -49,3 +49,53 @@ ask_phrases:
   telemetry: "telemetry to collect"
   trial: "trials to check"
   context: "context to inspect"
+
+# Claim checker (10 §3.4), run on every LLM narration sentence before filling; template sentences
+# must pass it too (10 §7). Rules C4–C8 read only the text outside placeholders. All a priori.
+checker:
+  # C8: limits of one raw sentence, before filling.
+  max_chars: 300
+  max_words: 40
+  # C4: whole tokens that may contain a digit.
+  allowed_digit_tokens: [T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, p50, p90, p95, p99, 4xx, 5xx, k8s, HTTP/2]
+  # C5: words that state a quantity the sentence should take from an atom ("%" is always rejected).
+  quantity_words: [two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen,
+    fourteen, fifteen, sixteen, seventeen, eighteen, nineteen, twenty, twice, thrice, double, doubled,
+    triple, tripled, quadrupled, half, halved, tenfold, dozen, hundred, hundreds, thousand, thousands,
+    million, millions, percent, percentage]
+  # C6: hyphenated or camel-case words that are not identifiers.
+  allowed_compound_words: [end-to-end, runner-up, follow-up, self-time, change-induced, low-confidence,
+    medium-confidence, high-confidence, real-time, in-flight, gRPC]
+  # C7: certainty words, allowed only when the status is CONFIRMED; a phrase matches word by word.
+  certainty_words: [confirmed, certainly, definitely, proven, undoubtedly, "the root cause is"]
+
+# LLM narration of the card summary (10 §3.2), only with ai.mode record or replay. The sampler is
+# Relentra's (relentra.sampler.*, 08 §3.8) with the seed purpose causivra.seed/<seed_index>.
+narration:
+  # false → template prose even with AI on (10 §4).
+  enabled: true
+  # summary only in v0.1; why-not, asks and next steps stay template prose (10 §3.2).
+  scope: summary
+  # Sentences of one reply; the schema's minimum is 2 (10 §3.2 step 2; a priori).
+  max_sentences: 5
+  # Calls per card, the repair included: "two failures → template" (02).
+  max_attempts: 2
+  # Output limit of one call (10 §4; a priori, CPU cost 10 §8).
+  max_tokens: 300
+  # Recorded latency of all calls of one card, in ms (02 §9 target).
+  budget_ms: 60000
+  # Show atom values in the evidence rows (an ablation, 10 §9); the checker still applies.
+  show_values: false
+
+# Receipt signing (10 §3.8 step 6, R2 of §3.9; ADR 20261129-ak-receipt-signing). Environment, not
+# analysis config: core keeps this subtree out of config.lock.json, so it changes no artefact hash,
+# no config_sha256 and no run id. Demo only, off by default.
+signing:
+  # true → step 10b writes receipt.json.minisig (minisign format) with the unencrypted secret key
+  # named by the environment variable VEYLTRACE_MINISIGN_SECRET_KEY, never a repository path. A
+  # missing or unusable key leaves the receipt unsigned with a warning (10 §6).
+  enabled: false
+  # minisign public key that `veyltrace replay` checks a receipt.json.minisig against (R2; a bad
+  # signature is exit 3). A relative path is resolved against the directory holding config/.
+  # null → a signature is reported, not verified. `replay --public-key` overrides it.
+  public_key_path: null

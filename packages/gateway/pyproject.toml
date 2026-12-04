@@ -4,24 +4,56 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veyltrace-gateway"
-version = "0.1.0"
-description = "Veyltrace gateway: local HTTP API and MCP server."
+version = "1.0.1"
+description = "Veyltrace gateway: local HTTP API, live OTLP receiver and MCP server."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 # FastAPI + uvicorn: the HTTP API and its ASGI server (02 §8 API row; 06 §2); pydantic: the
-# gateway-only envelopes, imported directly (06 §3.1). Minimums only; uv.lock pins.
+# gateway-only envelopes, imported directly (06 §3.1); pyarrow: the live buffer's record batches
+# and the snapshot window (06 §3.4, X-10). veyltrace-infralume: its OTLP converter
+# veyltrace_infralume.otlp, which the live receiver calls (06 §3.3; 01 §3.9 "used by ... the
+# gateway's live buffer"; O-07, #24). segno: the terminal QR code of `python -m veyltrace_gateway pair`
+# (06 §3.6), pure Python with no dependencies. veyltrace-llm: its settings, localhost guard and
+# stdlib transport for the /health LLM runtime probe only (probe.py; 06 §3.2, §7; AGENTS §4.3).
+# veyltrace-anomara and veyltrace-causalith: Anomara's public detect_alert, which the live alert
+# watcher calls on the buffer, its entry-service SLI builders and Causalith's shared entry rule
+# behind GET /live/series (watcher.py, live_series.py; 06 §3.4); imported, never edited.
+# opentelemetry-proto: decodes OTLP protobuf bodies (06 §3.3). Pinned exactly, to the release of
+# the OpenTelemetry Python SDK the workspace already resolves (opentelemetry-api 1.45.2, through
+# fastapi), against the "invalid protobuf" version-skew failure (stack_and_market §A1); OTLP's
+# protobuf wire format is stable, so the lab Collector (contrib 0.164.0) sends what it decodes.
+# mcp: the official MCP Python SDK behind `python -m veyltrace_gateway.mcp` (02 §8 API row; 06 §4,
+# X-12), pinned exactly like opentelemetry-proto, because its 2.x API changes between minors (the
+# server object was renamed in 2.0); 2.3.0 is the release of 2026-10-02. veyltrace-faultloom: its
+# public `validate` and `read_domain`, so verify_hypothesis refuses a claim with FaultLoom's own
+# rules before any run (06 §4, engines/06 §3.5); the claim pass itself runs inside run_case.
+# Minimums otherwise; uv.lock pins.
 dependencies = [
     "veyltrace-core",
     "veyltrace-contracts",
+    "veyltrace-infralume",
+    "veyltrace-llm",
+    "veyltrace-anomara",
+    "veyltrace-causalith",
+    "veyltrace-faultloom",
+    "opentelemetry-proto==1.45.2",
     "fastapi>=0.162.2",
     "uvicorn>=0.54.0",
     "pydantic>=2.9",
+    "pyarrow>=17",
+    "segno>=1.6",
+    "mcp==2.3.0",
 ]
 
 [tool.uv.sources]
 veyltrace-core = { workspace = true }
 veyltrace-contracts = { workspace = true }
+veyltrace-infralume = { workspace = true }
+veyltrace-llm = { workspace = true }
+veyltrace-anomara = { workspace = true }
+veyltrace-causalith = { workspace = true }
+veyltrace-faultloom = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/veyltrace_gateway"]
@@ -33,5 +65,38 @@ packages = ["src/veyltrace_gateway"]
 # uvicorn: the ASGI server that __main__.py binds to loopback (06 §2).
 # pydantic: the gateway-only envelopes in api_models.py (06 §3.1). starlette: FastAPI's base
 # HTTPException, which the router raises for unknown routes; FastAPI documents registering the
-# error handler on it (errors.py). It ships with fastapi, so it adds no dependency.
-allow = ["fastapi", "pydantic", "starlette", "uvicorn"]
+# error handler on it (errors.py), and run_in_threadpool, which keeps the OTLP converter off the
+# event loop (otlp.py). It ships with fastapi, so it adds no dependency.
+# pyarrow: the live buffer's canonical tables (buffer.py; 06 §3.4).
+# veyltrace_infralume.otlp: Infralume's OTLP converter, imported by name at start-up so the gateway
+# runs (receiver 503) while O-07 is not installed (__main__.py; 06 §3.3; 01 §3.9; #24). Only that
+# module: the gateway never imports Infralume's adapters or fetcher.
+# segno: the pairing QR code (pair.py; 06 §3.6).
+# google.protobuf and opentelemetry.proto: parsing OTLP protobuf bodies into the OTLP/JSON mapping
+# the converter takes, and the protobuf responses (otlp.py; 06 §3.3).
+# veyltrace_anomara.alert, .settings and .slis, veyltrace_causalith.entry: the alert watcher calls
+# Anomara's public detect_alert on the buffer, and /live/series shows Anomara's entry-service SLIs
+# with Causalith's shared entry rule (watcher.py, live_series.py; 06 §3.4). Display and trigger
+# only: no run reads them from the gateway. numpy: the span-rate count of /live/series.
+# mcp and anyio: the MCP server (veyltrace_gateway.mcp; 06 §4) and the worker thread its tools wait
+# in (anyio ships with the SDK and starlette). veyltrace_faultloom.validation: FaultLoom's public
+# validate and read_domain, which verify_hypothesis checks a caller's claims with (06 §4).
+allow = [
+    "anyio",
+    "fastapi",
+    "google.protobuf",
+    "mcp",
+    "numpy",
+    "opentelemetry.proto",
+    "pyarrow",
+    "pydantic",
+    "segno",
+    "starlette",
+    "uvicorn",
+    "veyltrace_anomara.alert",
+    "veyltrace_anomara.settings",
+    "veyltrace_anomara.slis",
+    "veyltrace_causalith.entry",
+    "veyltrace_faultloom.validation",
+    "veyltrace_infralume.otlp",
+]

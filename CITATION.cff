@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata from this file."
 type: software
 title: "Veyltrace: verifiable, change-aware root-cause analysis for microservices"
-abstract: "Veyltrace is an open, laptop-runnable root-cause analysis engine for microservice outages in which statistical rankers and a local language model propose hypotheses, a deterministic verifier decides, and every verdict carries a calibrated candidate set and a receipt that replays to the same hash."
+abstract: "Veyltrace is an open, laptop-runnable root-cause analysis engine for microservice outages in which statistical rankers and a local language model propose hypotheses, a deterministic verifier decides, and every verdict carries a split-conformal candidate set with a target coverage and a receipt that replays to the same hash."
 authors:
   - family-names: Kumar
     given-names: Aniket
@@ -13,9 +13,17 @@ authors:
   - family-names: Lakshanaa
     given-names: C
     affiliation: "RV University, Bengaluru, India"
-version: 0.0.1
-date-released: 2026-10-30
+version: 1.0.1
+date-released: 2026-12-04
 license: Apache-2.0
+doi: "10.5281/zenodo.24648868"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24648869"
+    description: "The archived v1.0.0 release"
+  - type: doi
+    value: "10.5281/zenodo.24648868"
+    description: "All versions (concept DOI)"
 repository-code: "https://github.com/DuhItzAniket/Veyltrace"
 keywords:
   - root-cause analysis

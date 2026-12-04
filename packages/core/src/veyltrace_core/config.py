@@ -12,10 +12,17 @@ lock has to say exactly what the engines computed with. Three rules make that tr
    null, so the loader rejects NaN, ±inf and any float with round(x, 9) != x. Overrides are
    coerced to the base value's type (int widens to float, nothing else changes type), so
    `anomara.slo.k=3` and `=3.0` give the same lock.
-3. **The lock is machine-independent.** `core.paths` and every top-level `fetch` subtree are
-   environment keys and stay out of the lock, `config/gateway.yaml` never enters it, and
+3. **The lock is machine-independent.** `core.paths`, `causivra.signing` and every `fetch`
+   subtree are environment keys and stay out of the lock, `config/gateway.yaml` never enters it, and
    path-valued keys (`*_path`, `*_dir`, plural forms) must be relative POSIX paths, resolved at
-   use time under `data_root()` (D-24).
+   use time under `data_root()` (D-24). A mode-gated subtree (`relentra.investigate`) enters the
+   lock only when its mode is selected, so an unused mode's keys never move config_sha256.
+
+A **profile** is a partial config for one dataset (ADR 20261204-ak-live-profile, #685): a run of
+dataset `live` merges `<config dir>/profiles/live/<section>.yaml` over the base files before the
+overrides. Live-only fixes that would change engine behaviour go there, so every other dataset
+resolves the base files alone and its lock stays byte for byte what it was. The merged values
+and `core.profile` enter the lock, so replay needs no profile file.
 
 Config files are parsed from bytes with the YAML 1.2 rules of `veyltrace_core.yaml12` (D-23).
 The config directory is the explicit argument, else `$VEYLTRACE_CONFIG_DIR`, else the first
@@ -67,11 +74,14 @@ __all__ = [
     "DATA_ENV",
     "DEFAULT_DATA_ROOT",
     "ENGINES",
+    "LIVE_PROFILE",
     "LLM",
     "LOCK_SCHEMA_VERSION",
     "LOCK_SECTIONS",
     "MISSING",
     "PATH_KEY_SUFFIXES",
+    "PROFILES_DIRNAME",
+    "PROFILE_KEY",
     "ConfigSource",
     "EngineConfig",
     "FrozenJSON",
@@ -87,6 +97,7 @@ __all__ = [
     "load_section_file",
     "parse_assignment",
     "parse_assignments",
+    "profile_for",
     "resolve_config",
     "section_sha256",
 ]
@@ -107,6 +118,14 @@ DEFAULT_DATA_ROOT: Final = "~/veyltrace-data"
 CONFIG_DIRNAME: Final = "config"
 #: Calibration files live in <config_dir>/calibration/ (03 §12.1; packages/core/AGENTS.md).
 CALIBRATION_DIRNAME: Final = "calibration"
+#: Profiles live in <config_dir>/profiles/<profile>/<section>.yaml (ADR 20261204-ak-live-profile).
+PROFILES_DIRNAME: Final = "profiles"
+#: The profile of the live dataset (the gateway's OTLP snapshots, 06 §3.4).
+LIVE_PROFILE: Final = "live"
+#: Dataset -> its profile. Only `live` has one: the benchmark datasets resolve the base files alone.
+_PROFILE_OF_DATASET: Final[Mapping[str, str]] = MappingProxyType({"live": LIVE_PROFILE})
+#: `core.<PROFILE_KEY>` names the profile a run's config was merged with; absent when none was.
+PROFILE_KEY: Final = "profile"
 _CORE_FILE = "core.yaml"
 _YAML_SUFFIX = ".yaml"
 
@@ -123,13 +142,29 @@ LOCK_SCHEMA_VERSION: Final = CONTRACTS["config_lock"].version
 
 #: Key-name suffixes of path-valued keys in lock-bound sections (critic gap "path keys"): their
 #: values must be null or relative POSIX paths (infralume.events.overlay_path, anomara.tsfm.
-#: weights_path, causalith.topology.static_path, causivra.signing.public_key_path, ...).
+#: weights_path, causalith.topology.static_path, ...).
 PATH_KEY_SUFFIXES: tuple[str, ...] = ("_path", "_paths", "_dir", "_dirs")
 # Environment subtrees kept out of the lock (D-24): a `fetch` subtree at any depth (dataset
-# download settings, e.g. infralume.sources.fetch), and the top-level `paths` subtree of core only:
-# causalith.paths.* (k, max_len, ...) are analysis keys (05-causalith §4) and must be locked.
+# download settings, e.g. infralume.sources.fetch), the top-level `paths` subtree of core only
+# (causalith.paths.* (k, max_len, ...) are analysis keys, 05-causalith §4, and must be locked), and
+# Causivra's top-level `signing` subtree: whether this machine signs receipts and which public key
+# it trusts change no artefact hash (the signature sits outside every hash, 10 §3.8 step 6), so they
+# must not change config_sha256 or the run id either (#679).
 _ENV_KEY_FETCH = "fetch"
 _ENV_KEY_PATHS = "paths"
+_ENV_KEY_SIGNING = "signing"
+_SECTION_ENV_KEYS: Final = {
+    CORE: (_ENV_KEY_FETCH, _ENV_KEY_PATHS),
+    "causivra": (_ENV_KEY_FETCH, _ENV_KEY_SIGNING),
+}
+# Mode-gated subtrees: section -> (mode key, mode value, subtree). The subtree holds keys that only
+# that mode reads, so it enters the lock only when the section's mode key has that value; otherwise
+# it is kept beside the lock like an environment key. Relentra's `investigate` subtree (08-relentra
+# §4) is the one case: with the default `mode: brief` the lock, config_sha256 and every run id stay
+# those of results-v1, while an investigate run locks every key it computed with (#679).
+_MODE_GATED: Final[Mapping[str, tuple[str, str, str]]] = MappingProxyType(
+    {"relentra": ("mode", "investigate", "investigate")}
+)
 # Strings that are machine paths whatever their key: POSIX/UNC absolute, home-relative, a drive.
 _ABSOLUTE_PATH_RE = re.compile(r"(?:/|\\\\|~[/\\]|[A-Za-z]:[/\\])")
 
@@ -281,7 +316,7 @@ def _check_lock_string(value: str, where: str) -> None:
 def env_keys(section: str) -> tuple[str, ...]:
     """Top-level keys of `section` that are environment, not config, and never enter the lock.
     (A `fetch` key is environment at any depth too; see _split_environment.)"""
-    return (_ENV_KEY_FETCH, _ENV_KEY_PATHS) if section == CORE else (_ENV_KEY_FETCH,)
+    return _SECTION_ENV_KEYS.get(section, (_ENV_KEY_FETCH,))
 
 
 def _pop_nested_fetch(body: dict[str, Any], prefix: str, environment: dict[str, Any]) -> None:
@@ -297,6 +332,15 @@ def _pop_nested_fetch(body: dict[str, Any], prefix: str, environment: dict[str, 
         body[key] = child
 
 
+def _gated_out(section: str, body: Mapping[str, Any]) -> str | None:
+    """The mode-gated subtree of `section` that must stay out of the lock for this body, if any."""
+    gate = _MODE_GATED.get(section)
+    if gate is None:
+        return None
+    mode_key, mode_value, subtree = gate
+    return None if body.get(mode_key) == mode_value else subtree
+
+
 def _split_environment(tree: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split a full tree into (lock sections, environment keyed "<section>.<key>")."""
     sections: dict[str, Any] = {}
@@ -306,6 +350,9 @@ def _split_environment(tree: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str,
         for key in env_keys(name):
             if key in body:
                 environment[f"{name}.{key}"] = body.pop(key)
+        gated = _gated_out(name, body)
+        if gated is not None and gated in body:
+            environment[f"{name}.{gated}"] = body.pop(gated)
         _pop_nested_fetch(body, name, environment)
         sections[name] = body
     return sections, environment
@@ -365,6 +412,9 @@ def _apply_overrides(tree: dict[str, Any], overrides: Mapping[str, object]) -> N
         parts = key.split(".")
         if len(parts) < _MIN_KEY_PARTS or any(not p for p in parts):
             msg = f"override {key!r}: expected <section>.<key>[.<key>...]"
+            raise ConfigError(msg)
+        if parts[:2] == [CORE, PROFILE_KEY]:
+            msg = f"override {key!r}: core.{PROFILE_KEY} records the dataset's profile and cannot be set"
             raise ConfigError(msg)
         for i in range(1, len(parts)):
             prefix = ".".join(parts[:i])
@@ -455,8 +505,9 @@ def _config_dir(config_dir: Path | None) -> Path:
     return directory
 
 
-def _load_file(directory: Path, name: str) -> dict[str, Any]:
-    """Load `<directory>/<name>.yaml` as a thawed section body (an empty file is `{}`)."""
+def _load_file(directory: Path, name: str, *, label: str = CONFIG_DIRNAME) -> dict[str, Any]:
+    """Load `<directory>/<name>.yaml` as a thawed section body (an empty file is `{}`); `label` is
+    the directory as error messages name it (`config`, `config/profiles/live`)."""
     if _SECTION_NAME_RE.fullmatch(name) is None:
         msg = f"invalid config section name {name!r}"
         raise ConfigError(msg)
@@ -466,11 +517,12 @@ def _load_file(directory: Path, name: str) -> dict[str, Any]:
     except OSError as exc:
         msg = f"cannot read config file {path}: {exc}"
         raise ConfigError(msg) from exc
-    body = load_yaml_bytes(data, source=f"config/{path.name}")
+    source = f"{label}/{path.name}"
+    body = load_yaml_bytes(data, source=source)
     if body is None:
         return {}
     if not isinstance(body, Mapping):
-        msg = f"config/{path.name}: the top level must be a mapping (the section body), got {_kind(body)}"
+        msg = f"{source}: the top level must be a mapping (the section body), got {_kind(body)}"
         raise ConfigError(msg)
     return cast(dict[str, Any], _to_tree(cast(Mapping[str, Any], body), name))
 
@@ -482,6 +534,110 @@ def load_section_file(name: str, *, config_dir: Path | None = None) -> FrozenJSO
     `fetch` subtree. Engines never call it; they get their config from ctx.config.
     """
     return _freeze_map(_load_file(_config_dir(config_dir), name))
+
+
+# ---------------------------------------------------------------------------------------------
+# Profiles (ADR 20261204-ak-live-profile)
+
+
+def profile_for(dataset: str | None) -> str | None:
+    """The profile a run of `dataset` merges over the base files: `live` for the live dataset, None
+    for every other dataset (the benchmark path resolves the base files alone)."""
+    return None if dataset is None else _PROFILE_OF_DATASET.get(dataset)
+
+
+def _check_profile_body(section: str, body: Mapping[str, Any], where: str) -> None:
+    """A profile holds analysis keys only. An environment subtree (`core.paths`, `causivra.signing`,
+    `fetch` at any depth) would move a live run's files, not its analysis, and `core.profile` is
+    the resolver's record of the profile itself."""
+    environment: dict[str, Any] = {}
+    for key in env_keys(section):
+        if key in body:
+            environment[f"{section}.{key}"] = body[key]
+    _pop_nested_fetch(dict(body), section, environment)
+    if environment:
+        msg = (
+            f"{where}: {sorted(environment)[0]} is environment, not analysis config; a profile cannot set it"
+        )
+        raise ConfigError(msg)
+    if section == CORE and PROFILE_KEY in body:
+        msg = f"{where}: core.{PROFILE_KEY} is set by the resolver, not by a profile file"
+        raise ConfigError(msg)
+
+
+def _merge_profile(base: dict[str, Any], overlay: Mapping[str, Any], where: str) -> None:
+    """Merge one profile section into its base body in place. Mappings merge key by key. Any other
+    value replaces the base value, in the base value's type as an override would (lists whole). A
+    key the base file leaves out is added: an optional key, such as the Anomara grid guards, that
+    the base file omits so the benchmark lock stays unchanged (as for anomara.tsfm)."""
+    for key in sorted(overlay):
+        value, at = overlay[key], f"{where}.{key}"
+        old = base.get(key)
+        if isinstance(old, dict) and isinstance(value, Mapping):
+            _merge_profile(cast(dict[str, Any], old), cast(Mapping[str, Any], value), at)
+        elif key in base:
+            base[key] = _coerce(old, value, at)
+        else:
+            base[key] = value
+
+
+def _stray_profile_entries(folder: Path, label: str) -> list[str]:
+    """The names in a profile folder that are not a `<lock section>.yaml` file, sorted. Hidden
+    entries (a leading dot: `.DS_Store`, an editor's swap file) are skipped; anything else, a
+    `.yml` file or a capitalised name included, must not be silently ignored."""
+    try:
+        return sorted(
+            p.name
+            for p in folder.iterdir()
+            if not p.name.startswith(".")
+            and not (p.suffix == _YAML_SUFFIX and p.stem in LOCK_SECTIONS and p.is_file())
+        )
+    except OSError as exc:
+        msg = f"cannot read {label}: {exc}"
+        raise ConfigError(msg) from exc
+
+
+def _stray_message(label: str, stray: Sequence[str]) -> str:
+    """The error for stray profile entries; it names the expected file when an entry starts with a
+    section name (`causalith.yml` -> `causalith.yaml`)."""
+    renames: list[str] = []
+    for name in stray:
+        section = name.split(".", 1)[0].lower()
+        if section in LOCK_SECTIONS and name != f"{section}{_YAML_SUFFIX}":
+            renames.append(f"{name} to {section}{_YAML_SUFFIX}")
+    verb = "is not a config section file" if len(stray) == 1 else "are not config section files"
+    rename = f"; rename {', '.join(renames)}" if renames else ""
+    return (
+        f"{label}: {', '.join(stray)} {verb}: a profile holds only <section>{_YAML_SUFFIX} files "
+        f"({', '.join(LOCK_SECTIONS)}){rename}"
+    )
+
+
+def _apply_profile(tree: dict[str, Any], directory: Path, profile: str) -> None:
+    """Merge `<directory>/profiles/<profile>/<section>.yaml` over `tree` in place and record the
+    profile as `core.profile` when it has at least one section file. No folder: nothing to merge.
+
+    Every entry in the folder but a hidden one must be a `<section>.yaml` file named after a lock
+    section: a misspelt or `.yml` file must not be ignored, and gateway.yaml never enters a run's
+    config.
+    """
+    folder = directory / PROFILES_DIRNAME / profile
+    if not folder.is_dir():
+        return
+    label = f"{CONFIG_DIRNAME}/{PROFILES_DIRNAME}/{profile}"
+    stray = _stray_profile_entries(folder, label)
+    if stray:
+        raise ConfigError(_stray_message(label, stray))
+    applied = False
+    for section in LOCK_SECTIONS:
+        if not (folder / f"{section}{_YAML_SUFFIX}").is_file():
+            continue
+        body = _load_file(folder, section, label=label)
+        _check_profile_body(section, body, f"{label}/{section}{_YAML_SUFFIX}")
+        _merge_profile(tree[section], body, section)
+        applied = True
+    if applied:
+        tree[CORE][PROFILE_KEY] = profile
 
 
 def data_root() -> Path:
@@ -581,8 +737,10 @@ def _parse_lock(data: bytes, where: str) -> dict[str, Any]:
 class ResolvedConfig:
     """The fully resolved configuration of one run: lock sections, calibration, environment.
 
-    `sections` holds core, the ten engines and llm, exactly as parsed back from `lock_bytes()`.
-    `environment` holds the keys kept out of the lock (`core.paths`, `<section>.fetch`), keyed
+    `sections` holds core, the ten engines and llm, exactly as parsed back from `lock_bytes()`; a
+    live run's sections include the live profile and `core.profile`.
+    `environment` holds the keys kept out of the lock (`core.paths`, `causivra.signing`,
+    `<section>.fetch`, and `relentra.investigate` unless relentra.mode is investigate), keyed
     "<section>.<key>"; it is empty on a config rebuilt with from_lock. Two ResolvedConfigs are
     equal when their lock bytes are equal.
     """
@@ -606,6 +764,11 @@ class ResolvedConfig:
             leaked = [key for key in env_keys(name) if key in body]
             if leaked:
                 msg = f"{name}.{leaked[0]} is an environment subtree and cannot enter the lock"
+                raise ConfigError(msg)
+            gated = _gated_out(name, body)
+            if gated is not None and gated in body:
+                mode_key, mode_value, _ = _MODE_GATED[name]
+                msg = f"{name}.{gated} enters the lock only when {name}.{mode_key} is {mode_value!r}"
                 raise ConfigError(msg)
             _check_lock_value(body, name)
             tree[name] = body
@@ -791,10 +954,11 @@ def resolve_config(
     dataset: str | None = None,
     ai_mode: AIMode,
 ) -> ResolvedConfig:
-    """Resolve config/*.yaml plus overrides into the run's ResolvedConfig.
+    """Resolve config/*.yaml, the dataset's profile and the overrides into the run's ResolvedConfig.
 
-    `dataset` (03 §1 pattern) enables the calibration choice; `ai_mode` only decides whether the
-    calibration ai_arm is "off" or relentra.mode, so record and replay share one lock.
+    `dataset` (03 §1 pattern) enables the calibration choice and picks the profile (`profile_for`:
+    only `live` has one), merged over the base files before the overrides; `ai_mode` only decides
+    whether the calibration ai_arm is "off" or relentra.mode, so record and replay share one lock.
     Raises ConfigError for any invalid file, key, value or calibration file.
     """
     if ai_mode not in AI_MODES:
@@ -805,6 +969,12 @@ def resolve_config(
         raise ConfigError(msg)
     directory = _config_dir(config_dir)
     tree: dict[str, Any] = {name: _load_file(directory, name) for name in LOCK_SECTIONS}
+    if PROFILE_KEY in tree[CORE]:
+        msg = f"config/{_CORE_FILE}: core.{PROFILE_KEY} is reserved for the profile a run was merged with"
+        raise ConfigError(msg)
+    profile = profile_for(dataset)
+    if profile is not None:
+        _apply_profile(tree, directory, profile)
     _apply_overrides(tree, overrides)
     sections, environment = _split_environment(tree)
     source = ConfigSource(config_dir=directory, dataset=dataset, ai_mode=ai_mode)

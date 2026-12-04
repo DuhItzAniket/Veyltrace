@@ -63,5 +63,8 @@ lanes:
 
   # Reason (lead) owns everything not matched above, including contracts/, packages/core,
   # packages/{faultloom,causatrix,causentra}, bench/, shared docs, .github/, .agents/, root files.
+  # That includes apps/ (the Tauri desktop and mobile shells, #679). It gets no line of its own:
+  # the generator writes a lane's patterns in order and the catch-all must come first in
+  # CODEOWNERS, where the last match wins, so the catch-all would override an apps/ line anyway.
   reason:
     - "**"

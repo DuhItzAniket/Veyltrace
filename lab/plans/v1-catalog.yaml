@@ -1,0 +1,19 @@
+# v1.0 catalog plan (05 §6, §7): every fault, variant and plan feature added after x06-catalog,
+# once each. Not yet run live: the v1.0 catalog was completed without a cluster (ADR
+# 20261129-ak-lab-catalog-completion), so this plan is the first live check of each entry.
+profile: ob
+dataset: veyllab-ob
+seed: 20261129
+entries:
+  - {fault: F03, target: redis-cart, severity: L1}                      # IOChaos 100 ms on /data
+  - {fault: F09, target: frontend, severity: L1}                        # HTTP abort on /cart*
+  - {fault: F11, target: cartservice, variant: target-port}             # Service targetPort 7070 -> 7071
+  - {fault: F12, target: productcatalogservice, severity: L1}           # image variant: +200 ms per lookup
+  - {fault: F12, target: productcatalogservice, variant: empty-catalog} # image variant: no products
+  - {fault: F13, target: redis-cart, variant: stress, severity: L1}     # StressChaos cpu on redis
+  - fault: F15                                                          # two overlapping roots
+    roots:
+      - {fault: F01, target: cartservice}
+      - {fault: F04, target: currencyservice, offset_s: 60}
+  - {fault: F14, noise: true, decoy: true}                              # control with load spike and decoy
+  - {fault: F01, target: checkoutservice, decoy: true}

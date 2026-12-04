@@ -1,0 +1,166 @@
+# Veyltrace apps on GitHub's free macOS runners (apps/veyltrace/README.md, "Building in CI"; #679).
+# The user's decision: Actions builds only the Mac and iOS apps, which need a Mac; Windows, Linux
+# and Android are built locally (README, "Building"). Builds only: the apps are uploaded as workflow
+# artifacts. It never creates or publishes a release, signs nothing and needs no secrets.
+#
+#   macos     .app + .dmg for arm64 and x86_64. Two builds, not one universal one: pyarrow ships no
+#             universal2 wheel (README, "Building"). Each job builds the embedded engine on its own
+#             OS (build_runtime.py needs the target's interpreter), bundles it, then runs
+#             smoke_bundle.py: synth-01 through the bundled CLI and gateway, compared output for
+#             output with the checkout.
+#   ios       generates the Xcode project (gen/apple is not committed: it can only be generated on a
+#             Mac), then `tauri ios build --no-sign` builds the simulator app and an unsigned device
+#             archive (.xcarchive, and the .ipa made from it).
+#
+# Unsigned and not notarized: Gatekeeper blocks the .dmg until it is opened with right-click > Open,
+# and the archive installs nowhere until it is signed with an Apple team. Manual dispatch, or a
+# pushed v* tag; never on a PR or a branch push.
+
+name: apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      ios_only:
+        description: Build only the iOS job
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.12"
+  CI_UV_VERSION: "0.13.0" # as ci.yml: the uv that wrote uv.lock
+  NODE_VERSION: "24"
+
+jobs:
+  macos:
+    name: macos (${{ matrix.name }})
+    if: ${{ !inputs.ios_only }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - name: macos-x64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          enable-cache: true
+      - run: uv python install 3.12
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/veyltrace/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Rust (stable, preinstalled rustup)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "${{ matrix.target }}"
+      - name: Workspace
+        run: uv sync --all-packages --frozen
+      - name: App dependencies
+        working-directory: apps/veyltrace
+        run: pnpm install --frozen-lockfile
+      - name: Embedded engine (build_runtime.py)
+        working-directory: apps/veyltrace
+        run: pnpm build-runtime --target "${{ matrix.target }}"
+      - name: Bundle
+        working-directory: apps/veyltrace
+        run: pnpm bundle --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+      - name: Smoke test (bundled CLI and gateway against the checkout)
+        run: uv run python apps/veyltrace/scripts/smoke_bundle.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyltrace-${{ matrix.name }}
+          path: |
+            apps/veyltrace/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            apps/veyltrace/src-tauri/resources/runtime-${{ matrix.target }}/BUILD.json
+          if-no-files-found: error
+          retention-days: 30
+
+  ios:
+    name: ios (simulator + unsigned archive)
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/veyltrace
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/veyltrace/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Rust (stable, iOS targets)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - name: App dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate the Xcode project (merges src-tauri/Info.ios.plist)
+        run: pnpm tauri ios init --ci
+      # `tauri ios build`, not xcodebuild: the project's "Build Rust Code" phase runs
+      # `tauri ios xcode-script`, which reads the options that a running `tauri ios build` (or
+      # `dev`) serves from gen/apple/.tauri/cli-options-server.json; on its own it fails.
+      # --no-sign archives with code signing off and needs no Apple team. Each run also runs
+      # beforeBuildCommand (tauri.ios.conf.json: the console build and .mobile-web).
+      - name: Simulator app (aarch64-sim, unsigned)
+        run: pnpm tauri ios build --ci --no-sign --target aarch64-sim
+      # The simulator build moves its .app out of the archive; collect it before the device
+      # build writes a new archive to the same path.
+      - name: Collect the simulator app
+        run: |
+          mkdir -p out
+          app=$(find src-tauri/gen/apple/build -path '*sim*' -name '*.app' -type d -prune | head -n 1)
+          test -n "$app" || { echo "no simulator .app found"; find src-tauri/gen/apple/build -maxdepth 3; exit 1; }
+          echo "simulator app: $app"
+          ditto -c -k --keepParent "$app" out/Veyltrace-simulator.app.zip
+      # --no-sign on a device target: an unsigned .xcarchive and an unsigned .ipa made from it.
+      - name: Unsigned device archive (aarch64)
+        run: pnpm tauri ios build --ci --no-sign --target aarch64
+      - name: Collect the device archive
+        run: |
+          archive=$(find src-tauri/gen/apple/build -name '*.xcarchive' -type d -prune | head -n 1)
+          test -n "$archive" || { echo "no .xcarchive found"; find src-tauri/gen/apple/build -maxdepth 3; exit 1; }
+          echo "archive: $archive"
+          ditto -c -k --keepParent "$archive" out/Veyltrace-unsigned.xcarchive.zip
+          ipa=$(find src-tauri/gen/apple/build -name '*.ipa' -type f | head -n 1)
+          if [ -n "$ipa" ]; then cp "$ipa" out/Veyltrace-unsigned.ipa; fi
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veyltrace-ios
+          path: apps/veyltrace/out/*
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,48 @@
+[package]
+name = "veyltrace-app"
+version = "1.0.1"
+description = "Veyltrace desktop and mobile shells: the console UI over a local (desktop) or paired (mobile) gateway"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[lib]
+# The `_lib` suffix keeps the library name distinct from the binary on Windows (cargo#8519).
+name = "veyltrace_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "~2.7", features = [] }
+
+[dependencies]
+# Tauri 2.12 line (2.13 shipped 2026-11-28, one day before this scaffold; stay on the settled minor).
+tauri = { version = "~2.12", features = [] }
+tauri-plugin-opener = "~2.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Desktop only: the engine sidecar, one instance per user, remembered window size.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "~2.5"
+tauri-plugin-window-state = "~2.5"
+# The phone-pairing QR code, drawn as SVG from the gateway's `pair --json` payload.
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -1,6 +1,6 @@
 # The lab catalog maps 05's fault table onto contract vocabularies, and the packager scrubs by content
 
-- **Status:** Proposed
+- **Status:** Accepted (lead, 29 Nov 2026, #679: the code in `lab/` matches the decision)
 - **Date:** 2026-11-09
 - **Author:** C Lakshanaa (cl)
 - **Deciders:** the lead

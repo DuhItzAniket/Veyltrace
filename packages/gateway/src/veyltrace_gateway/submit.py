@@ -5,9 +5,9 @@ finished record run's cassette is 409. "Finished" means the run has its receipt 
 # No `from __future__ import annotations`: FastAPI reads the route annotations at creation.
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Final, cast
+from typing import Final
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -17,26 +17,36 @@ from veyltrace_core.config import data_root
 from veyltrace_core.errors import ReplayExit
 from veyltrace_core.ids import is_case_id, is_run_id
 from veyltrace_core.pipeline import CASSETTE_DIR, is_finished, run_dir_for
-from veyltrace_gateway.api_models import ReplayReport, RunRequest
+from veyltrace_gateway.api_models import ReplayReport, RunRequest, RunStatus
 from veyltrace_gateway.cases import check_dataset
 from veyltrace_gateway.errors import ApiError
-from veyltrace_gateway.jobs import Job, JobRunner, ReplayJob
+from veyltrace_gateway.jobs import REPLAY_COMMAND, Job, JobRunner, ReplayJob
 from veyltrace_gateway.runs import finished_run, finished_status, job_status
 from veyltrace_gateway.settings import GatewaySettings
 
-__all__ = ["submit_router"]
+__all__ = ["REPLAY_COMMAND", "submit_router"]
 
 _FINAL: Final = frozenset({"done", "failed"})
-#: The replay entry point Causivra registers (`veyltrace.commands:replay`, as core's CLI uses).
-REPLAY_COMMAND: Final = "replay"
+#: Both answers of `POST /runs` carry a `run_status`, so OpenAPI (and the generated `paths` map)
+#: types the 200 like the 202 (C-17).
+_RUN_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
+    200: {"model": RunStatus, "description": "the run already exists"},
+    202: {"model": RunStatus, "description": "queued, or already queued or running"},
+}
+_EVENT_STREAM: Final[dict[int | str, dict[str, object]]] = {
+    200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}, "description": "step events"}
+}
+_NO_DETAIL: Final[dict[str, object]] = {
+    "checks": [], "env_drift": [], "first_divergence": None,
+    "verdict_hash": None, "card_hash": None, "agent_trace_head": None, "card_diff": None,
+}  # fmt: skip
 
 
 def _report(job: ReplayJob) -> ReplayReport:
     known = {int(e): e.name.lower() for e in ReplayExit}
     meaning = known.get(job.exit_code) if job.exit_code is not None else None
-    return ReplayReport(
-        run_id=job.run_id, state=job.state, exit_code=job.exit_code, meaning=meaning, error=job.error
-    )
+    base = {"run_id": job.run_id, "state": job.state, "exit_code": job.exit_code, "meaning": meaning}
+    return ReplayReport.model_validate({**base, "error": job.error, **_NO_DETAIL, **job.detail})
 
 
 def _sse(event: str, data: dict[str, object]) -> bytes:
@@ -46,7 +56,7 @@ def _sse(event: str, data: dict[str, object]) -> bytes:
 def submit_router(settings: GatewaySettings, runs_root: Path, runner: JobRunner) -> APIRouter:
     router = APIRouter()
 
-    @router.post("/runs", status_code=202, responses={200: {"description": "the run already exists"}})
+    @router.post("/runs", status_code=202, response_model=RunStatus, responses=_RUN_RESPONSES)
     def post_run(request: RunRequest) -> JSONResponse:
         check_dataset(request.dataset, runs_root, data_root())
         if not is_case_id(request.case_id):
@@ -71,10 +81,9 @@ def submit_router(settings: GatewaySettings, runs_root: Path, runner: JobRunner)
         found = finished_run(runs_root, run_id)  # a replay needs the receipt it replays
         if found is None:
             raise ApiError(404, "run_not_found", f"no finished run {run_id!r}")
-        if REPLAY_COMMAND not in plugins.names(plugins.COMMANDS):
+        if REPLAY_COMMAND not in plugins.names(plugins.COMMANDS):  # the worker loads it by name
             raise ApiError(503, "replay_unavailable", "Causivra's replay command is not installed yet")
-        command = cast(Callable[[list[str]], int], plugins.load_one(plugins.COMMANDS, REPLAY_COMMAND))
-        return _report(runner.submit_replay(run_id, found / "receipt.json", command))
+        return _report(runner.submit_replay(run_id, found / "receipt.json", REPLAY_COMMAND))
 
     @router.get("/runs/{run_id}/replay", response_model=ReplayReport)
     def get_replay(run_id: str) -> ReplayReport:
@@ -83,7 +92,7 @@ def submit_router(settings: GatewaySettings, runs_root: Path, runner: JobRunner)
             raise ApiError(404, "replay_not_found", f"no replay of {run_id!r} was requested")
         return _report(job)
 
-    @router.get("/runs/{run_id}/events", response_class=StreamingResponse)
+    @router.get("/runs/{run_id}/events", response_class=StreamingResponse, responses=_EVENT_STREAM)
     async def run_events(run_id: str) -> StreamingResponse:
         job = runner.get(run_id) if is_run_id(run_id) else None
         if job is None and finished_run(runs_root, run_id) is None:

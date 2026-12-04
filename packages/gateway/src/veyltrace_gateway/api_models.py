@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from veyltrace_contracts.models import (
     AgentTraceLine,
@@ -33,6 +33,15 @@ __all__ = [
     "Health",
     "HealthAI",
     "HealthLive",
+    "LiveRequest",
+    "LiveSeries",
+    "LiveSeriesLine",
+    "LiveSnapshot",
+    "LiveStatus",
+    "LiveWatcher",
+    "ReplayCardDiff",
+    "ReplayCheck",
+    "ReplayHash",
     "ReplayReport",
     "RunRequest",
     "RunStatus",
@@ -44,7 +53,9 @@ class _Envelope(BaseModel):
 
 
 class HealthAI(_Envelope):
-    """AI defaults the console shows. `reachable` is null until the provider probe exists (X-04)."""
+    """AI defaults the console shows. `reachable`: the LLM runtime answered the health probe
+    (`veyltrace_gateway.probe`); null before its first answer, with `api.health_probe: false` and
+    for the `fake` provider."""
 
     default_mode: AIMode
     provider: str
@@ -58,11 +69,16 @@ class HealthLive(_Envelope):
 
 
 class Health(_Envelope):
-    """`GET /api/v1/health` (06 §3.2)."""
+    """`GET /api/v1/health` (06 §3.2). `degraded` when the LLM runtime is unreachable and the
+    configured defaults need it (`jobs.default_ai_mode` is `record`, or live is on with `record`
+    in `live.ai_modes`): AI-off runs and replays still work, AI-on (`record`) runs would not. With
+    AI off or replay an unreachable runtime leaves `status` `ok`. `reason`: one plain sentence for
+    people while the runtime is unreachable, whether or not that degrades `status`; null otherwise."""
 
     status: Literal["ok", "degraded"]
     version: str
     code_commit: str
+    reason: str | None
     ai: HealthAI
     live: HealthLive
 
@@ -150,12 +166,127 @@ class RunRequest(_Envelope):
     ai_mode: AIMode
 
 
+class ReplayCheck(_Envelope):
+    """One replay check of Causivra's report (10 §3.9 R1-R9), in the order it ran."""
+
+    id: str
+    ok: bool
+    detail: str
+
+
+class ReplayHash(_Envelope):
+    """A hash the receipt records (`expected`) and the replay recomputed (`actual`); null when the
+    replay stopped before it, or the run has no such hash (no agent trace with AI off)."""
+
+    expected: str | None
+    actual: str | None
+
+
+class ReplayCardDiff(_Envelope):
+    """Top-level card fields (03 §11.1) whose replayed value differs from the run's card, sorted
+    and split: `narrative` is the prose and how it was made (`summary`, `narrator`), which a
+    model may change; `deterministic` is everything else, and a change there means template or
+    playbook code changed (10 §3.9 "Narrative-only mismatch"). `card_hash` is not listed."""
+
+    narrative: list[str]
+    deterministic: list[str]
+
+
 class ReplayReport(_Envelope):
     """`replay_report` (06 §3.2; 10 §3.9): the replay's state and exit code with its meaning
-    (`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch)."""
+    (`veyltrace_core.errors.ReplayExit`, e.g. 0 ok, 2 hash_mismatch, 6 narrative_mismatch), and
+    the detail of Causivra's report once it finished: the checks, environment drift, the first
+    divergent artifact and the three hashes. The lists are empty and the rest null until then,
+    or when the command wrote no report. `card_diff` is the gateway's comparison of the replayed
+    card with the run's card, present when both cards exist and their hashes differ."""
 
     run_id: str
     state: Literal["queued", "running", "done", "failed"]
     exit_code: int | None
     meaning: str | None
     error: str | None
+    checks: list[ReplayCheck]
+    env_drift: list[str]
+    first_divergence: str | None
+    verdict_hash: ReplayHash | None
+    card_hash: ReplayHash | None
+    agent_trace_head: ReplayHash | None
+    card_diff: ReplayCardDiff | None
+
+
+class LiveRequest(_Envelope):
+    """`POST /live/diagnose` and `/live/snapshot` body (06 §3.4): minutes of data before the
+    trigger, default `live.snapshot_before_min`."""
+
+    before_min: int | None = Field(default=None, ge=1)
+
+
+class LiveSnapshot(_Envelope):
+    """`POST /live/snapshot` (06 §3.4): the content-derived id of the snapshot written."""
+
+    snapshot_id: str
+
+
+class LiveWatcher(_Envelope):
+    """The alert watcher's state in `live_status` (06 §3.4). `off`: not running (`live.enabled`
+    false, or an app built without it); `watching`: calling `detect_alert` every `interval_s`;
+    `settling`: an alert fired at `pending_trigger_ns` (the breach start, data time) and the
+    snapshot waits for `settle_s` of data after it. `last_alert_ns` is the breach start of the
+    last alert fired, `alerts` how many fired and `checks` how many `detect_alert` calls ran since
+    start; `last_check_ms` is the last call's wall time (06 OQ-5) and `last_error` the last
+    failure (a detector exception, a snapshot conflict, a missing adapter), else null."""
+
+    state: Literal["off", "watching", "settling"]
+    interval_s: int
+    cooldown_s: int
+    settle_s: int
+    last_alert_ns: int | None
+    pending_trigger_ns: int | None
+    alerts: int
+    checks: int
+    last_check_ms: float | None
+    last_error: str | None
+
+
+class LiveSeriesLine(_Envelope):
+    """One display series of `GET /live/series` (06 §3.4): bucket starts (ns, data time) and
+    values, at most `api.series_max_points` of them. `signal` is the RED letter (`latency`,
+    `errors`, `span_rate`); `sli` names the series behind it (`latency_p99`, `error_rate`, a
+    metric name when the buffer has no spans, or `span_rate`)."""
+
+    service: str
+    signal: Literal["latency", "errors", "span_rate"]
+    sli: str
+    unit: str
+    t_ns: list[int]
+    value: list[float]
+
+
+class LiveSeries(_Envelope):
+    """`GET /live/series` (06 §3.4): recent RED series of the buffer, display only. `latency` and
+    `errors` are Anomara's entry-service SLIs, the series the watcher's `detect_alert` judges;
+    `span_rate` is a plain count of the service's spans per bucket, per second. `entry_services`
+    are the services the shared entry rule picks."""
+
+    bucket_s: int
+    entry_services: list[str]
+    series: list[LiveSeriesLine]
+
+
+class LiveStatus(_Envelope):
+    """`live_status` (06 §3.4). Rows and bytes are per source; data times are ns; `requests`
+    counts the receiver's accepted, duplicate and rejected bodies, `dropped` the batches the buffer
+    refused by reason, `scrub` the converter's counters, and `watcher` the alert watcher's state."""
+
+    receiving: bool
+    seconds_since_last_batch: float | None
+    rows: dict[str, int]
+    bytes: dict[str, int]
+    oldest_ns: int | None
+    newest_ns: int | None
+    requests: dict[str, int]
+    dropped: dict[str, int]
+    scrub: dict[str, int]
+    snapshots: list[str]
+    run_ids: list[str]
+    watcher: LiveWatcher

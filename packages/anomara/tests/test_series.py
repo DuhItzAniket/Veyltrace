@@ -10,7 +10,7 @@ import pyarrow as pa
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from veyltrace_anomara.series import Series, effective_step, grid, split_series
+from veyltrace_anomara.series import Series, effective_step, grid, grid_steps, split_series
 
 NS = 1_000_000_000
 G = 15 * NS
@@ -40,6 +40,41 @@ def test_bucketed_sources_and_short_metrics_use_the_signalyth_bucket() -> None:
     assert effective_step(_series("traces", [0, G], [1.0, 2.0]), BUCKET) == BUCKET
     assert effective_step(_series("logs", [0, G], [1.0, 2.0]), BUCKET) == BUCKET
     assert effective_step(_series("metrics", [0], [1.0]), BUCKET) == BUCKET
+
+
+def _bursts(batches: int, per_batch: int = 8, every_s: int = 10, gap_ns: int = 132_000) -> Series:
+    """An OTel SDK self-metric flattened over its attribute sets (#685 customer trial): every export
+    brings `per_batch` different values `gap_ns` apart, so the median spacing is microseconds."""
+    t = [b * every_s * NS + k * gap_ns for b in range(batches) for k in range(per_batch)]
+    x = [float((b + 3 * k) % 11) for b in range(batches) for k in range(per_batch)]
+    return _series("metrics", t, x)
+
+
+def test_microsecond_spacing_gives_a_microsecond_step_without_the_floor() -> None:
+    """The stall of #685: the 1 ns floor keeps a 132 microsecond step, millions of steps over 1,680 s."""
+    bursts = _bursts(168)
+    assert effective_step(bursts, BUCKET) == 132_000
+    assert grid_steps(132_000, (0, 1680 * NS)) == 12_727_273
+
+
+def test_the_metric_step_floor() -> None:
+    bursts = _bursts(168)
+    assert effective_step(bursts, BUCKET, NS) == NS  # the live profile's 1 s floor
+    assert grid_steps(NS, (0, 1680 * NS)) == 1680
+    held = _series("metrics", [k * NS for k in range(120)], [float(k // 15) for k in range(120)])
+    assert effective_step(held, BUCKET, NS) == G  # steps above the floor do not move
+    assert effective_step(held, BUCKET, 20 * NS) == 20 * NS
+    assert effective_step(_series("metrics", [0], [1.0]), BUCKET, 20 * NS) == 20 * NS  # every metric step
+    assert effective_step(_series("traces", [0, 1000], [1.0, 2.0]), BUCKET, 20 * NS) == BUCKET  # metrics only
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.integers(1, 10**12), st.integers(-(10**15), 10**15), st.integers(0, 10**13))
+def test_grid_steps_is_the_size_of_the_grid(step: int, start: int, length: int) -> None:
+    span = (start, start + length)
+    if length // step > 10**6:  # keep the grid this test builds small
+        return
+    assert grid_steps(step, span) == grid(np.zeros(0, np.int64), np.zeros(0), step, span).starts.size
 
 
 def test_grid_keeps_the_last_value_per_bucket_and_marks_gaps() -> None:

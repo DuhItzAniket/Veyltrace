@@ -1,6 +1,6 @@
 # 06 · FaultLoom — weave observations into per-candidate evidence atoms
 
-> Status: v0.1-draft · Lane: Reason · Master: [docs/02-architecture.md §6.6](../02-architecture.md) · Contracts: [docs/03-contracts.md §7](../03-contracts.md) (output), §2.1, §2.6, §3–§6, §8, §9.1 (inputs) · Last updated: 2026-10-30
+> Status: built (R-08), checked against the code at `results-code-v1` (#536) · Lane: Reason · Master: [docs/02-architecture.md §6.6](../02-architecture.md) · Contracts: [docs/03-contracts.md §7](../03-contracts.md) (output), §2.1, §2.6, §3–§6, §8, §9.1 (inputs) · Last updated: 2026-11-25
 
 ## 1. Purpose and scope
 
@@ -170,8 +170,8 @@ class Predicate(Protocol):
 class Param:
     name: str
     type: Literal["float", "int", "service", "signal"]
-    min: float | None = None       # inclusive
-    max: float | None = None       # inclusive
+    # its inclusive range is config, not code: `predicates.<name>.<param>: {min, max}` in
+    # config/faultloom.yaml, so ranges enter the config lock (03 §7); non-numeric params have none
 
 @dataclass(frozen=True)
 class PredicateResult:

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Veyltrace mark (original, #679): two dependency paths that converge on one root cause.
+       Brand green #00AE42 from the v1.0 palette; white strokes. Source for every app icon:
+       `pnpm icons` regenerates src-tauri/icons/ from this file; the shell pages show it too. -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="#00AE42"/>
+  <path d="M262 290 L512 742 L762 290" fill="none" stroke="#FFFFFF" stroke-width="92"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="262" cy="290" r="70" fill="#FFFFFF"/>
+  <circle cx="762" cy="290" r="70" fill="#FFFFFF"/>
+  <circle cx="512" cy="742" r="104" fill="#FFFFFF"/>
+  <circle cx="512" cy="742" r="50" fill="#00873A"/>
+</svg>
