@@ -7,7 +7,8 @@
 //! connection with the pin (`tls.rs`) and streams the answer back (event streams included).
 //!
 //! - The console learns `{port, key, platform}` from an initialization script the shell injects
-//!   (`window.__VEYLTRACE_LINK__`); no IPC command is involved.
+//!   (`window.__VEYLTRACE_LINK__`); no IPC command is involved. On Android it also carries
+//!   `device`, the phone's model (`device_model_name`), the default name it pairs under.
 //! - Every request must carry `x-veyltrace-link: <key>`, a random 32-byte key made at launch, so
 //!   another app on the phone cannot use the forwarder. It names its gateway in
 //!   `x-veyltrace-target` and, when paired with a pin, `x-veyltrace-pin`. Those three headers, and
@@ -86,11 +87,55 @@ pub struct Link {
 
 impl Link {
     /// The initialization script that tells the console where the link is.
-    pub fn script(&self, platform: &str) -> String {
-        let value = serde_json::json!({ "port": self.port, "key": self.key, "platform": platform });
+    pub fn script(&self, platform: &str, device: Option<&str>) -> String {
+        let mut value = serde_json::json!({ "port": self.port, "key": self.key, "platform": platform });
+        if let Some(device) = device {
+            value["device"] = serde_json::Value::from(device);
+        }
         format!(
             "Object.defineProperty(window, '__VEYLTRACE_LINK__', {{ value: Object.freeze({value}), writable: false, configurable: false }});"
         )
+    }
+}
+
+/// Longest model name passed on; the gateway cleans and caps names itself (`devices.clean_name`).
+const DEVICE_NAME_MAX: usize = 64;
+
+/// The phone's model as a readable device name, from Android's `Build.MANUFACTURER` and
+/// `Build.MODEL` (the `ro.product.manufacturer` and `ro.product.model` properties): "motorola" and
+/// "moto g35 5G" give "Moto g35 5G", "samsung" and "SM-S911B" give "Samsung SM-S911B". The maker is
+/// dropped when the model already names it (its first word starts the maker's name or the model
+/// starts with the maker). None when the model is empty, so the console falls back to "Android
+/// phone". Never the name the person gave the phone in Settings, which often holds their own name
+/// (lead decision, #685).
+pub fn device_model_name(manufacturer: &str, model: &str) -> Option<String> {
+    let clean = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (maker, model) = (clean(manufacturer), clean(model));
+    if model.is_empty() {
+        return None;
+    }
+    let (maker_lc, model_lc) = (maker.to_lowercase(), model.to_lowercase());
+    let first = model_lc.split(' ').next().unwrap_or_default();
+    let named = maker.is_empty()
+        || model_lc.starts_with(&maker_lc)
+        || (first.len() >= 3 && maker_lc.starts_with(first));
+    let name = if named { model } else { format!("{} {model}", capitalise(&maker)) };
+    Some(capitalise(&name).chars().take(DEVICE_NAME_MAX).collect())
+}
+
+/// Upper-case the first letter only ("moto g35" → "Moto g35"; "iPhone" stays).
+fn capitalise(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 

@@ -11,7 +11,9 @@ Storage, under `${VEYLTRACE_DATA}/gateway/`:
 - `token.sha256`, the v1.0 per-install token, still accepted: it is listed as a device named
   `LEGACY_NAME` with `device` scope, never admin (v1.0 QR codes carried the token itself, so photos
   of it may exist), and revoking it deletes the file (the clean migration of #685).
-- `last_seen.json`, written only by the gateway, at most every `security.last_seen_flush_s`.
+- `last_seen.json`, `{device_id: unix seconds}`: written when a device pairs (its first sighting),
+  then at most every `security.last_seen_flush_s`, when the gateway shuts down, and after a revoke
+  (also the CLI's).
 
 The running gateway keeps the devices in memory and reloads them whenever the directory's (or the
 legacy file's) modification time changes, which it checks on every authenticated request (one
@@ -299,7 +301,10 @@ class DeviceRegistry:
             self._devices[device.device_id] = device
             self._by_hash[device.token_sha256] = device.device_id
             self._seen[device.device_id] = self._clock()
-            self._dirty = True
+            # The claim is the device's first sighting: written at once, not at the next interval,
+            # so a device used only in its first minute, or a gateway stopped before the next flush,
+            # still shows when it was seen (#685 camera check: "Last seen: Not yet" after a scan).
+            self._write_seen()
         return token, device
 
     def revoke(self, device_id: str) -> Device | None:

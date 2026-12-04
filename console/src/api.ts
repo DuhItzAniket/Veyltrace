@@ -82,6 +82,21 @@ export interface PhoneLink {
   port: number;
   key: string;
   platform: "android" | "ios";
+  /**
+   * The phone's model as a readable name ("Moto g35 5G"), from the Android app; iOS sends none. Never
+   * a name the person set in the phone's settings.
+   */
+  device?: string;
+}
+
+/** As many characters as the gateway keeps of a device name (devices.clean_name). */
+const DEVICE_NAME_MAX = 64;
+
+/** The link's model name: a string, trimmed and at most DEVICE_NAME_MAX characters, else none. */
+function linkDevice(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const name = Array.from(raw.trim()).slice(0, DEVICE_NAME_MAX).join("").trim();
+  return name === "" ? undefined : name;
 }
 
 /** The phone app's link, or null in a browser and in the desktop app (which need none). */
@@ -94,7 +109,8 @@ export function phoneLink(): PhoneLink | null {
   if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
   if (typeof key !== "string" || key === "") return null;
   if (platform !== "android" && platform !== "ios") return null;
-  return { port, key, platform };
+  const device = linkDevice("device" in raw ? raw.device : undefined);
+  return device === undefined ? { port, key, platform } : { port, key, platform, device };
 }
 
 /** Sent on every request: a browser cannot add it to a cross-site form, so POSTs are never "simple". */

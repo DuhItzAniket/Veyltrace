@@ -199,8 +199,10 @@ a computer or a server through the app's own pinning forwarder (#685):
   `http://` goes only to the phone's own loopback, and responses stream (the event streams work).
 - **QR scanning.** The camera permission is asked only when the person taps Scan QR code. On
   Android the scanner is the app's own plugin, `veyltrace-scanner` (`ScannerPlugin.kt`): CameraX
-  frames decoded on the phone by zxing-cpp (Apache-2.0), with no Google ML Kit or Play services
-  code in the APK, so nothing is sent to Google (lead decision, #685). On iOS it is
+  frames decoded on the phone by zxing-cpp (Apache-2.0). The APK has no Google Play services, ML
+  Kit or Firebase code (lead decision, #685); it does have Google-maintained open-source
+  libraries (AndroidX, CameraX, Material Components). A scan that is cancelled before the camera
+  is ready never opens the camera (`ScanGate.kt`). On iOS it is
   `tauri-plugin-barcode-scanner` (Apple's AVFoundation). These are the app's only IPC
   permissions, one capabilities file per phone platform (`src-tauri/capabilities/android.json`,
   `ios.json`); the desktop app grants none.
@@ -228,6 +230,23 @@ a computer or a server through the app's own pinning forwarder (#685):
    app claims the code, saves the address, the pin and its own token, and opens the cases.
 3. Without a camera: type the address and the code; the app shows the certificate's fingerprint in
    groups of four for you to compare with the computer's before it pairs.
+
+**Device name.** A phone pairs under its model name by default, never the name the person gave
+the phone in Settings, which often holds their own name (lead decision, #685):
+
+- Android: `Build.MANUFACTURER` and `Build.MODEL` (read by the shell from the
+  `ro.product.manufacturer` and `ro.product.model` properties, `src/mobile.rs`) made readable, with
+  the maker dropped when the model already names it: "motorola" and "moto g35 5G" give "Moto g35
+  5G", "samsung" and "SM-S911B" give "Samsung SM-S911B" (`link::device_model_name`). The shell
+  passes it to the console in `window.__VEYLTRACE_LINK__` (`device`).
+- iOS: "iPhone" or "iPad".
+- "Android phone" or "iPhone" only when the model is empty.
+
+The Connection screen shows the name in an editable field ("This device's name") before you scan
+or type the code, and the certificate step of the typed path shows it again. The computer's
+Devices list adds the first characters of the device id when two devices share a name ("Moto g35
+5G · b7e4"), so Revoke is never pressed on the wrong one. Renaming a device from the computer
+comes later.
 
 To try the app over USB without the network, forward the phone's loopback port to a loopback
 gateway with `adb reverse tcp:<port> tcp:<port>` and pair with `http://127.0.0.1:<port>` (the only
@@ -267,6 +286,15 @@ The webview talks only to the app's own forwarder, so Android's network security
 forbids it everywhere else. The forwarder is Rust and does not use the Android trust store: a
 user-installed CA (an MDM, a corporate proxy, malware) cannot intercept a pinned connection.
 Backups are off (`allowBackup="false"`), so the token is not copied into a cloud backup.
+
+The UI runs in Android System WebView, which is part of the phone, not the APK. The manifest opts
+the app out of WebView usage and crash metrics (`android.webkit.WebView.MetricsOptOut`) and turns
+WebView Safe Browsing off (`android.webkit.WebView.EnableSafeBrowsing` false): the webview loads
+only the app's own files and the paired gateway through the forwarder, so Safe Browsing would
+protect nothing and would send URL hashes to Google. Both entries are in the built APKs (`aapt2`,
+5 Dec 2026); that WebView then sends nothing is *not verified* on the network. System components
+(WebView updates, Google Play services, Android itself) follow the phone's own settings, which
+the app does not control.
 
 Permissions of the APK. The app's own manifest declares the first four; the notification plugin and
 AndroidX add the rest when Gradle merges the manifests, so check the built APK
@@ -326,19 +354,55 @@ with git afterwards and redo any that were lost:
 
 - `app/src/main/AndroidManifest.xml`: `INTERNET`, the foreground-service pair and `CAMERA`; the
   camera features declared optional; `allowBackup="false"`; the network security config; the
-  `WatchService` declaration.
+  `WatchService` declaration; `xmlns:tools` on `<manifest>`; inside `<application>` the WebView
+  meta-data `android.webkit.WebView.MetricsOptOut` = `true` and
+  `android.webkit.WebView.EnableSafeBrowsing` = `false`; and an `androidx.startup`
+  `InitializationProvider` entry (`tools:node="merge"`) whose
+  `androidx.emoji2.text.EmojiCompatInitializer` meta-data has `tools:node="remove"`, so AndroidX's
+  emoji font loader never starts (on Android 7 to 10 it asked Google Play services for a font at
+  every launch). Check with `aapt2 dump xmltree --file AndroidManifest.xml <apk>`: both WebView
+  entries present, no `emoji` line.
 - `app/src/main/res/xml/network_security_config.xml`: cleartext only to `127.0.0.1` and
   `localhost`.
 - `app/src/main/res/values*/` (palette colours and theme) and `MainActivity.kt` (insets).
-- `app/src/main/java/dev/veyltrace/console/`: `WatchPlugin.kt` and `WatchService.kt` (alerts) and
-  `ScannerPlugin.kt` (the QR scanner), all #685.
-- `app/src/androidTest/java/dev/veyltrace/console/ScannerDecodeTest.kt`: the decoder test
-  (`./gradlew connectedArm64DebugAndroidTest` from `gen/android`, with a phone on adb).
+- `app/src/main/java/dev/veyltrace/console/`: `WatchPlugin.kt` and `WatchService.kt` (alerts),
+  `ScannerPlugin.kt` (the QR scanner) and `ScanGate.kt` (which scan is current: a scan cancelled
+  or replaced before CameraX is ready never binds the camera, and its late frame never answers a
+  newer scan), all #685.
+- `app/src/androidTest/java/dev/veyltrace/console/`: `ScannerDecodeTest.kt` (the decoder) and
+  `ScanGateTest.kt` (the scanner's races, through `ScanGate`), run with `./gradlew connectedArm64DebugAndroidTest` from
+  `gen/android`, with a phone on adb.
 - `app/build.gradle.kts`: Java 17, optional release signing, the scanner's dependencies
-  (zxing-cpp, CameraX), the test runner and the test-only Java ZXing.
+  (zxing-cpp 3.0.2, CameraX 1.5.2), the test runner and the test-only Java ZXing.
 
 `src-tauri/build.rs` gives the scanner plugin's four commands their permissions, and
 `src/mobile.rs` registers it; those live outside `gen/` and survive a regeneration.
+
+zxing-cpp is pinned at 3.0.2 (17 Feb 2026), a patch release of 3.0.0 with the same needs:
+`kotlin-stdlib` 2.2.21 and `camera-core` 1.5.2, which match the app's Kotlin Gradle plugin 2.2.10
+and CameraX 1.5.2. 3.1.0 and 3.1.1 need `kotlin-stdlib` 2.3.20, so the app's Kotlin would move to
+2.3. 3.2.0 and 3.2.1 (the newest, 3 Dec 2026) also need CameraX 1.6.2 (and `kotlin-stdlib`
+2.4.20). The ADR's dependency table has the details.
+
+#### Licences in the APK
+
+The release APK's libraries, from `app/build/outputs/sdk-dependencies/arm64Release/sdkDependencies.txt`
+and each library's Maven POM (checked 5 Dec 2026). [NOTICE](../../NOTICE) §4 has the full list.
+
+| Library | Version | Licence |
+|---|---|---|
+| zxing-cpp Android wrapper (`io.github.zxing-cpp:android`, native `libzxingcpp_android.so`) | 3.0.2 | Apache-2.0 |
+| CameraX (`androidx.camera`: core, camera2, lifecycle, view, video, featurecombinationquery) | 1.5.2 | Apache-2.0; `camera-core` also lists a BSD licence for libyuv |
+| AndroidX (appcompat, core, activity, lifecycle, webkit, emoji2, startup and others) | appcompat 1.7.1, webkit 1.14.0, emoji2 1.3.0 | Apache-2.0 |
+| Material Components (`com.google.android.material:material`) | 1.12.0 | Apache-2.0 |
+| Kotlin standard library, kotlinx.coroutines, kotlinx.serialization | 2.2.21, 1.9.0, 1.7.3 | Apache-2.0 |
+| Jackson (core, annotations, databind, datatype-json-org) | 2.15.3 | Apache-2.0 |
+| Guava listenablefuture, Error Prone, AutoValue, JetBrains and JSpecify annotations | 1.0, 2.15.0, 1.6.3, 23.0.0, 1.0.0 | Apache-2.0 |
+| Android code of Tauri, `tauri-plugin-notification`, `tauri-plugin-opener` | 2.12.7, 2.8.1, 2.7.3 | Apache-2.0 OR MIT |
+| Rust crates in `libveyltrace_app_lib.so` | `src-tauri/Cargo.lock` | not collected yet |
+
+The APK does not carry these licence texts yet, nor the Rust crates' notices: a known follow-up
+(ADR, Dependencies).
 
 #### Signing the Android release
 

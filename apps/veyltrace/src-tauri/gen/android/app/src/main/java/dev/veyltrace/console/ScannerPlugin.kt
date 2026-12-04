@@ -25,7 +25,6 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 import zxingcpp.BarcodeReader
 
 @InvokeArg
@@ -36,7 +35,8 @@ class ScanArgs {
 /**
  * The Android QR scanner (#685): CameraX frames decoded on the phone by zxing-cpp (Apache-2.0). It
  * replaces tauri-plugin-barcode-scanner on Android, whose decoder, Google ML Kit, reports telemetry
- * through Google Play services; this one has no Google code and sends nothing anywhere.
+ * through Google Play services; this one has no Play services, ML Kit or Firebase code and no
+ * network code.
  *
  * It works like that plugin's "windowed" mode, which the console's overlay expects: the camera
  * preview goes behind the webview, and the webview is made transparent while scanning, so the
@@ -49,12 +49,12 @@ class ScanArgs {
 @TauriPlugin(permissions = [Permission(strings = [Manifest.permission.CAMERA], alias = "camera")])
 class ScannerPlugin(private val activity: Activity) : Plugin(activity) {
   private lateinit var webView: WebView
-  private val pending = AtomicReference<Invoke?>(null)
   private var previewView: PreviewView? = null
   private var provider: ProcessCameraProvider? = null
   private var executor: ExecutorService? = null
   private var savedBackground: Drawable? = null
   private var backgroundChanged = false
+  private val gate = ScanGate<Invoke>()
   private val reader =
     BarcodeReader(
       BarcodeReader.Options().apply {
@@ -76,19 +76,22 @@ class ScannerPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("the camera permission is not granted")
       return
     }
-    pending.getAndSet(invoke)?.reject("cancelled: a new scan started")
-    activity.runOnUiThread { start() }
+    val (token, replaced) = gate.begin(invoke)
+    replaced?.reject("cancelled: a new scan started")
+    activity.runOnUiThread { start(token) }
   }
 
   @Command
   fun cancel(invoke: Invoke) {
-    val previous = pending.getAndSet(null)
-    activity.runOnUiThread { stop() }
-    previous?.reject("cancelled")
+    val (idle, cancelled) = gate.cancel()
+    activity.runOnUiThread { if (gate.isCurrent(idle)) stop() }
+    cancelled?.reject("cancelled")
     invoke.resolve()
   }
 
-  private fun start() {
+  /** Open the camera for the scan holding [token] (UI thread); a scan already over does nothing. */
+  private fun start(token: Long) {
+    if (!gate.isCurrent(token)) return // cancelled or replaced before the UI thread got here
     stop()
     val view = PreviewView(activity)
     view.layoutParams =
@@ -103,6 +106,11 @@ class ScannerPlugin(private val activity: Activity) : Plugin(activity) {
     val future = ProcessCameraProvider.getInstance(activity)
     future.addListener(
       {
+        // The provider can arrive after this scan was cancelled (Cancel, Back, leaving the screen)
+        // or replaced by a newer scan; stop() already ran then, so binding now would leave the
+        // camera open with no preview and nothing to stop it, and a failure would reject the newer
+        // scan (#685 review). Such a late provider is dropped: nothing was bound for this scan.
+        if (!gate.isCurrent(token)) return@addListener
         try {
           val camera = future.get()
           provider = camera
@@ -110,18 +118,18 @@ class ScannerPlugin(private val activity: Activity) : Plugin(activity) {
           preview.surfaceProvider = view.surfaceProvider
           val frames =
             ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-          frames.setAnalyzer(analysis) { image -> analyze(image) }
+          frames.setAnalyzer(analysis) { image -> analyze(image, token) }
           camera.unbindAll()
           camera.bindToLifecycle(activity as LifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, frames)
         } catch (e: Exception) {
-          fail("the camera could not start: ${e.message}")
+          fail(token, "the camera could not start: ${e.message}")
         }
       },
       ContextCompat.getMainExecutor(activity)
     )
   }
 
-  private fun analyze(image: ImageProxy) {
+  private fun analyze(image: ImageProxy, token: Long) {
     val text =
       try {
         reader.read(image).firstOrNull { it.format == BarcodeReader.Format.QR_CODE }?.text
@@ -131,15 +139,18 @@ class ScannerPlugin(private val activity: Activity) : Plugin(activity) {
         image.close()
       }
     if (text.isNullOrEmpty()) return
-    val invoke = pending.getAndSet(null) ?: return
-    activity.runOnUiThread { stop() }
+    // Only while this scan is current: a frame left over from a cancelled or replaced scan answers
+    // nothing, and above all not the newer scan's request (#685 review).
+    val (idle, invoke) = gate.finish(token) ?: return
+    activity.runOnUiThread { if (gate.isCurrent(idle)) stop() } // unless a newer scan already started
     invoke.resolve(JSObject().put("content", text))
   }
 
-  private fun fail(message: String) {
-    val invoke = pending.getAndSet(null)
-    stop()
-    invoke?.reject(message)
+  /** The scan holding [token] failed (UI thread); a scan already over is left alone. */
+  private fun fail(token: Long, message: String) {
+    val (idle, invoke) = gate.finish(token) ?: return
+    if (gate.isCurrent(idle)) stop()
+    invoke.reject(message)
   }
 
   /** Stop the camera and give the webview its background back (UI thread). */

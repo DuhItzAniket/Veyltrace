@@ -28,6 +28,7 @@ from veyltrace_gateway.app import create_app, disk_security, memory_security
 from veyltrace_gateway.audit import AuditLog, verify
 from veyltrace_gateway.auth import store_token, token_path
 from veyltrace_gateway.devices import DeviceRegistry, clean_name, token_sha256
+from veyltrace_gateway.fixtures import create_fixture_app
 from veyltrace_gateway.guard import LanInfo, ListenerTag, RateLimiter
 from veyltrace_gateway.listeners import plan_listeners
 from veyltrace_gateway.live import live_event_stream
@@ -189,12 +190,51 @@ def test_last_seen_is_flushed_at_most_every_interval(tmp_path: Path) -> None:
     registry = DeviceRegistry(tmp_path / "gateway", flush_s=60, clock=clock)
     token, device = registry.add("p", "device")
     seen = tmp_path / "gateway" / "last_seen.json"
+    claimed = int(clock.now)
+    # The claim is written at once (#685 camera check: a phone used only in its first minute showed
+    # "Last seen: Not yet" after a restart), later uses at most once per interval.
+    assert json.loads(seen.read_text(encoding="utf-8")) == {device.device_id: claimed}
+    clock.now += 10
     registry.authenticate(token)
-    assert not seen.exists()
+    assert json.loads(seen.read_text(encoding="utf-8")) == {device.device_id: claimed}
     clock.now += 61
     registry.authenticate(token)
-    assert device.device_id in json.loads(seen.read_text(encoding="utf-8"))
+    assert json.loads(seen.read_text(encoding="utf-8")) == {device.device_id: int(clock.now)}
     assert token not in seen.read_text(encoding="utf-8")
+
+
+def test_the_gateway_writes_last_seen_when_it_shuts_down(tmp_path: Path) -> None:
+    # #685 camera check: uses inside the flush interval were lost when the gateway stopped.
+    clock = Clock()
+    settings = _settings()
+    registry = DeviceRegistry(tmp_path / "gateway", flush_s=60, clock=clock)
+    security = disk_security(settings, tmp_path / "data")
+    security.devices = registry
+    app = create_app(settings, config_dir=CONFIG, runs=tmp_path / "runs", security=security)
+    token, device = registry.add("p", "device")
+    seen = tmp_path / "gateway" / "last_seen.json"
+
+    async def serve_once() -> None:
+        async with app.router.lifespan_context(app):
+            clock.now += 10
+            assert registry.authenticate(token) == device
+            assert json.loads(seen.read_text(encoding="utf-8"))[device.device_id] == int(clock.now) - 10
+
+    asyncio.run(serve_once())
+    assert json.loads(seen.read_text(encoding="utf-8")) == {device.device_id: int(clock.now)}
+
+    # The fixture gateway (`--fixtures`) authenticates devices too, so it flushes the same way.
+    fixtures = create_fixture_app(
+        settings, repo_root() / "console" / "src" / "fixtures", config_dir=CONFIG, security=security
+    )
+
+    async def serve_fixtures() -> None:
+        async with fixtures.router.lifespan_context(fixtures):
+            clock.now += 10
+            assert registry.authenticate(token) == device
+
+    asyncio.run(serve_fixtures())
+    assert json.loads(seen.read_text(encoding="utf-8")) == {device.device_id: int(clock.now)}
 
 
 # --- pairing codes -----------------------------------------------------------------------------

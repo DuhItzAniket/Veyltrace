@@ -6,9 +6,10 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DeviceList, PairingClaim, PairingCode } from "../../../contracts/generated/ts/api";
-import { setConnection } from "../api";
+import { phoneLink, setConnection } from "../api";
 import { loadConnection, saveConnection } from "../connection";
 import { Raw, present, renderAt, stubGateway } from "../test/gateway";
+import { defaultDeviceName } from "./Connection";
 import { SCANNING_CLASS } from "./scanSession";
 
 const scanner = vi.hoisted(() => ({
@@ -241,6 +242,40 @@ describe("Devices page", () => {
     });
   });
 
+  it("tells devices with the same name apart by their id, in the list and the revoke dialog", async () => {
+    // Lead decision for #685: two phones of one model pair under the same name, so Revoke must not be
+    // able to hit the wrong one.
+    const moto = (device_id: string) => ({
+      ...present(deviceList.items[0]),
+      device_id,
+      name: "Moto g35 5G",
+    });
+    const calls = stubGateway({
+      "/devices": {
+        ...deviceList,
+        items: [...deviceList.items, moto("b7e4a1c2d3e4f506"), moto("c1d2e3f4a5b6c708")],
+      },
+      "/devices/c1d2e3f4a5b6c708/revoke": moto("c1d2e3f4a5b6c708"),
+    });
+    renderAt("/devices");
+    const table = within(await screen.findByRole("table", { name: "Paired devices" }));
+    expect(table.getByRole("rowheader", { name: /^Moto g35 5G · b7e4/ })).toBeTruthy();
+    expect(table.getByRole("rowheader", { name: /^Moto g35 5G · c1d2/ })).toBeTruthy();
+    expect(table.getByRole("rowheader", { name: /^Pixel 8$/ })).toBeTruthy(); // a unique name stays as it is
+    expect(table.getByRole("button", { name: "Revoke Pixel 8" })).toBeTruthy();
+    expect(table.getByRole("button", { name: "Revoke Moto g35 5G · b7e4" })).toBeTruthy();
+    fireEvent.click(table.getByRole("button", { name: "Revoke Moto g35 5G · c1d2" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Revoke Moto g35 5G · c1d2?" }));
+    expect(dialog.getByRole("heading", { name: "Revoke Moto g35 5G · c1d2?" })).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Revoke Moto g35 5G · c1d2" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.url.pathname)).toEqual([
+      "/api/v1/devices/c1d2e3f4a5b6c708/revoke",
+    ]);
+  });
+
   it("signs this console out when it revokes its own device", async () => {
     const own = { origin: "", token: "my-token", pin: "" };
     saveConnection(own);
@@ -334,6 +369,45 @@ describe("pairing panel", () => {
   });
 });
 
+/**
+ * Advance fake time in `STEP_MS` steps, each inside `act()` so React flushes its renders and effects
+ * between steps, until `done()` holds; fail after `limitMs` of fake time. The Devices page turns
+ * polling on in an effect and the countdown ticks from an interval set in another, so when either
+ * starts depends on when React flushes, which a loaded CI runner delays: a fixed "advance 5 s, then
+ * look" raced it (#691 CI). The bound is fake time, so a slow runner only takes longer in real time.
+ */
+async function advanceUntil(done: () => boolean, what: string, limitMs: number): Promise<void> {
+  for (let waited = 0; !done(); waited += STEP_MS) {
+    if (waited >= limitMs) throw new Error(`still waiting after ${String(limitMs)} ms of fake time: ${what}`);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STEP_MS);
+    });
+  }
+}
+
+/** Step through fake time until the page has fetched the device list once more than it had. */
+async function nextDevicePoll(calls: readonly { url: URL }[]): Promise<void> {
+  const reads = () => calls.filter((c) => c.url.pathname === "/api/v1/devices").length;
+  const before = reads();
+  await advanceUntil(() => reads() > before, "the next device-list poll", ONE_POLL_MS);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(STEP_MS); // let that poll's answer render
+  });
+}
+
+/**
+ * Step through fake time until `text` is on the page, within `limitMs` of fake time: by default one
+ * poll, so a change that needs a second poll to see a claimant fails.
+ */
+async function untilText(text: string, limitMs = ONE_POLL_MS): Promise<void> {
+  await advanceUntil(() => screen.queryByText(text) !== null, `the text "${text}"`, limitMs);
+}
+
+const STEP_MS = 250; // a priori: well under the 5 s poll and the 1 s countdown tick
+// One poll (Devices.tsx POLL_MS = 5 s) plus 1 s, the old fixed advance plus findBy's default wait:
+// the poll starts within the first step, its answer renders within the next.
+const ONE_POLL_MS = 6_000;
+
 /** The code, its QR code and its countdown are nowhere in the page. */
 function expectNoCode() {
   expect(document.body.innerHTML).not.toContain("ABCDE");
@@ -364,16 +438,11 @@ describe("pairing code as a secret on screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Make a pairing code" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
     // A poll with the same devices leaves the code up.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
+    await nextDevicePoll(calls);
     expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
 
     listed = { ...deviceList, items: [...deviceList.items, kitchen] };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    await untilText("Paired: Kitchen tablet");
     expectNoCode();
     expect(screen.queryByRole("button", { name: "New code" })).toBeNull();
     expect(screen.getByRole("rowheader", { name: /Kitchen tablet/ })).toBeTruthy();
@@ -413,10 +482,7 @@ describe("pairing code as a secret on screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Make a pairing code" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
     listed = { ...deviceList, items: [...deviceList.items, kitchen] };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    await untilText("Paired: Kitchen tablet");
     expectNoCode();
     fireEvent.click(screen.getByRole("button", { name: "Pair an admin browser" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
@@ -432,10 +498,7 @@ describe("pairing code as a secret on screen", () => {
     renderAt("/devices");
     fireEvent.click(await screen.findByRole("button", { name: "Make a pairing code" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4000);
-    });
-    expect(await screen.findByText("This code expired; make a new one.")).toBeTruthy();
+    await untilText("This code expired; make a new one.", 4_000); // a 3 s code, plus the 1 s tick
     expectNoCode();
     expect(screen.getByRole("button", { name: "Make a pairing code" })).toBeTruthy();
   });
@@ -462,38 +525,34 @@ describe("pairing code as a secret on screen", () => {
       name: "Kitchen tablet",
     };
     let listed = deviceList;
-    stubGateway({ "/devices": () => listed, "/pairing": answer(201, pairingCode()) });
+    const calls = stubGateway({ "/devices": () => listed, "/pairing": answer(201, pairingCode()) });
     renderAt("/devices");
     expect(await screen.findByRole("rowheader", { name: /Pixel 8/ })).toBeTruthy();
     listed = { ...deviceList, items: [...deviceList.items, viaCli] }; // paired elsewhere; no refetch here
     fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
+    await nextDevicePoll(calls);
     expect(screen.queryByText("Paired: CLI laptop")).toBeNull();
     expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
     expect(screen.getByRole("rowheader", { name: /CLI laptop/ })).toBeTruthy();
 
     // The device that does use this code is still named.
     listed = { ...listed, items: [...listed.items, kitchen] };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    await untilText("Paired: Kitchen tablet");
     expectNoCode();
   });
 
-  it("falls back to the first poll for the devices listed before the code when the list cannot be read", async () => {
+  it("tells the devices paired after the code by their pairing time when the list cannot be read", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const kitchen = {
       ...present(deviceList.items[0]),
       device_id: "3a4b5c6d7e8f9001",
       name: "Kitchen tablet",
+      created_at: "2026-12-04T10:31:00Z", // after the code was made (10:30:00, gateway clock)
     };
     let listed = deviceList;
     let failNext = false;
-    stubGateway({
+    const calls = stubGateway({
       "/devices": () => {
         if (!failNext) return listed;
         failNext = false;
@@ -507,15 +566,47 @@ describe("pairing code as a secret on screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
     expect(failNext).toBe(false);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
+    // A poll with only the devices paired before the code leaves it up.
+    await nextDevicePoll(calls);
     expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
     listed = { ...deviceList, items: [...deviceList.items, kitchen] };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
+    await untilText("Paired: Kitchen tablet");
+    expectNoCode();
+  });
+
+  it("names a device that claims the code before the first poll when the list cannot be read", async () => {
+    // Review of #691 at db7b1d6c (Devices.tsx ~119): with the read after the code failing, the first
+    // poll's list stood in for it, so a device that had already claimed the code by then was taken
+    // for one listed before the code, and the used code stayed on screen until it ran out.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const kitchen = {
+      ...present(deviceList.items[0]),
+      device_id: "3a4b5c6d7e8f9001",
+      name: "Kitchen tablet",
+      created_at: "2026-12-04T10:30:20Z", // the gateway's clock: 20 s after the code was made
+      last_seen_at: null,
+    };
+    let listed = deviceList;
+    let failNext = false;
+    const calls = stubGateway({
+      "/devices": () => {
+        if (!failNext) return listed;
+        failNext = false;
+        return error(503, "unavailable");
+      },
+      // Made at 10:30:00 by the gateway's clock: it runs out at 10:35:00, 300 s later.
+      "/pairing": answer(201, pairingCode()),
     });
-    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    renderAt("/devices");
+    expect(await screen.findByRole("rowheader", { name: /Pixel 8/ })).toBeTruthy();
+    failNext = true; // the read right after the code is made fails
+    fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    expect(failNext).toBe(false);
+    const reads = calls.filter((c) => c.url.pathname === "/api/v1/devices").length;
+    listed = { ...deviceList, items: [...deviceList.items, kitchen] }; // claimed before any poll
+    await untilText("Paired: Kitchen tablet");
+    expect(calls.filter((c) => c.url.pathname === "/api/v1/devices").length).toBe(reads + 1);
     expectNoCode();
   });
 
@@ -527,10 +618,19 @@ describe("pairing code as a secret on screen", () => {
       ...present(deviceList.items[0]),
       device_id: "3a4b5c6d7e8f9002",
       name: "CLI laptop",
+      // Paired in the same second the code was made (10:30:00 by the gateway's clock), just before it.
+      created_at: "2026-12-04T10:30:00Z",
+    };
+    // A v1.0 token file has no pairing time of its own: it counts as listed before the code.
+    const oldToken = {
+      ...present(deviceList.items[2]),
+      device_id: "5a6b7c8d9e0f1023",
+      name: "Old token",
+      created_at: "2026-12-04T10:32:00Z",
     };
     let listed = deviceList;
     let failNext = false;
-    stubGateway({
+    const calls = stubGateway({
       "/devices": () => {
         if (!failNext) return listed;
         failNext = false;
@@ -540,17 +640,16 @@ describe("pairing code as a secret on screen", () => {
     });
     renderAt("/devices");
     expect(await screen.findByRole("rowheader", { name: /Pixel 8/ })).toBeTruthy();
-    listed = { ...deviceList, items: [...deviceList.items, elsewhere] }; // paired from the CLI, unseen
+    // Paired from the CLI, unseen here.
+    listed = { ...deviceList, items: [...deviceList.items, elsewhere, oldToken] };
     failNext = true;
     fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(screen.queryByText("Paired: CLI laptop")).toBeNull();
+    // Two polls: neither names a device paired before the code as its claimant.
+    await nextDevicePoll(calls);
+    expect(screen.queryByText(/^Paired: /)).toBeNull();
+    await nextDevicePoll(calls);
+    expect(screen.queryByText(/^Paired: /)).toBeNull();
     expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
   });
 });
@@ -720,6 +819,129 @@ describe("pairing on the Connection screen", () => {
     expect(await screen.findByText(/token saved/)).toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>("Access token").value).toBe("");
     expect(document.body.textContent).not.toContain("secret-saved-token");
+  });
+});
+
+/** The name sent with the (only) claim. */
+function claimedName(calls: readonly { url: URL; body: string | null }[]): unknown {
+  const claims = calls.filter((c) => c.url.pathname === "/api/v1/pairing/claim");
+  expect(claims).toHaveLength(1);
+  const body: unknown = JSON.parse(present(claims[0]?.body));
+  return typeof body === "object" && body !== null && "name" in body ? body.name : undefined;
+}
+
+const IPAD_UA =
+  "Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+// iPadOS webviews ask for desktop pages, so their user agent says Macintosh; an iPhone's never does.
+const IPAD_DESKTOP_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+const IPHONE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+
+describe("device names (lead decision for #685)", () => {
+  function setModel(device: unknown): void {
+    Reflect.set(window, "__VEYLTRACE_LINK__", { port: 47123, key: "link-key", platform: "android", device });
+  }
+
+  it("reads the phone's model from the link defensively", () => {
+    setModel("  Moto g35 5G  ");
+    expect(phoneLink()?.device).toBe("Moto g35 5G");
+    setModel("x".repeat(80));
+    expect(phoneLink()?.device).toBe("x".repeat(64));
+    for (const bad of [42, null, "   ", { name: "Moto" }]) {
+      setModel(bad);
+      expect(phoneLink()).toEqual({ port: 47123, key: "link-key", platform: "android" });
+    }
+  });
+
+  it("names the device after its model, and falls back when there is none", () => {
+    const android = { port: 1, key: "k", platform: "android" } as const;
+    const ios = { port: 1, key: "k", platform: "ios" } as const;
+    expect(defaultDeviceName({ ...android, device: " Moto g35 5G " })).toBe("Moto g35 5G");
+    expect(defaultDeviceName({ ...android, device: "  " })).toBe("Android phone");
+    expect(defaultDeviceName(android)).toBe("Android phone");
+    expect(defaultDeviceName(ios, IPHONE_UA)).toBe("iPhone");
+    expect(defaultDeviceName(ios, IPAD_UA)).toBe("iPad");
+    expect(defaultDeviceName(ios, IPAD_DESKTOP_UA)).toBe("iPad");
+    // A browser is never named after a model, even if a page set one.
+    expect(defaultDeviceName(null, IPAD_UA)).toBe("Browser on iPad");
+  });
+
+  it("claims a scanned code under the phone's model", async () => {
+    setModel("Moto g35 5G");
+    const cam = camera("android");
+    cam.permission("granted");
+    cam.scanGives(pairingCode().payload);
+    const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
+    renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(claimedName(calls)).toBe("Moto g35 5G");
+  });
+
+  it.each([
+    ["android", undefined, "Android phone"],
+    ["ios", undefined, "iPhone"],
+  ] as const)("claims a scanned code in the %s app without a model as %s", async (platform, device, name) => {
+    Reflect.set(window, "__VEYLTRACE_LINK__", { port: 47123, key: "link-key", platform, device });
+    const cam = camera(platform);
+    cam.permission("granted");
+    cam.scanGives(pairingCode().payload);
+    const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
+    renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(claimedName(calls)).toBe(name);
+  });
+
+  it("claims a typed code under the phone's model, shown on the certificate step", async () => {
+    setModel("Moto g35 5G");
+    const calls = stubGateway({
+      "/__veyltrace/peer": { fingerprint: PIN },
+      "/pairing/claim": answer(201, claimed),
+    });
+    renderAt("/connection");
+    expect(screen.getByLabelText<HTMLInputElement>("This device's name").value).toBe("Moto g35 5G");
+    await pairByHand(LAN);
+    const confirm = within(await screen.findByRole("group", { name: `Certificate of ${LAN}` }));
+    // One name field on screen: the certificate step's.
+    expect(screen.getAllByLabelText("This device's name")).toHaveLength(1);
+    expect(confirm.getByLabelText<HTMLInputElement>("This device's name").value).toBe("Moto g35 5G");
+    fireEvent.click(confirm.getByRole("button", { name: "It matches, pair" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(claimedName(calls)).toBe("Moto g35 5G");
+  });
+
+  it.each([
+    ["the edited name", "  Kitchen phone ", "Kitchen phone"],
+    ["the default name when the field is left blank", "   ", "Moto g35 5G"],
+  ])("claims under %s from the certificate step", async (_, typed, sent) => {
+    setModel("Moto g35 5G");
+    const calls = stubGateway({
+      "/__veyltrace/peer": { fingerprint: PIN },
+      "/pairing/claim": answer(201, claimed),
+    });
+    renderAt("/connection");
+    await pairByHand(LAN);
+    const confirm = within(await screen.findByRole("group", { name: `Certificate of ${LAN}` }));
+    fireEvent.change(confirm.getByLabelText("This device's name"), { target: { value: typed } });
+    // Editing the name does not drop the certificate step.
+    fireEvent.click(confirm.getByRole("button", { name: "It matches, pair" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(claimedName(calls)).toBe(sent);
+  });
+
+  it("keeps a name edited on the certificate step when the person cancels it", async () => {
+    setModel("Moto g35 5G");
+    stubGateway({ "/__veyltrace/peer": { fingerprint: PIN } });
+    renderAt("/connection");
+    await pairByHand(LAN);
+    const confirm = within(await screen.findByRole("group", { name: `Certificate of ${LAN}` }));
+    fireEvent.change(confirm.getByLabelText("This device's name"), { target: { value: "Kitchen phone" } });
+    fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+    expect(screen.getAllByLabelText<HTMLInputElement>("This device's name").map((e) => e.value)).toEqual([
+      "Kitchen phone",
+    ]);
   });
 });
 

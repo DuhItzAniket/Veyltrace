@@ -320,6 +320,7 @@ def create_app(
             if alerts is not None:
                 alerts.stop()  # first, so it queues no run into a closed runner
             runner.close()  # kills a run in progress; queued jobs end failed (cancelled)
+            guards.devices.flush(force=True)  # last-seen times since the last interval (#685)
 
     app = FastAPI(
         title="Veyltrace gateway", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan

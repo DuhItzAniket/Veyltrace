@@ -62,7 +62,7 @@ To keep the port without typing it each time, set `lan_port: 8443` under `api:` 
 
 1. Open the Veyltrace app on the phone, go to **Connection** and tap **Scan QR code**. The app asks for the camera only now.
 2. Point it at the QR code on the computer.
-3. The phone is paired. It is listed in **Devices** on the computer under its name.
+3. The phone is paired. It is listed in **Devices** on the computer under its name ([§4.4](#44-the-name-a-device-pairs-under)).
 
 The QR code holds the code, the address and the certificate's fingerprint. It never holds the token. A photo of it is useless once the code is used or 5 minutes have passed.
 
@@ -83,6 +83,18 @@ Use this if the camera does not work.
 - **"Wrong, expired or already used"** (`401 pairing_refused`): make a new code. A code works once, for 5 minutes.
 - If you just made the code and it still fails, someone else may have used it first. Open **Devices**, revoke any device you don't recognise, and pair again.
 - After 20 wrong codes, the gateway cancels every waiting code. Make a new one.
+
+### 4.4 The name a device pairs under
+
+The phone app pairs under the phone's model name, never the name you gave the phone in its settings (that name often holds your own name).
+
+- **Android:** the maker and model the phone reports, made readable. The maker is left out when the model already names it, so a Motorola moto g35 5G pairs as "Moto g35 5G" and a Samsung SM-S911B as "Samsung SM-S911B".
+- **iPhone and iPad:** "iPhone" or "iPad".
+- If the phone reports no model, the name is "Android phone" or "iPhone".
+
+You can change the name before you pair: the **Connection** screen shows it in the field **This device's name** before you scan or type the code, and the certificate step ([§4.2](#42-type-the-address-and-the-code)) shows it again. A browser pairs as "Browser on" and its system, for example "Browser on Windows".
+
+If two devices have the same name, **Devices** on the computer adds the first characters of each one's id, for example "Moto g35 5G · b7e4", so you can tell which one to revoke. You cannot rename a device from the computer yet; that comes later.
 
 ## 5. Tailscale: reach your computer from anywhere
 
@@ -105,7 +117,12 @@ The phone pins the certificate, exactly as on Wi-Fi.
 
 This computer keeps working without a token. With the HTTPS port on, `public_url` names that port, which always needs a token, and the desktop app's own window on `127.0.0.1` stays open, as in [§3](#3-setup-b-desktop-plus-phone). Only a `public_url` that is not loopback **with no HTTPS port** (a proxy or forwarder in front of `127.0.0.1`, as in [§5.2](#52-way-2-tailscale-serve-for-a-checkout-or-a-server)) turns the token on for this computer too.
 
-> **Warning:** while the HTTPS port is on, never point a reverse proxy or other forwarder at the gateway's plain port on `127.0.0.1` (8000 from a checkout; the desktop app picks its own). That port is this computer's open window, and `public_url` does not turn its token on when the HTTPS port exists. A forwarder that sends `Host: 127.0.0.1` (nginx's default `proxy_pass`, a raw TCP or SSH forward) therefore gives everyone who reaches it full control of the gateway without pairing. (`tailscale serve` sends its `ts.net` name instead, which the gateway refuses until you add it to `allowed_hosts`, and that turns the token on.) Point the proxy at the HTTPS port (8443 here) instead, or add the proxy's name to `allowed_hosts` as in [§5.2](#52-way-2-tailscale-serve-for-a-checkout-or-a-server), which turns the token on for this computer too.
+> **Warning:** while the HTTPS port is on, never point a reverse proxy or other forwarder at the gateway's plain port on `127.0.0.1` (8000 from a checkout; the desktop app picks its own). That port is this computer's open window, and `public_url` does not turn its token on when the HTTPS port exists. That port checks only the name in each request's `Host` header. Any request that reaches it naming `127.0.0.1`, `localhost` or `[::1]` gets full control of the gateway without pairing:
+> - A reverse proxy that rewrites the name to `127.0.0.1` (nginx's default `proxy_pass http://127.0.0.1:8000`) does this for everyone who reaches the proxy.
+> - A raw TCP or SSH forward keeps the name the client used. It does this only for clients that use a loopback address themselves: `ssh -L 9000:127.0.0.1:8000 <this computer>`, run on another computer, makes that computer's browser send `127.0.0.1:9000`. A client that reaches such a forward by a network name or address (`192.168.1.20`, a Tailscale address) is refused (`400 invalid_host`).
+> - `tailscale serve` sends its `ts.net` name, which the gateway refuses until you add it to `allowed_hosts`, and that turns the token on.
+>
+> Point the proxy at the HTTPS port (8443 here) instead, or add the proxy's name to `allowed_hosts` as in [§5.2](#52-way-2-tailscale-serve-for-a-checkout-or-a-server), which turns the token on for this computer too.
 
 From a checkout you can skip the config: `uv run python -m veyltrace_gateway pair --lan-port 8443 --url https://100.x.y.z:8443`.
 

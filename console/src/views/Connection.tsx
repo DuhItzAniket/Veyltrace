@@ -97,10 +97,17 @@ function platformGuess(ua: string): string {
   return "this device";
 }
 
-/** The name this device gets in the Devices list unless the person types another. */
+/**
+ * The name this device gets in the Devices list unless the person types another: in the phone app the
+ * model, never a name set in the phone's settings. Android's app sends it ("Moto g35 5G"); iOS gives
+ * only "iPhone" or "iPad" (an iPad's webview may say Macintosh, which an iPhone never does).
+ */
 export function defaultDeviceName(link: PhoneLink | null, ua: string = navigator.userAgent): string {
-  if (link?.platform === "android") return "Android phone";
-  if (link?.platform === "ios") return "iPhone";
+  if (link?.platform === "android") {
+    const model = link.device?.trim() ?? "";
+    return model !== "" ? model : "Android phone";
+  }
+  if (link?.platform === "ios") return ua.includes("iPad") || ua.includes("Macintosh") ? "iPad" : "iPhone";
   return `Browser on ${platformGuess(ua)}`;
 }
 
@@ -198,6 +205,38 @@ function ScanOverlay({ onCancel }: { onCancel: () => void }) {
       </button>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * The name this device is paired under. One field on screen at a time: in the form, or on the
+ * certificate step (which hides the form's), so the person can still change it before pairing.
+ */
+function DeviceNameField({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>This device&apos;s name</label>
+      <input
+        id={id}
+        type="text"
+        autoComplete="off"
+        maxLength={200}
+        value={value}
+        aria-describedby={`${id}-help`}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+      />
+      <small id={`${id}-help`}>Shown in the computer&apos;s Devices list, where it can be revoked.</small>
+    </div>
   );
 }
 
@@ -631,23 +670,9 @@ export function Connection() {
                   }}
                 />
               </div>
-              <div className="field">
-                <label htmlFor="pair-name">This device&apos;s name</label>
-                <input
-                  id="pair-name"
-                  type="text"
-                  autoComplete="off"
-                  maxLength={200}
-                  value={deviceName}
-                  aria-describedby="pair-name-help"
-                  onChange={(e) => {
-                    setDeviceName(e.target.value);
-                  }}
-                />
-                <small id="pair-name-help">
-                  Shown in the computer&apos;s Devices list, where it can be revoked.
-                </small>
-              </div>
+              {pairState.kind !== "confirm" && (
+                <DeviceNameField id="pair-name" value={deviceName} onChange={setDeviceName} />
+              )}
               {pairState.kind !== "confirm" && (
                 <div className="actions">
                   <button
@@ -672,6 +697,7 @@ export function Connection() {
                     If the computer shows &quot;none: public certificate&quot;, there is nothing to compare:
                     the app then checks the certificate against the public certificate authorities instead.
                   </p>
+                  <DeviceNameField id="confirm-name" value={deviceName} onChange={setDeviceName} />
                   <div className="actions">
                     <button
                       type="button"

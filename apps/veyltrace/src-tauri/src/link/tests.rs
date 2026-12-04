@@ -15,7 +15,7 @@ use tokio_rustls::TlsAcceptor;
 
 use super::tls::{self, LinkError, Scheme};
 use super::watch::{notification_id, Notifier, SseParser, WatchRequest, WatchStatus, Watcher};
-use super::{start, Control, Link};
+use super::{device_model_name, start, Control, Link};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap()
@@ -105,7 +105,7 @@ async fn raw(port: u16, request: &str) -> (u16, String) {
 }
 
 fn link_key(link: &Link) -> String {
-    let script = link.script("android");
+    let script = link.script("android", None);
     let start = script.find("\"key\":\"").unwrap() + 7;
     script[start..start + 64].to_owned()
 }
@@ -235,10 +235,44 @@ fn peer_fingerprint_reads_the_certificate_without_sending_a_request() {
 fn the_init_script_freezes_the_link_values() {
     let rt = runtime();
     let link = start(rt.handle(), Arc::new(NoControl)).unwrap();
-    let script = link.script("ios");
+    let script = link.script("ios", None);
     assert!(script.contains("__VEYLTRACE_LINK__") && script.contains("writable: false"));
     assert!(script.contains(&format!("\"port\":{}", link.port)) && script.contains("\"platform\":\"ios\""));
+    assert!(!script.contains("\"device\""));
     assert_eq!(link_key(&link).len(), 64);
+    // The model name travels as a JSON string, quotes and all.
+    let android = link.script("android", Some("Moto \"g35\" 5G"));
+    assert!(android.contains(r#""device":"Moto \"g35\" 5G""#), "{android}");
+}
+
+#[test]
+fn the_default_device_name_is_the_readable_phone_model() {
+    // Lead decision (#685): the model from Build.MANUFACTURER and Build.MODEL, never the name the
+    // person gave the phone; the maker is dropped when the model already names it.
+    let cases = [
+        (("motorola", "moto g35 5G"), Some("Moto g35 5G")),
+        (("samsung", "SM-S911B"), Some("Samsung SM-S911B")),
+        (("Google", "Pixel 8"), Some("Google Pixel 8")),
+        (("OnePlus", "OnePlus 9"), Some("OnePlus 9")),
+        (("Xiaomi", "Redmi Note 12"), Some("Xiaomi Redmi Note 12")),
+        (("HUAWEI", "ELE-L29"), Some("HUAWEI ELE-L29")),
+        (("", "Pixel 8"), Some("Pixel 8")),
+        (
+            (
+                "  motorola ",
+                "  moto  g(7)
+",
+            ),
+            Some("Moto g(7)"),
+        ),
+        (("Google", ""), None),
+        (("Google", "  	 "), None),
+    ];
+    for ((maker, model), expected) in cases {
+        assert_eq!(device_model_name(maker, model).as_deref(), expected, "{maker:?} {model:?}");
+    }
+    let long = "x".repeat(200);
+    assert_eq!(device_model_name("", &long).map(|n| n.chars().count()), Some(64));
 }
 
 #[test]

@@ -5,7 +5,7 @@
 //! - The forwarder (`link`) starts before the window, and the window gets `{port, key, platform}`
 //!   through an initialization script, so the console's first request already goes through it.
 //! - The QR scanner on Android is the app's own `veyltrace-scanner` plugin (`ScannerPlugin.kt`:
-//!   zxing-cpp on CameraX frames, decoded on the phone; no Google code, nothing sent anywhere). On
+//!   zxing-cpp on CameraX frames, decoded on the phone, with no network code). On
 //!   iOS it is `tauri-plugin-barcode-scanner` (Apple's AVFoundation). The mobile-only capabilities
 //!   `capabilities/android.json` and `capabilities/ios.json` allow only the scan, cancel and camera
 //!   permission commands. The desktop app grants no capability. Lead decision for #685: ML Kit
@@ -112,11 +112,43 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         link::start(runtime.handle(), control.clone()).map_err(|e| format!("cannot start the link: {e}"))?;
     app.manage(Runtime0(runtime));
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-        .initialization_script(link.script(PLATFORM))
+        .initialization_script(link.script(PLATFORM, device_name().as_deref()))
         .build()
         .map_err(|e| format!("cannot open the window: {e}"))?;
     control.resume();
     Ok(())
+}
+
+/// The phone's model as the default device name (`link::device_model_name`). Android reads the
+/// two system properties `Build.MANUFACTURER` and `Build.MODEL` come from; iOS gives none here, and
+/// the console names it from the user agent ("iPhone", "iPad").
+fn device_name() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        link::device_model_name(
+            &system_property(c"ro.product.manufacturer"),
+            &system_property(c"ro.product.model"),
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// One Android system property, or "" (bionic's `__system_property_get`; values are at most 91
+/// bytes, `PROP_VALUE_MAX` 92 with the terminator).
+#[cfg(target_os = "android")]
+fn system_property(name: &std::ffi::CStr) -> String {
+    let mut value = [0 as libc::c_char; 92];
+    // SAFETY: `name` is NUL-terminated and `value` holds PROP_VALUE_MAX bytes, as bionic requires;
+    // it writes at most that many bytes and always ends them with a NUL, and `value` starts zeroed,
+    // so `CStr::from_ptr` finds a terminator inside the buffer either way.
+    let text = unsafe {
+        libc::__system_property_get(name.as_ptr(), value.as_mut_ptr());
+        std::ffi::CStr::from_ptr(value.as_ptr())
+    };
+    text.to_string_lossy().into_owned()
 }
 
 struct AppNotifier(AppHandle);

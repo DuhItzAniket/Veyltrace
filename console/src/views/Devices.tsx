@@ -47,8 +47,8 @@ function clock(seconds: number): string {
  * What the pairing panel shows. The code (and so its QR code) lives only in the `shown` stage, in this
  * component's state: leaving that stage, because a device claimed it or it ran out, drops it.
  * `before` holds the device ids listed after the code was made but before it was shown, so no device
- * in it can have used the code (null when that list could not be read: the first list fetched after the
- * code was shown then sets it, never the cached one, which may predate a device paired elsewhere).
+ * in it can have used the code. It is null when that list could not be read: the devices the gateway
+ * says it paired at or before the second it made the code then count as listed before (`pairedSince`).
  */
 type Stage =
   | { kind: "idle" }
@@ -58,6 +58,50 @@ type Stage =
 
 function idsOf(devices: readonly DeviceInfo[]): ReadonlySet<string> {
   return new Set(devices.map((d) => d.device_id));
+}
+
+/** An ISO time in whole seconds since the epoch (NaN if it does not parse). */
+function epochSeconds(iso: string): number {
+  return Date.parse(iso) / 1000;
+}
+
+/**
+ * The devices in `devices` that the gateway paired after it made `code`, for when the list read right
+ * after the code was made failed (#691 review: the first poll's list stood in for it, so a device that
+ * had already claimed the code by then was never named). Both times come from the gateway's clock, so
+ * the browser's clock does not matter: the code was made at its expiry less its lifetime. That is in
+ * whole seconds and can be up to a second late (`expires_in_s` is rounded down), so a device paired in
+ * that second counts as paired before: never one paired elsewhere just before the code (the stale-cache
+ * bug), at worst a claim within a second or two of the code being made, which a person scanning or
+ * typing it cannot do. A device without a usable pairing time (paired before v1.1) counts as before.
+ */
+function pairedSince(code: PairingCode, devices: readonly DeviceInfo[]): DeviceInfo[] {
+  const madeAt = epochSeconds(code.expires_at) - code.expires_in_s;
+  // NaN compares false, so an unreadable time leaves the device out (the code then runs out as usual).
+  return devices.filter((d) => !d.legacy && epochSeconds(d.created_at) > madeAt);
+}
+
+/**
+ * The name each device is listed under: its own, plus the first hex digits of its id when another
+ * listed device has the same name ("Moto g35 · b7e4"), so Revoke cannot be pressed on the wrong one.
+ * Four digits, or more when two devices with that name share those four.
+ */
+function listedNames(devices: readonly DeviceInfo[]): ReadonlyMap<string, string> {
+  const byName = new Map<string, DeviceInfo[]>();
+  for (const d of devices) byName.set(d.name, [...(byName.get(d.name) ?? []), d]);
+  const names = new Map<string, string>();
+  for (const [name, same] of byName) {
+    if (same.length === 1) {
+      for (const d of same) names.set(d.device_id, name);
+      continue;
+    }
+    let digits = 4;
+    const longest = Math.max(...same.map((d) => d.device_id.length));
+    while (digits < longest && new Set(same.map((d) => d.device_id.slice(0, digits))).size < same.length)
+      digits += 1;
+    for (const d of same) names.set(d.device_id, `${name} · ${d.device_id.slice(0, digits)}`);
+  }
+  return names;
 }
 
 /** Seconds left on the code shown since `shownAt` (ms), ticking once a second while one is shown. */
@@ -79,13 +123,10 @@ function useRemaining(code: PairingCode | null, shownAt: number): number {
 
 function PairingPanel({
   devices,
-  listedAt,
   onShown,
 }: {
   /** The paired devices as last listed (polled while a code is shown); undefined until loaded. */
   devices: readonly DeviceInfo[] | undefined;
-  /** When `devices` was fetched (ms, the query's `dataUpdatedAt`). */
-  listedAt: number;
   /** Told whether a code is on screen, so the page polls the device list only then. */
   onShown: (shown: boolean) => void;
 }) {
@@ -112,18 +153,12 @@ function PairingPanel({
   // made shows up, or once the countdown reaches zero. Adjusting state while rendering, as React
   // documents, so the code is never painted again after either.
   if (shown !== null && devices !== undefined) {
-    if (shown.before === null) {
-      // Only a list fetched after the code was shown may stand in for the one that could not be
-      // read: the cached list can predate a device paired meanwhile elsewhere (#685 review).
-      if (listedAt > shown.shownAt) setStage({ ...shown, before: idsOf(devices) });
-      else if (remaining === 0) setStage({ kind: "expired" });
-    } else {
-      const before = shown.before;
-      const fresh = devices.filter((d) => !before.has(d.device_id));
-      const claimant = fresh.find((d) => d.scope === shown.code.scope) ?? fresh[0];
-      if (claimant !== undefined) setStage({ kind: "claimed", name: claimant.name });
-      else if (remaining === 0) setStage({ kind: "expired" });
-    }
+    const before = shown.before;
+    const fresh =
+      before === null ? pairedSince(shown.code, devices) : devices.filter((d) => !before.has(d.device_id));
+    const claimant = fresh.find((d) => d.scope === shown.code.scope) ?? fresh[0];
+    if (claimant !== undefined) setStage({ kind: "claimed", name: claimant.name });
+    else if (remaining === 0) setStage({ kind: "expired" });
   } else if (shown !== null && remaining === 0) {
     setStage({ kind: "expired" });
   }
@@ -140,7 +175,7 @@ function PairingPanel({
       client.setQueryData(["devices"], list);
       return idsOf(list.items);
     } catch {
-      return null; // the first list fetched after the code is shown takes the place of this one
+      return null; // the devices' pairing times then tell which ones came after the code
     }
   };
 
@@ -334,6 +369,9 @@ export function Devices() {
 
   const error = shownError(devices);
   const items = devices.data?.items ?? [];
+  const names = listedNames(items);
+  const nameOf = (d: DeviceInfo) => names.get(d.device_id) ?? d.name;
+  const revokingName = revoking === null ? "" : nameOf(revoking);
   return (
     <section aria-labelledby="devices-heading">
       <div className="page-head">
@@ -384,7 +422,7 @@ export function Devices() {
                     {items.map((d) => (
                       <tr key={d.device_id}>
                         <th scope="row">
-                          {d.name}
+                          {nameOf(d)}
                           {d.current && <span className="chip chip-info device-tag">This device</span>}
                           {d.legacy && <span className="chip chip-off device-tag">Paired before v1.1</span>}
                         </th>
@@ -399,7 +437,7 @@ export function Devices() {
                           <button
                             type="button"
                             className="btn btn-small"
-                            aria-label={`Revoke ${d.name}`}
+                            aria-label={`Revoke ${nameOf(d)}`}
                             onClick={() => {
                               setRevokeError(null);
                               setRevoking(d);
@@ -415,19 +453,19 @@ export function Devices() {
               </div>
             )}
           </section>
-          <PairingPanel devices={devices.data?.items} listedAt={devices.dataUpdatedAt} onShown={setPolling} />
+          <PairingPanel devices={devices.data?.items} onShown={setPolling} />
         </div>
       )}
       {revoking !== null && (
         <Drawer
-          label={`Revoke ${revoking.name}?`}
-          title={`Revoke ${revoking.name}?`}
+          label={`Revoke ${revokingName}?`}
+          title={`Revoke ${revokingName}?`}
           onClose={() => {
             setRevoking(null);
           }}
         >
           <p>
-            {revoking.name} can no longer reach this server: its token stops working on its next request, and
+            {revokingName} can no longer reach this server: its token stops working on its next request, and
             it must pair again to come back.
           </p>
           {revoking.current && (
@@ -443,7 +481,7 @@ export function Devices() {
               disabled={busy}
               onClick={() => void onRevoke(revoking)}
             >
-              {busy ? "Revoking…" : `Revoke ${revoking.name}`}
+              {busy ? "Revoking…" : `Revoke ${revokingName}`}
             </button>
             <button
               type="button"

@@ -24,7 +24,8 @@ console. The same guards as the real app apply (`add_guards`): Host allowlist, C
 # No `from __future__ import annotations`: FastAPI resolves the `limit` annotation, which uses the
 # settings, at route creation (a string annotation could not see the closure).
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Final, cast
@@ -308,7 +309,21 @@ def create_fixture_app(
     llm = load_section_file(LLM_SECTION, config_dir=config_dir)
     health = build_health(settings, llm, code_commit()[0])
     health = health.model_copy(update={"live": health.live.model_copy(update={"enabled": False})})
-    app = FastAPI(title="Veyltrace gateway (fixtures)", version=__version__, docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            guards.devices.flush(force=True)  # last-seen times since the last interval (#685)
+
+    app = FastAPI(
+        title="Veyltrace gateway (fixtures)",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
     guards = security if security is not None else memory_security(settings, token_sha256)
     add_guards(app, settings, guards, config_dir)
 

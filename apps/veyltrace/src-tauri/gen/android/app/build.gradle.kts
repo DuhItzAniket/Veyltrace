@@ -100,9 +100,9 @@ rust {
 dependencies {
     // #685: the Android QR scanner (ScannerPlugin.kt) decodes CameraX frames with zxing-cpp
     // (Apache-2.0). Google ML Kit, which tauri-plugin-barcode-scanner uses on Android, reported
-    // telemetry through Google Play services, so that plugin is iOS-only (Cargo.toml) and no Google
-    // code is in the APK. Lead decision; ADR 20261204-ak-connections-and-security.
-    implementation("io.github.zxing-cpp:android:3.0.0")
+    // telemetry through Google Play services, so that plugin is iOS-only (Cargo.toml) and the APK
+    // holds no Play services, ML Kit or Firebase code. Lead decision; ADR 20261204-ak-connections-and-security.
+    implementation("io.github.zxing-cpp:android:3.0.2")
     implementation("androidx.camera:camera-core:1.5.2")
     implementation("androidx.camera:camera-camera2:1.5.2")
     implementation("androidx.camera:camera-lifecycle:1.5.2")

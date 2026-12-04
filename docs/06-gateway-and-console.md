@@ -178,7 +178,7 @@ Decision: [ADR connections and security](adr/20261204-ak-connections-and-securit
 - Every guarded request needs `Authorization: Bearer <token>`. The token is hashed and looked up by its hash. A missing, wrong or revoked token gets 401 `unauthorized` with `WWW-Authenticate: Bearer`, is audited (`auth_failed`) and counts against the address's `auth_failures` bucket.
 - **Exempt:** `GET /api/v1/health` (a client probes before pairing), `POST /api/v1/pairing/claim` (the code is the credential; `auth.ClaimLimit` gives it its own rate limit and body cap, below), CORS preflights, and the console's static files (no run data). FastAPI's `/openapi.json`, which sits outside `/api`, is guarded like the API.
 - **Revoke.** `POST /api/v1/devices/{device_id}/revoke` or `python -m veyltrace_gateway devices revoke <device_id>` deletes the device's file. The gateway re-reads `devices/` whenever its modification time changes (one `stat` per authenticated request), so the token fails on its next request, from either path. If the file cannot be deleted (a Windows sharing violation, say), the revoke fails (500) and the device stays paired, in memory and on disk.
-- **Last seen** is kept in memory and written to `gateway/last_seen.json` at most every `security.last_seen_flush_s`.
+- **Last seen** is kept in memory and written to `gateway/last_seen.json` when a device pairs (its first sighting), then at most every `security.last_seen_flush_s`, and once more when the gateway shuts down. A gateway that is killed loses at most that interval of last-seen times.
 - **Migration.** A v1.0 `gateway/token.sha256` keeps working as a device (device scope) named "Token paired before v1.1". Revoking it deletes the file. `create_app(token_sha256=...)` keeps its meaning for callers and tests.
 - The token never goes in a URL or a cookie, and it is never logged or printed.
 - The event streams (`/runs/{run_id}/events`, `/live/events`) are `/api` routes too, so they need the header. A browser `EventSource` cannot send headers, so the console reads these streams with `fetch` and a streamed response body (parsing `text/event-stream` itself and resending `Last-Event-ID` on reconnect).
@@ -410,7 +410,7 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | `watcher.interval_s` / `watcher.cooldown_s` | 10 / 900 | s | a priori; runs only when `live.enabled` |
 | `security.pairing_ttl_s` | 300 | s | a priori: time to pick up a phone and scan; how long a pairing code may be claimed (§3.6) |
 | `security.pairing_max_failures` | 20 | codes | a priori: a 50-bit code cannot be guessed in 20 tries; this many wrong codes cancel every pending code |
-| `security.last_seen_flush_s` | 60 | s | a priori; how often a device's last-seen time is written to `gateway/last_seen.json` at most |
+| `security.last_seen_flush_s` | 60 | s | a priori; how often a device's last-seen time is written to `gateway/last_seen.json` at most (it is also written when a device pairs and at shutdown) |
 | `security.audit_max_mb` | 10 | MiB | a priori; `gateway/audit.log` is rotated to `audit.1.log` at this size |
 | `security.audit_keep_files` | 5 | files | a priori; rotated audit files kept beside `audit.log` (`audit.1.log` … `audit.5.log`), so at most 6 × `audit_max_mb` on disk |
 | `security.claim_body_max_bytes` | 4096 | bytes | a priori: a claim is two short strings; a larger `POST /pairing/claim` body gets 413 before it is read in full |
