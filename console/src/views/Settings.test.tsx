@@ -148,6 +148,9 @@ describe("Settings in the desktop app", () => {
     expect(go).toHaveBeenLastCalledWith("http://shell-action.invalid/open-config");
     expect(privacy.getByText(/looks for updates only when you click Check for updates/)).toBeTruthy();
     expect(privacy.queryByRole("button", { name: "Forget this connection…" })).toBeNull();
+    // The desktop app keeps no device token or pinned certificate of its own.
+    expect(privacy.getByText(/the engine's address, and a token only if you entered one/)).toBeTruthy();
+    expect(privacy.queryByText(/certificate it pinned/)).toBeNull();
     expect(card("About").getByText("Veyltrace 1.1.0")).toBeTruthy();
   });
 

@@ -288,10 +288,16 @@ function PrivacySection({ shell }: { shell: ShellInfo | null }) {
       <h3 id="settings-privacy">Privacy</h3>
       <p>This device keeps, {where}:</p>
       <ul className="settings-kept">
-        <li>
-          the connection: the server&apos;s address, this device&apos;s access token and the certificate it
-          pinned
-        </li>
+        {shell !== null ? (
+          // The desktop app talks to the engine it started on this computer: no token, no pinned
+          // certificate, unless someone pointed it at another server on the Connection screen.
+          <li>the connection: the engine&apos;s address, and a token only if you entered one</li>
+        ) : (
+          <li>
+            the connection: the server&apos;s address, this device&apos;s access token and the certificate it
+            pinned
+          </li>
+        )}
         <li>the theme</li>
         <li>the last page and dataset, so the app reopens where you were</li>
         <li>whether you finished the setup guide</li>
