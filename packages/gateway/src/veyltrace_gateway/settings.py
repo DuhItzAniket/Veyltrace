@@ -169,6 +169,8 @@ class GatewaySettings:
     live_enabled: bool
     page_limit_max: int
     evidence_limit: int
+    #: Cases and runs `GET /search` returns each when the request gives no limit (06 §3.2).
+    search_limit: int
     series_max_points: int
     events_poll_s: float
     live: LiveSettings
@@ -243,6 +245,9 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
     limit_max, evidence = _positive(body, "api.page_limit_max"), _positive(body, "api.evidence_limit")
     if evidence > limit_max:
         raise ConfigError(f"gateway.api.evidence_limit {evidence} exceeds api.page_limit_max {limit_max}")
+    search = _positive(body, "api.search_limit")
+    if search > limit_max:
+        raise ConfigError(f"gateway.api.search_limit {search} exceeds api.page_limit_max {limit_max}")
     return GatewaySettings(
         host=host,
         port=port,
@@ -252,6 +257,7 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         live_enabled=live,
         page_limit_max=limit_max,
         evidence_limit=evidence,
+        search_limit=search,
         series_max_points=_positive(body, "api.series_max_points"),
         events_poll_s=_poll(body),
         live=_live(body),

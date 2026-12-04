@@ -11,10 +11,10 @@ dataset with a `cases-<dataset>.json` / `runs-<dataset>.json`, a case manifest p
 folder holds (`ARTIFACTS`: verdict, card, alert, graph, onsets, changes, receipt, run manifest,
 config lock, proposals, agent trace and a recorded `GET /replay`), the series it holds
 (`series-<service>-<signal>.json`) and `evidence` (paged and filtered like the real route) with
-single atoms. `POST /runs` answers 200 with a fixture run of that dataset, case and AI mode, and
-409 `fixtures_read_only` otherwise. A run artifact the folder lacks is 404 `artifact_missing`;
-`POST /replay` and the live routes do not exist here. No job runner, no OTLP receiver, no writes
-anywhere.
+single atoms, and `GET /search` over those cases and runs (no file times). `POST /runs` answers
+200 with a fixture run of that dataset, case and AI mode, and 409 `fixtures_read_only` otherwise.
+A run artifact the folder lacks is 404 `artifact_missing`; `POST /replay` and the live routes do
+not exist here. No job runner, no OTLP receiver, no writes anywhere.
 
 Every file is checked at start-up against the generated contract models and the API envelopes,
 so a fixture that drifted from the contracts stops start-up (exit 4) instead of reaching the
@@ -63,6 +63,9 @@ from veyltrace_gateway.api_models import (
     ReplayReport,
     RunRequest,
     RunStatus,
+    SearchCase,
+    SearchResults,
+    SearchRun,
 )
 from veyltrace_gateway.app import (
     API_PREFIX,
@@ -75,6 +78,7 @@ from veyltrace_gateway.app import (
 )
 from veyltrace_gateway.errors import ApiError
 from veyltrace_gateway.guard import Security
+from veyltrace_gateway.search import search
 from veyltrace_gateway.settings import GatewaySettings
 
 __all__ = ["FixtureStore", "create_fixture_app", "load_fixtures"]
@@ -242,6 +246,14 @@ def fixture_router(settings: GatewaySettings, store: FixtureStore) -> APIRouter:
     def get_run(run_id: str) -> RunStatus:
         return _found(store, run_id).status
 
+    @router.get("/search", response_model=SearchResults)
+    def get_search(
+        q: Annotated[str, Query(min_length=1)],
+        limit: Annotated[int, Query(ge=1, le=settings.page_limit_max)] = settings.search_limit,
+    ) -> SearchResults:
+        cases, runs = _searchable(store)
+        return search(q, limit, cases, runs)
+
     @router.get("/runs/{run_id}/evidence", response_model=EvidencePage)
     def get_evidence(
         run_id: str,
@@ -287,6 +299,29 @@ def fixture_router(settings: GatewaySettings, store: FixtureStore) -> APIRouter:
         return JSONResponse(body)
 
     return router
+
+
+def _search_run(status: RunStatus, run: FixtureRun | None) -> SearchRun:
+    """A fixture run as search shows it: verdict values from its `verdict.json`, no file time."""
+    verdict = cast(dict[str, Any], run.artifacts.get("verdict", {})) if run is not None else {}
+    root = cast(dict[str, Any] | None, verdict.get("root"))
+    return SearchRun(
+        run_id=status.run_id, dataset=status.dataset, case_id=status.case_id, ai_mode=status.ai_mode,
+        state=status.state, status=verdict.get("status"), root_service=root["service"] if root else None,
+        finished_at=None,
+    )  # fmt: skip
+
+
+def _searchable(store: FixtureStore) -> tuple[list[SearchCase], list[SearchRun]]:
+    cases = [
+        SearchCase(case_id=c.case_id, dataset=c.dataset, system=c.system, runs=len(c.runs), index=index)
+        for page in store.cases.values()
+        for index, c in enumerate(page.items)
+    ]
+    statuses = {r.run_id: r for listed in store.runs.values() for r in listed}
+    statuses |= {run_id: run.status for run_id, run in store.by_id.items()}
+    runs = [_search_run(s, store.by_id.get(run_id)) for run_id, s in sorted(statuses.items())]
+    return cases, runs
 
 
 def _evidence(run: FixtureRun) -> list[EvidenceRow]:

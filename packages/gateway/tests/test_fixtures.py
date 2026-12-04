@@ -90,6 +90,21 @@ def test_evidence_pages_filter_and_single_atoms(app: Any) -> None:
     assert _call(app, "GET", f"/api/v1/runs/{NO_FAULT}/evidence")[1]["error"]["code"] == "artifact_missing"
 
 
+def test_search_finds_the_captured_cases_and_runs(app: Any) -> None:
+    verdict = _file("synth-confirmed", "verdict.json")
+    status, body = _call(app, "GET", "/api/v1/search?q=confirmed+payment")
+    assert status == 200 and [r["run_id"] for r in body["runs"]] == [CONFIRMED]
+    (run,) = body["runs"]
+    assert (run["status"], run["root_service"], run["finished_at"]) == (
+        verdict["status"],
+        verdict["root"]["service"],
+        None,
+    )
+    cases = _call(app, "GET", "/api/v1/search?q=synth&limit=2")[1]
+    assert [c["case_id"] for c in cases["cases"]] == ["067c1ba0c360", "0ad66f75c9ac"]
+    assert cases["cases_total"] == len(_file("cases-synth.json")["items"])
+
+
 def test_it_is_read_only_and_refuses_what_it_does_not_hold(app: Any) -> None:
     request = {"dataset": "synth", "case_id": "067c1ba0c360", "ai_mode": "off"}
     assert _call(app, "POST", "/api/v1/runs", request) == (200, _file("synth-confirmed", "status.json"))

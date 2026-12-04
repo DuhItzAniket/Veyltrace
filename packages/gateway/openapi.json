@@ -3998,6 +3998,189 @@
         "title": "SamplerParams",
         "type": "object"
       },
+      "SearchCase": {
+        "additionalProperties": false,
+        "description": "One case `GET /search` found (06 §3.2): what the case list shows of it.",
+        "properties": {
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ob",
+                  "ss",
+                  "tt",
+                  "otel",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          }
+        },
+        "required": [
+          "case_id",
+          "dataset",
+          "system",
+          "runs",
+          "index"
+        ],
+        "title": "SearchCase",
+        "type": "object"
+      },
+      "SearchResults": {
+        "additionalProperties": false,
+        "description": "`GET /search`: the best `limit` cases and runs for `query`, each list in a fixed order\n(best match first, then by id), with how many matched in all.",
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/SearchCase"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "cases_total": {
+            "title": "Cases Total",
+            "type": "integer"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/SearchRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "runs_total": {
+            "title": "Runs Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query",
+          "limit",
+          "cases",
+          "runs",
+          "cases_total",
+          "runs_total"
+        ],
+        "title": "SearchResults",
+        "type": "object"
+      },
+      "SearchRun": {
+        "additionalProperties": false,
+        "description": "One run `GET /search` found (06 §3.2): its job state and, once done, verdict values read\nfrom its own `verdict.json` (never computed by the gateway).",
+        "properties": {
+          "ai_mode": {
+            "enum": [
+              "off",
+              "record",
+              "replay"
+            ],
+            "title": "Ai Mode",
+            "type": "string"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "root_service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Service"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CONFIRMED",
+                  "LIKELY",
+                  "INCONCLUSIVE",
+                  "NO_FAULT"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "run_id",
+          "dataset",
+          "case_id",
+          "ai_mode",
+          "state",
+          "status",
+          "root_service",
+          "finished_at"
+        ],
+        "title": "SearchRun",
+        "type": "object"
+      },
       "SignalCubeSeriesRow": {
         "additionalProperties": false,
         "description": "One point of a typed signal series (metric, trace or log derived), tagged with\nfamily and klass (03 §3.1). Written by Signalyth over the whole data range,\nindependent of alert windows.",
@@ -8774,6 +8957,118 @@
           }
         },
         "summary": "Get Verdict"
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "get_search_api_v1_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Search"
       }
     }
   }

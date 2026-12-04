@@ -33,7 +33,15 @@ from veyltrace_gateway.api_models import CasePage, CaseSummary, DatasetSummary
 from veyltrace_gateway.errors import ApiError
 from veyltrace_gateway.settings import GatewaySettings
 
-__all__ = ["INDEX_DIR", "case_router", "check_dataset", "known_datasets"]
+__all__ = [
+    "INDEX_DIR",
+    "case_ids_of",
+    "case_router",
+    "check_dataset",
+    "finished_runs_of",
+    "known_datasets",
+    "newest_manifest",
+]
 
 #: Where fetchers write a dataset's index (01 §2): `<data root>/index/<dataset>.json`.
 INDEX_DIR: Final = "index"
@@ -62,7 +70,7 @@ def check_dataset(dataset: str, runs_root: Path, data: Path) -> Adapter:
     return adapter
 
 
-def _runs_of(runs_root: Path, dataset: str, case_id: str) -> list[Path]:
+def finished_runs_of(runs_root: Path, dataset: str, case_id: str) -> list[Path]:
     """Finished run dirs of one case, sorted by run id (both ids already validated)."""
     case_dir = runs_root / dataset / case_id
     if not case_dir.is_dir():
@@ -73,7 +81,8 @@ def _runs_of(runs_root: Path, dataset: str, case_id: str) -> list[Path]:
     )  # fmt: skip
 
 
-def _case_ids(adapter: Adapter, dataset: str, runs_root: Path, data: Path) -> list[str]:
+def case_ids_of(adapter: Adapter, dataset: str, runs_root: Path, data: Path) -> list[str]:
+    """A dataset's case ids, sorted: the adapter's list plus every case that has a run folder."""
     try:
         listed = set(adapter.list_cases(dataset, data))
     except VeyltraceError:  # e.g. a dataset that was run but whose data is not on this laptop
@@ -84,7 +93,7 @@ def _case_ids(adapter: Adapter, dataset: str, runs_root: Path, data: Path) -> li
     return sorted(listed)
 
 
-def _newest_manifest(runs: list[Path]) -> CaseManifest | None:
+def newest_manifest(runs: list[Path]) -> CaseManifest | None:
     """The case manifest of the newest run (by run id) whose manifest reads, else None."""
     for run_dir in reversed(runs):
         try:
@@ -95,8 +104,8 @@ def _newest_manifest(runs: list[Path]) -> CaseManifest | None:
 
 
 def _summary(runs_root: Path, dataset: str, case_id: str) -> CaseSummary:
-    runs = _runs_of(runs_root, dataset, case_id)
-    manifest = _newest_manifest(runs)
+    runs = finished_runs_of(runs_root, dataset, case_id)
+    manifest = newest_manifest(runs)
     return CaseSummary(
         case_id=case_id,
         dataset=dataset,
@@ -117,7 +126,7 @@ def case_router(settings: GatewaySettings, runs_root: Path) -> APIRouter:
         for name in known_datasets(runs_root, data):
             adapter = find_adapter(name)
             assert adapter is not None  # known_datasets keeps only names an adapter accepts
-            out.append(DatasetSummary(dataset=name, cases=len(_case_ids(adapter, name, runs_root, data))))
+            out.append(DatasetSummary(dataset=name, cases=len(case_ids_of(adapter, name, runs_root, data))))
         return out
 
     @router.get("/cases", response_model=CasePage)
@@ -127,7 +136,7 @@ def case_router(settings: GatewaySettings, runs_root: Path) -> APIRouter:
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> CasePage:
         data = data_root()
-        ids = _case_ids(check_dataset(dataset, runs_root, data), dataset, runs_root, data)
+        ids = case_ids_of(check_dataset(dataset, runs_root, data), dataset, runs_root, data)
         page = [_summary(runs_root, dataset, c) for c in ids[offset : offset + limit]]
         return CasePage(items=page, total=len(ids), limit=limit, offset=offset)
 
@@ -136,10 +145,10 @@ def case_router(settings: GatewaySettings, runs_root: Path) -> APIRouter:
         check_dataset(dataset, runs_root, data_root())
         if not is_case_id(case_id):
             raise ApiError(404, "case_not_found", f"{case_id!r} is not a case id")
-        runs = _runs_of(runs_root, dataset, case_id)
+        runs = finished_runs_of(runs_root, dataset, case_id)
         if not runs:
             raise ApiError(404, "case_not_run", f"case {case_id} has no finished run yet")
-        manifest = _newest_manifest(runs)
+        manifest = newest_manifest(runs)
         if manifest is None:
             raise ApiError(500, "artifact_invalid", f"no run of case {case_id} has a readable case manifest")
         return manifest

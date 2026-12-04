@@ -19,6 +19,7 @@ import { PropagationGraph } from "./PropagationGraph";
 import { ClaimMatrix, ProposalsPanel } from "./Proposals";
 import { Provenance } from "./Provenance";
 import { ReceiptPanel } from "./Receipt";
+import { ReportExport } from "./Report";
 import { SectionNav } from "./SectionNav";
 import { Timeline } from "./Timeline";
 import { AiModeChip, Failure, RefreshFailure, RunStateChip, Skeleton, refreshError, shownError } from "./ui";
@@ -299,6 +300,7 @@ export function RunView() {
           <div className="toolbar">
             <RunStateChip state={s.state} />
             <AiModeChip mode={s.ai_mode} />
+            {s.state === "done" && <ReportExport status={s} />}
           </div>
         )}
       </div>

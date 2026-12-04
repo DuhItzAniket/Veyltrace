@@ -22,6 +22,7 @@ ROUTES = (
     "/pairing", "/pairing/claim", "/devices", "/devices/{device_id}/revoke",
     "/devices/{device_id}/rename",
     "/imports", "/imports/{case_id}/diagnose",
+    "/search",
 )  # fmt: skip
 
 

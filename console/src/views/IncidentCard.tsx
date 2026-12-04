@@ -49,16 +49,16 @@ export function narratorText(n: Card["narrator"]): string {
 const MARKDOWN = "text/markdown";
 
 /** What happened before the Markdown sheet opened, carried in its history entry's state. */
-type SheetOutcome = "copied" | "copy-failed" | "share-failed";
+export type SheetOutcome = "copied" | "copy-failed" | "share-failed";
 
-function sheetOutcome(state: unknown): SheetOutcome | null {
+export function sheetOutcome(state: unknown): SheetOutcome | null {
   if (typeof state !== "object" || state === null || !("outcome" in state)) return null;
   const { outcome } = state;
   return outcome === "copied" || outcome === "copy-failed" || outcome === "share-failed" ? outcome : null;
 }
 
 /** card.md as text: fetched with the token (api.ts), cached, since a finished run never changes. */
-function markdownQuery(runId: string) {
+export function markdownQuery(runId: string) {
   return {
     queryKey: ["card-md", runId],
     queryFn: () => api.cardMarkdown(runId),
@@ -126,7 +126,7 @@ function CardMarkdownButton({ runId }: { runId: string }) {
   );
 }
 
-const OUTCOME_TEXT: Record<SheetOutcome, string> = {
+export const OUTCOME_TEXT: Record<SheetOutcome, string> = {
   copied: "Copied to the clipboard. Paste it into a message, a ticket or a file.",
   "copy-failed": "Could not copy it by itself. Tap Copy, or select the text and copy it.",
   "share-failed": "The share sheet did not open. Copy the Markdown instead, or try Share again.",

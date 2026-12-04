@@ -55,6 +55,9 @@ api:
   page_limit_max: 1000
   # Evidence rows per page when the request gives no limit (06 §3.2 "default limit 200"; a priori).
   evidence_limit: 200
+  # Cases and runs the search route returns each when the request gives no limit (06 §3.2; a
+  # priori: one screen of results per group).
+  search_limit: 20
   # Points per series the series route returns at most (06 §6; a priori, chart size; display only).
   series_max_points: 2000
   # How often the run event stream checks a job for new step events (s; a priori).

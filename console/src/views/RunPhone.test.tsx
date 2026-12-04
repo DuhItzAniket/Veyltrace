@@ -296,6 +296,26 @@ describe("graph zoom and pan", () => {
   });
 });
 
+const STEP_MS = 50; // a priori: well under the client's first retry delay of 1 s
+/** Under the first retry delay (App.tsx: 1 s), so an alert that waited for a retry fails the bound. */
+const NO_RETRY_MS = 500;
+/** Both retry delays of the app's query client, 1 s then 2 s, and a margin. */
+const RETRY_DELAYS_MS = 4_000;
+
+/**
+ * Advance fake time in `STEP_MS` steps, each inside `act()` so React flushes its renders between
+ * steps, until `done()` holds; fail after `limitMs` of fake time (as Pairing.test.tsx does). The
+ * bound is fake time, so a slow runner only takes longer in real time.
+ */
+async function advanceUntil(done: () => boolean, what: string, limitMs: number): Promise<void> {
+  for (let waited = 0; !done(); waited += STEP_MS) {
+    if (waited >= limitMs) throw new Error(`still waiting after ${String(limitMs)} ms of fake time: ${what}`);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STEP_MS);
+    });
+  }
+}
+
 describe("card.md", () => {
   it("downloads card.md in a browser and in the desktop app", async () => {
     stubGateway(cardMd);
@@ -334,12 +354,23 @@ describe("card.md", () => {
     );
     const card = within(await screen.findByRole("region", { name: "Incident card" }));
     away.down = true;
-    const started = Date.now();
-    fireEvent.click(card.getByRole("button", { name: "Download card.md" }));
-    const alert = await card.findByRole("alert", {}, { timeout: 900 });
-    expect(Date.now() - started).toBeLessThan(900); // the first retry would wait 1 s
-    expect(alert.querySelector("p")?.textContent).toMatch(/^Could not download card\.md: can't reach/);
-    expect(tries).toBe(1);
+    // Time stands still from here on and moves only as the test advances it, so "at once" is
+    // measured in fake time: a load on the test machine cannot make it late, and a retry (the
+    // client's first one waits 1 s) cannot happen within the bound. A wall-clock bound flaked in CI.
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(card.getByRole("button", { name: "Download card.md" }));
+      await advanceUntil(() => card.queryByRole("alert") !== null, "the card.md alert", NO_RETRY_MS);
+      const alert = card.getByRole("alert");
+      expect(alert.querySelector("p")?.textContent).toMatch(/^Could not download card\.md: can't reach/);
+      // Well past both retry delays (1 s, then 2 s): still the one request.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS);
+      });
+      expect(tries).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("copies card.md in the Android app and shows the text in a sheet", async () => {

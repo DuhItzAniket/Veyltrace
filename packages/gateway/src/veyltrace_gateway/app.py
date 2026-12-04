@@ -51,6 +51,7 @@ from veyltrace_gateway.pairing import PairingCodes
 from veyltrace_gateway.pairing_routes import pairing_router
 from veyltrace_gateway.probe import ProviderProbe
 from veyltrace_gateway.runs import run_router
+from veyltrace_gateway.search import search_router
 from veyltrace_gateway.session import LiveSession
 from veyltrace_gateway.settings import GatewaySettings, load_settings
 from veyltrace_gateway.snapshot import LIVE_DATASET
@@ -352,6 +353,7 @@ def create_app(
     app.include_router(case_router(resolved, root), prefix=API_PREFIX, responses=ERRORS)
     app.include_router(submit_router(resolved, root, runner), prefix=API_PREFIX, responses=ERRORS)
     app.include_router(run_router(resolved, root, runner), prefix=API_PREFIX, responses=ERRORS)
+    app.include_router(search_router(resolved, root, runner), prefix=API_PREFIX, responses=ERRORS)
     app.include_router(
         live_router(resolved, live, counters, root, runner, session=session, watcher=alerts, anomara=anomara),
         prefix=API_PREFIX,

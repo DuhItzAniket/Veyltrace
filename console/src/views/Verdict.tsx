@@ -27,7 +27,7 @@ export function rootName(root: NonNullable<Verdict["root"]>): string {
   return `${root.service} (${what})`;
 }
 
-function Headline({ verdict }: { verdict: Verdict }) {
+export function Headline({ verdict }: { verdict: Verdict }) {
   const root = verdict.root;
   const named = root === null ? "" : rootName(root);
   switch (verdict.status) {

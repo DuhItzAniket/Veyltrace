@@ -695,6 +695,37 @@ export interface Proposals {
   status: "complete" | "budget_exhausted" | "failed" | "skipped";
 }
 
+/** One case `GET /search` found (06 §3.2): what the case list shows of it. */
+export interface SearchCase {
+  case_id: string;
+  dataset: string;
+  index: number;
+  runs: number;
+  system: "ob" | "ss" | "tt" | "otel" | "other" | null;
+}
+
+/** One run `GET /search` found (06 §3.2): its job state and, once done, verdict values read from its own `verdict.json` (never computed by the gateway). */
+export interface SearchRun {
+  ai_mode: "off" | "record" | "replay";
+  case_id: string;
+  dataset: string;
+  finished_at: string | null;
+  root_service: string | null;
+  run_id: string;
+  state: "queued" | "running" | "done" | "failed";
+  status: "CONFIRMED" | "LIKELY" | "INCONCLUSIVE" | "NO_FAULT" | null;
+}
+
+/** `GET /search`: the best `limit` cases and runs for `query`, each list in a fixed order (best match first, then by id), with how many matched in all. */
+export interface SearchResults {
+  cases: SearchCase[];
+  cases_total: number;
+  limit: number;
+  query: string;
+  runs: SearchRun[];
+  runs_total: number;
+}
+
 /** One point of a typed signal series (metric, trace or log derived), tagged with family and klass (03 §3.1). Written by Signalyth over the whole data range, independent of alert windows. */
 export interface SignalCubeSeriesRow {
   component: string;
@@ -1658,6 +1689,27 @@ export interface paths {
       requestBody?: never;
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Verdict } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/search": {
+    get: {
+      parameters: {
+        query: { q: string; limit?: number };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": SearchResults } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
