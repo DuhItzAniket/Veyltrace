@@ -18,6 +18,12 @@ lock has to say exactly what the engines computed with. Three rules make that tr
    use time under `data_root()` (D-24). A mode-gated subtree (`relentra.investigate`) enters the
    lock only when its mode is selected, so an unused mode's keys never move config_sha256.
 
+A **profile** is a partial config for one dataset (ADR 20261204-ak-live-profile, #685): a run of
+dataset `live` merges `<config dir>/profiles/live/<section>.yaml` over the base files before the
+overrides. Live-only fixes that would change engine behaviour go there, so every other dataset
+resolves the base files alone and its lock stays byte for byte what it was. The merged values
+and `core.profile` enter the lock, so replay needs no profile file.
+
 Config files are parsed from bytes with the YAML 1.2 rules of `veyltrace_core.yaml12` (D-23).
 The config directory is the explicit argument, else `$VEYLTRACE_CONFIG_DIR`, else the first
 `config/` with a `core.yaml` found walking up from the current directory; its location never
@@ -68,11 +74,14 @@ __all__ = [
     "DATA_ENV",
     "DEFAULT_DATA_ROOT",
     "ENGINES",
+    "LIVE_PROFILE",
     "LLM",
     "LOCK_SCHEMA_VERSION",
     "LOCK_SECTIONS",
     "MISSING",
     "PATH_KEY_SUFFIXES",
+    "PROFILES_DIRNAME",
+    "PROFILE_KEY",
     "ConfigSource",
     "EngineConfig",
     "FrozenJSON",
@@ -88,6 +97,7 @@ __all__ = [
     "load_section_file",
     "parse_assignment",
     "parse_assignments",
+    "profile_for",
     "resolve_config",
     "section_sha256",
 ]
@@ -108,6 +118,14 @@ DEFAULT_DATA_ROOT: Final = "~/veyltrace-data"
 CONFIG_DIRNAME: Final = "config"
 #: Calibration files live in <config_dir>/calibration/ (03 §12.1; packages/core/AGENTS.md).
 CALIBRATION_DIRNAME: Final = "calibration"
+#: Profiles live in <config_dir>/profiles/<profile>/<section>.yaml (ADR 20261204-ak-live-profile).
+PROFILES_DIRNAME: Final = "profiles"
+#: The profile of the live dataset (the gateway's OTLP snapshots, 06 §3.4).
+LIVE_PROFILE: Final = "live"
+#: Dataset -> its profile. Only `live` has one: the benchmark datasets resolve the base files alone.
+_PROFILE_OF_DATASET: Final[Mapping[str, str]] = MappingProxyType({"live": LIVE_PROFILE})
+#: `core.<PROFILE_KEY>` names the profile a run's config was merged with; absent when none was.
+PROFILE_KEY: Final = "profile"
 _CORE_FILE = "core.yaml"
 _YAML_SUFFIX = ".yaml"
 
@@ -395,6 +413,9 @@ def _apply_overrides(tree: dict[str, Any], overrides: Mapping[str, object]) -> N
         if len(parts) < _MIN_KEY_PARTS or any(not p for p in parts):
             msg = f"override {key!r}: expected <section>.<key>[.<key>...]"
             raise ConfigError(msg)
+        if parts[:2] == [CORE, PROFILE_KEY]:
+            msg = f"override {key!r}: core.{PROFILE_KEY} records the dataset's profile and cannot be set"
+            raise ConfigError(msg)
         for i in range(1, len(parts)):
             prefix = ".".join(parts[:i])
             if prefix in key_set:
@@ -484,8 +505,9 @@ def _config_dir(config_dir: Path | None) -> Path:
     return directory
 
 
-def _load_file(directory: Path, name: str) -> dict[str, Any]:
-    """Load `<directory>/<name>.yaml` as a thawed section body (an empty file is `{}`)."""
+def _load_file(directory: Path, name: str, *, label: str = CONFIG_DIRNAME) -> dict[str, Any]:
+    """Load `<directory>/<name>.yaml` as a thawed section body (an empty file is `{}`); `label` is
+    the directory as error messages name it (`config`, `config/profiles/live`)."""
     if _SECTION_NAME_RE.fullmatch(name) is None:
         msg = f"invalid config section name {name!r}"
         raise ConfigError(msg)
@@ -495,11 +517,12 @@ def _load_file(directory: Path, name: str) -> dict[str, Any]:
     except OSError as exc:
         msg = f"cannot read config file {path}: {exc}"
         raise ConfigError(msg) from exc
-    body = load_yaml_bytes(data, source=f"config/{path.name}")
+    source = f"{label}/{path.name}"
+    body = load_yaml_bytes(data, source=source)
     if body is None:
         return {}
     if not isinstance(body, Mapping):
-        msg = f"config/{path.name}: the top level must be a mapping (the section body), got {_kind(body)}"
+        msg = f"{source}: the top level must be a mapping (the section body), got {_kind(body)}"
         raise ConfigError(msg)
     return cast(dict[str, Any], _to_tree(cast(Mapping[str, Any], body), name))
 
@@ -511,6 +534,78 @@ def load_section_file(name: str, *, config_dir: Path | None = None) -> FrozenJSO
     `fetch` subtree. Engines never call it; they get their config from ctx.config.
     """
     return _freeze_map(_load_file(_config_dir(config_dir), name))
+
+
+# ---------------------------------------------------------------------------------------------
+# Profiles (ADR 20261204-ak-live-profile)
+
+
+def profile_for(dataset: str | None) -> str | None:
+    """The profile a run of `dataset` merges over the base files: `live` for the live dataset, None
+    for every other dataset (the benchmark path resolves the base files alone)."""
+    return None if dataset is None else _PROFILE_OF_DATASET.get(dataset)
+
+
+def _check_profile_body(section: str, body: Mapping[str, Any], where: str) -> None:
+    """A profile holds analysis keys only. An environment subtree (`core.paths`, `causivra.signing`,
+    `fetch` at any depth) would move a live run's files, not its analysis, and `core.profile` is
+    the resolver's record of the profile itself."""
+    environment: dict[str, Any] = {}
+    for key in env_keys(section):
+        if key in body:
+            environment[f"{section}.{key}"] = body[key]
+    _pop_nested_fetch(dict(body), section, environment)
+    if environment:
+        msg = (
+            f"{where}: {sorted(environment)[0]} is environment, not analysis config; a profile cannot set it"
+        )
+        raise ConfigError(msg)
+    if section == CORE and PROFILE_KEY in body:
+        msg = f"{where}: core.{PROFILE_KEY} is set by the resolver, not by a profile file"
+        raise ConfigError(msg)
+
+
+def _merge_profile(base: dict[str, Any], overlay: Mapping[str, Any], where: str) -> None:
+    """Merge one profile section into its base body in place. Mappings merge key by key. Any other
+    value replaces the base value, in the base value's type as an override would (lists whole). A
+    key the base file leaves out is added: an optional key, such as the Anomara grid guards, that
+    the base file omits so the benchmark lock stays unchanged (as for anomara.tsfm)."""
+    for key in sorted(overlay):
+        value, at = overlay[key], f"{where}.{key}"
+        old = base.get(key)
+        if isinstance(old, dict) and isinstance(value, Mapping):
+            _merge_profile(cast(dict[str, Any], old), cast(Mapping[str, Any], value), at)
+        elif key in base:
+            base[key] = _coerce(old, value, at)
+        else:
+            base[key] = value
+
+
+def _apply_profile(tree: dict[str, Any], directory: Path, profile: str) -> None:
+    """Merge `<directory>/profiles/<profile>/<section>.yaml` over `tree` in place and record the
+    profile as `core.profile` when it has at least one section file. No folder: nothing to merge.
+
+    Every `*.yaml` in the folder must be named after a lock section: a misspelt file must not be
+    ignored, and gateway.yaml never enters a run's config.
+    """
+    folder = directory / PROFILES_DIRNAME / profile
+    if not folder.is_dir():
+        return
+    label = f"{CONFIG_DIRNAME}/{PROFILES_DIRNAME}/{profile}"
+    stray = sorted(p.name for p in folder.glob(f"*{_YAML_SUFFIX}") if p.stem not in LOCK_SECTIONS)
+    if stray:
+        msg = f"{label}: {', '.join(stray)} is not a config section file ({', '.join(LOCK_SECTIONS)})"
+        raise ConfigError(msg)
+    applied = False
+    for section in LOCK_SECTIONS:
+        if not (folder / f"{section}{_YAML_SUFFIX}").is_file():
+            continue
+        body = _load_file(folder, section, label=label)
+        _check_profile_body(section, body, f"{label}/{section}{_YAML_SUFFIX}")
+        _merge_profile(tree[section], body, section)
+        applied = True
+    if applied:
+        tree[CORE][PROFILE_KEY] = profile
 
 
 def data_root() -> Path:
@@ -610,7 +705,8 @@ def _parse_lock(data: bytes, where: str) -> dict[str, Any]:
 class ResolvedConfig:
     """The fully resolved configuration of one run: lock sections, calibration, environment.
 
-    `sections` holds core, the ten engines and llm, exactly as parsed back from `lock_bytes()`.
+    `sections` holds core, the ten engines and llm, exactly as parsed back from `lock_bytes()`; a
+    live run's sections include the live profile and `core.profile`.
     `environment` holds the keys kept out of the lock (`core.paths`, `causivra.signing`,
     `<section>.fetch`, and `relentra.investigate` unless relentra.mode is investigate), keyed
     "<section>.<key>"; it is empty on a config rebuilt with from_lock. Two ResolvedConfigs are
@@ -826,10 +922,11 @@ def resolve_config(
     dataset: str | None = None,
     ai_mode: AIMode,
 ) -> ResolvedConfig:
-    """Resolve config/*.yaml plus overrides into the run's ResolvedConfig.
+    """Resolve config/*.yaml, the dataset's profile and the overrides into the run's ResolvedConfig.
 
-    `dataset` (03 §1 pattern) enables the calibration choice; `ai_mode` only decides whether the
-    calibration ai_arm is "off" or relentra.mode, so record and replay share one lock.
+    `dataset` (03 §1 pattern) enables the calibration choice and picks the profile (`profile_for`:
+    only `live` has one), merged over the base files before the overrides; `ai_mode` only decides
+    whether the calibration ai_arm is "off" or relentra.mode, so record and replay share one lock.
     Raises ConfigError for any invalid file, key, value or calibration file.
     """
     if ai_mode not in AI_MODES:
@@ -840,6 +937,12 @@ def resolve_config(
         raise ConfigError(msg)
     directory = _config_dir(config_dir)
     tree: dict[str, Any] = {name: _load_file(directory, name) for name in LOCK_SECTIONS}
+    if PROFILE_KEY in tree[CORE]:
+        msg = f"config/{_CORE_FILE}: core.{PROFILE_KEY} is reserved for the profile a run was merged with"
+        raise ConfigError(msg)
+    profile = profile_for(dataset)
+    if profile is not None:
+        _apply_profile(tree, directory, profile)
     _apply_overrides(tree, overrides)
     sections, environment = _split_environment(tree)
     source = ConfigSource(config_dir=directory, dataset=dataset, ai_mode=ai_mode)
