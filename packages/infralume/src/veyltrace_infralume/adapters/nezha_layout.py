@@ -6,7 +6,8 @@ Nezha (IntelligentDDS/Nezha, MIT) publishes one directory per collection day und
 after it (neighbouring files overlap by a second or two). A case is one entry of a day's fault
 list. Its telemetry is the slice
 [t_fault − half window, t_fault + half window), clipped to the midpoint to each neighbouring fault of
-the day, so no row belongs to two cases (`nezha.half_window_s`, `nezha.clip` in config/infralume.yaml).
+the day, so no row belongs to two cases. The half window is 12 min unless the optional keys
+`nezha.half_window_s` and `nezha.clip` of the infralume config say otherwise.
 
 The fault list is read for `inject_time` only. `inject_timestamp` is not used: on the Train Ticket
 days it is eight hours off and repeats between entries, while `inject_time` (UTC) agrees with the
@@ -32,6 +33,7 @@ from veyltrace_infralume.index import write_index
 __all__ = [
     "CLIP_RULES",
     "DATASETS",
+    "HALF_WINDOW_S",
     "KEY_FORMAT",
     "MINUTE_FILES",
     "SRC",
@@ -57,7 +59,9 @@ SRC: Final = ("nezha", "src", "rca_data")
 DATASETS: Final = ("nezha-ob", "nezha-tt")
 #: The canonical case key (01 §3.2): index = 0-based position in the day's fault list, in time order.
 KEY_FORMAT: Final = "nezha-{system}-{date}-{index}"
-#: `nezha.clip` values (01 §4).
+#: 01 §3.3: without `nezha.half_window_s` the slice mirrors RCAEval's 12 + 12 minutes around the fault.
+HALF_WINDOW_S: Final = 12 * 60
+#: `nezha.clip` values (01 §4); the first is the rule without the key.
 MIDPOINT: Final = "midpoint"
 CLIP_RULES: Final = (MIDPOINT, "none")
 #: Log and trace files exist for the fault's minute and the next two (verified on all 101 faults).
@@ -138,7 +142,9 @@ def day_system(day_dir: Path) -> str:
 
 @dataclass(frozen=True)
 class SliceRule:
-    """`nezha.*` of config/infralume.yaml: how a case's slice is cut around its fault (01 §3.3)."""
+    """How a case's slice is cut around its fault (01 §3.3). Both keys of the `nezha` section of the
+    infralume config are optional; config/infralume.yaml sets neither, so the benchmark path's
+    config lock is unchanged and the slice is ±12 min clipped at the midpoints, as before (#448)."""
 
     half_window_ns: int
     clip: str  # `midpoint`: end at the midpoint to each neighbouring fault; `none`: keep ± half window
@@ -152,11 +158,17 @@ class SliceRule:
 
     @classmethod
     def from_config(cls, cfg: Mapping[str, Any]) -> SliceRule:
-        section = cast("Mapping[str, Any]", cfg["nezha"])
-        half = section["half_window_s"]
+        raw: Any = cfg.get("nezha") or {}
+        if not isinstance(raw, Mapping):
+            raise ConfigError(f"nezha must be a mapping of half_window_s and clip, got {raw!r}")
+        section = cast("Mapping[str, Any]", raw)
+        unknown = sorted(set(section) - {"half_window_s", "clip"})
+        if unknown:
+            raise ConfigError(f"nezha has unknown keys {unknown}; the keys are half_window_s and clip")
+        half: Any = section.get("half_window_s", HALF_WINDOW_S)
         if isinstance(half, bool) or not isinstance(half, int | float):
             raise ConfigError(f"nezha.half_window_s must be a number of seconds, got {half!r}")
-        return cls(round(half * NS), str(section["clip"]))
+        return cls(round(half * NS), str(section.get("clip", MIDPOINT)))
 
 
 def window_ns(times: tuple[int, ...], index: int, rule: SliceRule) -> tuple[int, int]:

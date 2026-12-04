@@ -32,7 +32,8 @@ __all__ = ["CACHE_DIR", "CONVERT_SECTIONS", "cache_dir", "contract_series", "con
 
 CACHE_DIR: Final = "cache"
 #: Config sections a conversion reads (01 §4); `sources.drop` and the overlay act at materialise.
-CONVERT_SECTIONS: Final = ("normalise", "rcaeval", "scrub", "status")
+#: `nezha` is optional (#448): absent from the config it adds nothing, so every existing key stands.
+CONVERT_SECTIONS: Final = ("nezha", "normalise", "rcaeval", "scrub", "status")
 _META: Final = "case.json"  # written last: a cache entry without it is incomplete
 _KEY_HEX: Final = 16
 
