@@ -2,7 +2,9 @@
 # Merged over config/anomara.yaml for runs of dataset `live` only (the gateway's OTLP snapshots,
 # docs/06 §3.4): mappings merge key by key, other values replace the base value. No benchmark run
 # reads this file. A live run's config.lock.json holds the merged values and core.profile = live,
-# so replay needs no profile. Keys: docs/engines/03-anomara.md §4. Owner: Observe lane.
+# so replay needs no profile. Keys: docs/engines/03-anomara.md §4 (Anomara, Observe lane). File
+# owner: Reason lane, as all of config/profiles/ (.github/lanes.yml catch-all), so an Observe edit
+# here needs the cross-lane label.
 
 grid:
   # Floor of a metric series' effective step (03-anomara §3.1), whole seconds. A priori: at or
