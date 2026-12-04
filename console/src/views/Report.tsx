@@ -21,6 +21,7 @@ import { api } from "../api";
 import { canSaveFiles, canShare, copyText, saveFile, shareText } from "../share";
 import { useDocumentTitle } from "../title";
 import { OUTCOME_TEXT, type SheetOutcome, markdownQuery, sheetOutcome } from "./IncidentCard";
+import { pollInterval } from "./RunView";
 import { iso } from "./timelineModel";
 import { Headline } from "./Verdict";
 import {
@@ -552,7 +553,12 @@ export function ReportPage() {
   const { runId = "" } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const status = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId) });
+  // An unfinished run's report fills in once it finishes: its status is polled as on the run page.
+  const status = useQuery({
+    queryKey: ["run", runId],
+    queryFn: () => api.run(runId),
+    refetchInterval: (q) => pollInterval(q.state.data, q.state.error),
+  });
   const s = status.data;
   const done = s?.state === "done";
   const verdict = useQuery({

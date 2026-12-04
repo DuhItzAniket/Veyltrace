@@ -186,6 +186,22 @@ describe("printable report", () => {
     expect(banner.closest("[hidden]")).toBeNull();
   });
 
+  it("fills in once an unfinished run finishes", async () => {
+    // Before: the run's status was asked once, so the page said "not finished" until a reload.
+    let state = "running";
+    stubGateway({
+      [`/runs/${CONFIRMED}`]: () => ({ ...confirmedStatus, state, step: state === "done" ? 13 : 4 }),
+    });
+    renderAt(`/runs/${CONFIRMED}/report`);
+    expect(
+      await screen.findByText("This run has not finished (running), so it has no report yet."),
+    ).toBeTruthy();
+    state = "done";
+    const report = within(await screen.findByRole("article", { name: `Run ${CONFIRMED}` }));
+    expect(await report.findByRole("heading", { name: "Verdict" }, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText(/has not finished/)).toBeNull();
+  });
+
   it("brings the header back on the run page", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}/report`);
