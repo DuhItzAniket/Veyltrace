@@ -17,10 +17,12 @@ runs root under `--out`. Then:
   `POST /runs` for synth-01 to synth-05 (AI off) and `--replay-rounds` replays of each, one after
   another, each waited for.
 
-It prints p50, p95 and max per phase as JSON and writes them to `<out>/<label>.json`. Ports default
-to 18781 (API) and 18782 (OTLP). The numbers depend on the machine and its load: a dev-laptop
-measurement, not a paper result. `last_check_ms` comes from the monotonic clock, whose step on
-Windows is about 16 ms.
+It prints p50, p95 and max per phase as JSON and writes them to `<out>/<label>.json`, next to the
+work folder `<out>/<label>/` (config copy, data root, runs, gateway.log). Without `--out` both go
+to a new temp directory, which is deleted at the end; after a failure it is kept for its
+gateway.log, and its path is printed on stderr. Ports default to 18781 (API) and 18782 (OTLP). The
+numbers depend on the machine and its load: a dev-laptop measurement, not a paper result.
+`last_check_ms` comes from the monotonic clock, whose step on Windows is about 16 ms.
 """
 
 from __future__ import annotations
@@ -211,7 +213,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--label", required=True)
     ap.add_argument("--repo", type=Path, default=repo_root(), help="checkout whose .venv runs the gateway")
-    ap.add_argument("--out", type=Path, help="work and result directory (default: a new temp directory)")
+    ap.add_argument(
+        "--out",
+        type=Path,
+        help="work and result directory (default: a temp directory, deleted after a measurement)",
+    )
     ap.add_argument("--api-port", type=int, default=18781)
     ap.add_argument("--otlp-port", type=int, default=18782)
     ap.add_argument("--spans", type=int, default=20, help="server spans per service per OTLP request")
@@ -219,8 +225,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--idle-s", type=float, default=30)
     ap.add_argument("--replay-rounds", type=int, default=2)
     args = ap.parse_args(argv)
+    if args.out is not None:
+        return measure(args, args.out.resolve())
+    out = Path(tempfile.mkdtemp(prefix="veyltrace-load-")).resolve()
+    try:
+        code = measure(args, out)
+    except BaseException:  # SystemExit included: keep the gateway log of a failed measurement
+        print(f"gateway_load: kept {out} (see {args.label}/gateway.log there)", file=sys.stderr)
+        raise
+    shutil.rmtree(out, ignore_errors=True)
+    if out.exists():
+        print(f"gateway_load: could not delete all of {out}", file=sys.stderr)
+    return code
+
+
+def measure(args: argparse.Namespace, out: Path) -> int:
+    """One measurement into `out` (module docstring); prints the result and writes `<label>.json`."""
     repo = args.repo.resolve()
-    out = (args.out or Path(tempfile.mkdtemp(prefix="veyltrace-load-"))).resolve()
     base = out / args.label
     if base.exists():
         shutil.rmtree(base)
