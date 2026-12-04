@@ -1,15 +1,17 @@
 // Run view section e (docs/06 §5.2 e): the propagation graph from GET /runs/{id}/graph, drawn with
 // Cytoscape.js in a lazily loaded chunk, with a table view of the same rows (§5.4) and the card's
 // propagation path as text. The view choice (`graph=table`) lives in the URL and replaces the history
-// entry, so Back leaves the run instead of flipping the view.
+// entry, so Back leaves the run instead of flipping the view. The drawing zooms and pans (Ctrl+wheel,
+// a pinch, a drag), with Fit and zoom buttons, and from the keyboard while it has the focus.
 import { useQuery } from "@tanstack/react-query";
-import { Suspense, lazy, useMemo } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { Card, Verdict } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
 import { useTokens } from "../tokens";
 import { anomalousText, buildGraph, type GraphModel } from "./graphModel";
+import { type GraphControls, keyControl } from "./graphView";
 import { Failure, Skeleton, num, shownError, useSearchWith } from "./ui";
 
 const GraphCanvas = lazy(() => import("./GraphCanvas"));
@@ -106,11 +108,61 @@ function GraphLegend() {
   );
 }
 
+/** Fit and zoom buttons, and how to zoom and pan by hand (a touch screen gets its own words). */
+function ZoomTools({ controls }: { controls: GraphControls | null }) {
+  const off = controls === null; // until the drawing's chunk has loaded
+  return (
+    <div className="graph-tools">
+      <div className="segmented" role="group" aria-label="Zoom">
+        <button
+          type="button"
+          className="btn btn-small btn-square"
+          aria-label="Zoom out"
+          disabled={off}
+          onClick={() => {
+            controls?.zoomOut();
+          }}
+        >
+          <span aria-hidden="true">−</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-small btn-square"
+          aria-label="Zoom in"
+          disabled={off}
+          onClick={() => {
+            controls?.zoomIn();
+          }}
+        >
+          <span aria-hidden="true">+</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={off}
+          onClick={() => {
+            controls?.fit();
+          }}
+        >
+          Fit
+        </button>
+      </div>
+      <p className="muted small graph-hint">
+        <span className="hint-pointer">
+          Ctrl + wheel zooms, drag pans; with the graph focused, arrow keys, + − and 0.
+        </span>
+        <span className="hint-touch">Pinch to zoom, two fingers to pan.</span>
+      </p>
+    </div>
+  );
+}
+
 export function PropagationGraph(props: { runId: string; verdict: Verdict; card: Card | undefined }) {
   const { runId, verdict, card } = props;
   const searchWith = useSearchWith();
   const [params] = useSearchParams();
   const tokens = useTokens();
+  const [controls, setControls] = useState<GraphControls | null>(null);
   const graph = useQuery({
     queryKey: ["graph", runId],
     queryFn: () => api.graph(runId),
@@ -184,13 +236,28 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
           </p>
           {view === "graph" ? (
             <>
+              <ZoomTools controls={controls} />
               <div
                 className="graph-frame"
                 role="img"
-                aria-label={`Dependency graph with ${String(model.nodes.length)} nodes and ${String(model.edges.length)} edges; the table view lists them.`}
+                tabIndex={0}
+                aria-label={`Dependency graph with ${String(model.nodes.length)} nodes and ${String(model.edges.length)} edges; the table view lists them. Arrow keys move it, plus and minus zoom, 0 fits it.`}
+                aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + - 0"
+                onKeyDown={(e) => {
+                  if (controls === null || e.altKey || e.ctrlKey || e.metaKey) return;
+                  const act = keyControl(controls, e.key, e.shiftKey);
+                  if (act === null) return;
+                  e.preventDefault(); // an arrow key moves the graph, not the page
+                  act();
+                }}
+                onMouseDown={(e) => {
+                  // Cytoscape takes the focus away on a press; a click on the graph gives it the
+                  // focus back, so its keys work after a click too (no ring: it is not keyboard focus).
+                  e.currentTarget.focus({ preventScroll: true });
+                }}
               >
                 <Suspense fallback={<Skeleton label="Loading the graph…" block className="skeleton-graph" />}>
-                  <GraphCanvas model={model} tokens={tokens} />
+                  <GraphCanvas model={model} tokens={tokens} onControls={setControls} />
                 </Suspense>
               </div>
               <GraphLegend />

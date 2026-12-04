@@ -972,8 +972,71 @@ tr.is-top > * {
   display: flex;
   gap: 0.5rem;
 }
+/* "Show more" under the evidence table on a phone (views/Evidence.tsx). */
+.show-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.75rem;
+}
 
 /* ---------- run view ---------- */
+
+/* The section bar (views/SectionNav.tsx): sticks under the header (App.tsx keeps --app-header-h at
+   its height), scrolls sideways when it is wider than the screen, and marks the part on screen. */
+.section-nav {
+  position: sticky;
+  top: var(--app-header-h, var(--header-h));
+  z-index: 15;
+  margin: 0 calc(-1 * var(--gutter)) 1rem;
+  padding: 0.3rem var(--gutter);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  backdrop-filter: saturate(1.4) blur(8px);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.section-nav::-webkit-scrollbar {
+  display: none;
+}
+.section-nav ul {
+  display: flex;
+  gap: 0.3rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.section-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 0.8rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.section-nav a:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+.section-nav a[aria-current="location"] {
+  color: var(--text);
+  background: var(--brand-weak);
+  border-color: var(--brand);
+}
+/* A part the bar jumps to stops below the header and the bar, not under them. */
+.run-part {
+  scroll-margin-top: calc(var(--app-header-h, var(--header-h)) + var(--target) + 1.5rem);
+}
+/* The bar's jump gives the part's region the focus (tabindex -1): a ring only for the keyboard. */
+.run-part section[tabindex="-1"]:focus:not(:focus-visible) {
+  outline: none;
+}
 
 .banner {
   position: relative;
@@ -1466,6 +1529,52 @@ textarea {
 .graph-canvas {
   height: 360px;
   width: 100%;
+  /* One finger scrolls the page; two fingers zoom and pan the graph (views/graphView.ts). */
+  touch-action: pan-x pan-y;
+  cursor: grab;
+}
+.graph-canvas:active {
+  cursor: grabbing;
+}
+/* Zoom buttons and the how-to line above the graph; the touch line replaces the pointer line on a
+   touch screen. */
+.graph-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin-top: 0.75rem;
+}
+.graph-tools .segmented .btn:disabled {
+  opacity: 0.55;
+}
+.btn-square {
+  min-width: var(--target);
+  padding: 0;
+  font-size: 1.1rem;
+}
+.graph-hint {
+  margin: 0;
+}
+.graph-hint .hint-touch {
+  display: none;
+}
+@media (pointer: coarse) {
+  .graph-hint .hint-pointer {
+    display: none;
+  }
+  .graph-hint .hint-touch {
+    display: inline;
+  }
+}
+/* card.md in the phone apps' sheet (views/IncidentCard.tsx): the text, selectable, and the result
+   of Copy or Share. */
+.markdown-text {
+  margin-top: 0.25rem;
+  min-height: 14rem;
+}
+.sheet-status:empty {
+  display: none;
 }
 .timeline-canvas {
   width: 100%;
@@ -1996,9 +2105,6 @@ details.disclosure[open] > summary {
     padding: 0 var(--gutter) 0.3rem;
     overflow-x: auto;
   }
-  .theme-switch label {
-    min-height: 36px;
-  }
   .theme-switch .label-text {
     position: absolute;
     width: 1px;
@@ -2023,9 +2129,6 @@ details.disclosure[open] > summary {
   }
   .badge {
     min-height: 36px;
-  }
-  .btn-small {
-    min-height: 40px;
   }
 
   .facts {
@@ -2104,8 +2207,7 @@ details.disclosure[open] > summary {
     clip-path: inset(50%);
   }
   .health summary .chip {
-    min-width: 36px;
-    min-height: 36px;
+    min-width: var(--target);
     justify-content: center;
   }
   .health summary .chip .shape {
@@ -2119,6 +2221,29 @@ details.disclosure[open] > summary {
 @media (pointer: coarse) {
   :root {
     --target: 44px;
+  }
+}
+
+/* On a phone or a touch screen every header control, and every small button, is at least 44 px
+   each way (06 §5.4): the v1.0 Android audit measured the theme switch at 31 x 37 dp and the health
+   chip at 36 dp (AND-12). --target is 44px here. */
+@media (max-width: 760px), (pointer: coarse) {
+  a.brand,
+  .health summary .chip {
+    min-height: var(--target);
+  }
+  .btn-small {
+    min-height: var(--target);
+    min-width: var(--target);
+  }
+  .theme-switch label {
+    min-height: var(--target);
+    min-width: var(--target);
+    justify-content: center;
+  }
+  /* The line box sets the height, so the summary keeps its disclosure triangle. */
+  .offline-details > summary {
+    line-height: var(--target);
   }
 }
 

@@ -1,10 +1,11 @@
 // Run view (docs/06 §5.2 "/runs/:runId"): progress until the run is done, then sections a–i: the
 // verdict banner, candidate set, ranked table, AI provenance and telemetry, the propagation graph,
 // the timeline, the incident card, the evidence table and claim matrix, the proposals, and the
-// receipt with replay. Every value shown is an artifact value. Progress comes from the run's event
-// stream, with 2 s polling whenever the stream is down. The graph and chart load as separate chunks.
-// A part still loading shows a skeleton of its shape; a part that loaded stays when a later request
-// fails (the offline banner, Offline.tsx, says the gateway is away).
+// receipt with replay, under a sticky bar of links to the main ones (SectionNav.tsx). Every value
+// shown is an artifact value. Progress comes from the run's event stream, with 2 s polling whenever
+// the stream is down. The graph and chart load as separate chunks. A part still loading shows a
+// skeleton of its shape; a part that loaded stays when a later request fails (the offline banner,
+// Offline.tsx, says the gateway is away).
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -13,11 +14,12 @@ import type { RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, type SseMessage, api, streamRunEvents } from "../api";
 import { STEPS, STEP_LABEL } from "../steps";
 import { AtomPanel, EvidenceTable } from "./Evidence";
-import { IncidentCard } from "./IncidentCard";
+import { CardMarkdownSheet, IncidentCard } from "./IncidentCard";
 import { PropagationGraph } from "./PropagationGraph";
 import { ClaimMatrix, ProposalsPanel } from "./Proposals";
 import { Provenance } from "./Provenance";
 import { ReceiptPanel } from "./Receipt";
+import { SectionNav } from "./SectionNav";
 import { Timeline } from "./Timeline";
 import { AiModeChip, Failure, RunStateChip, Skeleton, shownError } from "./ui";
 import { CandidateSet, Glossary, RankedTable, StatusBanner, TrialPanel } from "./Verdict";
@@ -175,17 +177,23 @@ function FinishedRun({ status }: { status: RunStatus }) {
   if (verdict.data === undefined || alert.data === undefined) return <VerdictSkeleton />;
   const v = verdict.data;
   const cardError = shownError(card);
+  // Each part the section bar links to sits in a `run-part` with that link's id (SectionNav.tsx).
   return (
     <>
-      <StatusBanner
-        verdict={v}
-        alert={alert.data}
-        aiMode={status.ai_mode}
-        lock={lock.data}
-        lockFailed={shownError(lock) !== null}
-      />
-      <CandidateSet verdict={v} />
-      <RankedTable verdict={v} />
+      <SectionNav />
+      <div id="run-verdict" className="run-part">
+        <StatusBanner
+          verdict={v}
+          alert={alert.data}
+          aiMode={status.ai_mode}
+          lock={lock.data}
+          lockFailed={shownError(lock) !== null}
+        />
+      </div>
+      <div id="run-candidates" className="run-part">
+        <CandidateSet verdict={v} />
+        <RankedTable verdict={v} />
+      </div>
       <Provenance
         verdict={v}
         manifest={manifest.data}
@@ -196,27 +204,38 @@ function FinishedRun({ status }: { status: RunStatus }) {
       />
       <TrialPanel verdict={v} />
       <AtomPanel runId={runId} />
-      <PropagationGraph runId={runId} verdict={v} card={card.data} />
-      <Timeline runId={runId} verdict={v} alert={alert.data} />
-      {cardError !== null && <Failure error={cardError} />}
-      {card.data === undefined && cardError === null && (
-        // Not a region of its own: "Incident card" names the loaded card only.
-        <div className="card">
-          <h3>Incident card</h3>
-          <Skeleton label="Loading the incident card…" lines={4} />
-        </div>
-      )}
-      {card.data !== undefined && <IncidentCard runId={runId} card={card.data} />}
-      {/* A service is ranked once per component, but the filter names it once. */}
-      <EvidenceTable runId={runId} services={[...new Set(v.ranked.map((r) => r.service))]} />
-      <ClaimMatrix runId={runId} verdict={v} />
+      <CardMarkdownSheet runId={runId} />
+      <div id="run-graph" className="run-part">
+        <PropagationGraph runId={runId} verdict={v} card={card.data} />
+      </div>
+      <div id="run-timeline" className="run-part">
+        <Timeline runId={runId} verdict={v} alert={alert.data} />
+      </div>
+      <div id="run-card" className="run-part">
+        {cardError !== null && <Failure error={cardError} />}
+        {card.data === undefined && cardError === null && (
+          // Not a region of its own: "Incident card" names the loaded card only.
+          <div className="card">
+            <h3>Incident card</h3>
+            <Skeleton label="Loading the incident card…" lines={4} />
+          </div>
+        )}
+        {card.data !== undefined && <IncidentCard runId={runId} card={card.data} />}
+      </div>
+      <div id="run-evidence" className="run-part">
+        {/* A service is ranked once per component, but the filter names it once. */}
+        <EvidenceTable runId={runId} services={[...new Set(v.ranked.map((r) => r.service))]} />
+        <ClaimMatrix runId={runId} verdict={v} />
+      </div>
       <ProposalsPanel runId={runId} verdict={v} aiMode={status.ai_mode} />
-      <ReceiptPanel
-        runId={runId}
-        manifest={manifest.data}
-        aiMode={status.ai_mode}
-        manifestFailed={shownError(manifest) !== null}
-      />
+      <div id="run-receipt" className="run-part">
+        <ReceiptPanel
+          runId={runId}
+          manifest={manifest.data}
+          aiMode={status.ai_mode}
+          manifestFailed={shownError(manifest) !== null}
+        />
+      </div>
       <Glossary />
     </>
   );

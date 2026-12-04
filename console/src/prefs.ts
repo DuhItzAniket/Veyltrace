@@ -33,11 +33,12 @@ export function saveDataset(dataset: string): void {
 /** The pages worth reopening: the case list, a run, Live and Connection (not the 404 page). */
 const PAGE = /^\/(?:runs\/[^/]+|live|connection)?$/;
 /** Search keys that belong to one moment, not to the page: notices and open sheets. */
-const MOMENTARY = ["reason", "trial", "rank", "atom"];
+const MOMENTARY = ["reason", "trial", "rank", "atom", "card"];
 
 /**
  * The route to reopen after a restart, or null for a page that is not worth reopening. One-off
- * notices (`?reason=`) and open sheets (`?trial=`, `?atom=`) are left out; filters and views stay.
+ * notices (`?reason=`) and open sheets (`?trial=`, `?atom=`, `?card=`) are left out; filters and
+ * views stay.
  */
 export function routeToRemember(pathname: string, search: string): string | null {
   if (!PAGE.test(pathname)) return null;

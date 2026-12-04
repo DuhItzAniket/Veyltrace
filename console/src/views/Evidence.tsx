@@ -1,15 +1,19 @@
 // Evidence of the run view (docs/06 §5.2 d, §5.3 rule 2): the paged atom table with server-side
 // filters, and the atom drawer every atom link opens (`?atom=`). Filters and page live in the URL,
 // replacing the history entry (Back leaves the run, not the last filter); the drawer is pushed, so
-// Back closes it.
+// Back closes it. On a phone each page starts with its first rows and "Show more" adds the next ones
+// (the 50 rows of a page were four phone screens; v1.0 Android audit AND-05).
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import type { EvidenceRow } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
+import { useNarrowScreen } from "../tokens";
 import { AtomLink, Chip, Drawer, Failure, Pager, Skeleton, num, shownError, useCloseSheet } from "./ui";
 
 const PAGE = 50; // atoms per page (a priori: one screen; the gateway default is 200)
+const PHONE_ROWS = 10; // rows a phone shows first, and adds per "Show more" (a priori: about one screen)
 
 // Keyed by the generated unions, so tsc fails if the contract vocabulary changes.
 const KINDS = Object.keys({
@@ -114,6 +118,20 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
     placeholderData: keepPreviousData,
     staleTime: Infinity,
   });
+  // How many rows of this page a phone shows; another filter or page starts again at PHONE_ROWS.
+  const narrow = useNarrowScreen();
+  const pageKey = JSON.stringify([filter.candidate, filter.kind, filter.origin, offset]);
+  const [more, setMore] = useState({ key: pageKey, rows: PHONE_ROWS });
+  const phoneRows = more.key === pageKey ? more.rows : PHONE_ROWS;
+  // After "Show more", the focus moves to the first row it added, where reading goes on.
+  const body = useRef<HTMLTableSectionElement>(null);
+  const focusRow = useRef<number | null>(null);
+  useEffect(() => {
+    const row = focusRow.current;
+    if (row === null) return;
+    focusRow.current = null;
+    body.current?.rows.item(row)?.querySelector("a")?.focus();
+  }, [more]);
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value === "") next.delete(key);
@@ -143,6 +161,8 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
   // The previous rows stay only while a new filter or page loads: a request that failed has no data,
   // so its error replaces them and they never look like its answer.
   const error = shownError(page);
+  const rows = data === undefined ? [] : narrow ? data.items.slice(0, phoneRows) : data.items;
+  const hidden = (data?.items.length ?? 0) - rows.length;
   return (
     <section aria-label="Evidence" className="card">
       <div className="card-head">
@@ -150,8 +170,8 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
         {data !== undefined && error === null && (
           <p aria-live="polite" className="muted">
             {data.total} atoms
-            {data.items.length > 0
-              ? `, showing ${String(data.offset + 1)}–${String(data.offset + data.items.length)}`
+            {rows.length > 0
+              ? `, showing ${String(data.offset + 1)}–${String(data.offset + rows.length)}`
               : ""}
           </p>
         )}
@@ -177,8 +197,8 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
                   <th scope="col">Origin</th>
                 </tr>
               </thead>
-              <tbody>
-                {data.items.map((row) => (
+              <tbody ref={body}>
+                {rows.map((row) => (
                   <tr key={row.atom_id}>
                     <th scope="row">
                       <AtomLink id={row.atom_id} />
@@ -198,6 +218,21 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
             </table>
           </div>
           {data.items.length === 0 && <p className="empty">No atoms match these filters.</p>}
+          {hidden > 0 && (
+            <div className="show-more">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  focusRow.current = rows.length;
+                  setMore({ key: pageKey, rows: rows.length + PHONE_ROWS });
+                }}
+              >
+                Show more
+              </button>
+              <span className="muted small">{hidden} more on this page</span>
+            </div>
+          )}
           <Pager
             offset={data.offset}
             limit={data.limit}

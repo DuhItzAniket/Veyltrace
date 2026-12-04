@@ -3,7 +3,7 @@
 // live view and the Connection screen. Server state lives in TanStack Query, UI selection in the URL.
 // The app remembers the page it shows and reopens it after a restart (prefs.ts).
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import {
   BrowserRouter,
   HashRouter,
@@ -114,6 +114,32 @@ function RouteMemory({ restore }: { restore: boolean }) {
   return null;
 }
 
+/**
+ * Keeps `--app-header-h` on <html> at the sticky header's height, which changes with the screen
+ * width (the phone header wraps) and with the offline banner: the run view's section bar sticks just
+ * under the header, and the parts it jumps to stop below both.
+ */
+function useHeaderHeight(header: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const element = header.current;
+    if (element === null || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const measure = () => {
+      root.style.setProperty(
+        "--app-header-h",
+        `${String(Math.ceil(element.getBoundingClientRect().height))}px`,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--app-header-h");
+    };
+  }, [header]);
+}
+
 function NotFound() {
   return (
     <div className="empty">
@@ -126,6 +152,8 @@ function NotFound() {
 export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) {
   const { pathname } = useLocation();
   const casesCurrent = pathname === "/" || pathname.startsWith("/runs/");
+  const header = useRef<HTMLElement>(null);
+  useHeaderHeight(header);
   return (
     <>
       <a className="skip-link" href="#main">
@@ -133,7 +161,7 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
       </a>
       <AuthWatcher />
       <RouteMemory restore={restoreRoute} />
-      <header className="app-header">
+      <header className="app-header" ref={header}>
         <div className="app-header-inner">
           <h1 className="brand">
             <Link to="/" className="brand">

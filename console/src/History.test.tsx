@@ -23,6 +23,8 @@ import { CONFIRMED, Raw, present, stubGateway } from "./test/gateway";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(window.navigator, "clipboard");
   setConnection({ origin: "", token: "" });
 });
 
@@ -144,6 +146,31 @@ describe("history on a page: choices replace, sheets push", () => {
     expect(h.last()).toEqual({ action: "POP", path: `/runs/${CONFIRMED}` });
     fireEvent.click(badge);
     await screen.findByRole("dialog", { name: "Trial T1 of checkout" });
+    h.back(); // the phone's Back button
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    h.back();
+    expect(h.last()).toEqual({ action: "POP", path: "/" });
+  });
+
+  it("pushes the card.md sheet of the phone apps, so Back closes it", async () => {
+    // The Android app's webview, which cannot save a file: card.md is copied and shown in a sheet.
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 15; wv)");
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText: () => Promise.resolve() },
+      configurable: true,
+    });
+    stubGateway({
+      [`/runs/${CONFIRMED}/card.md`]: new Raw(
+        () => new Response("# card", { headers: { "content-type": "text/markdown" } }),
+      ),
+    });
+    const h = renderHistory(["/", `/runs/${CONFIRMED}`]);
+    const card = within(await screen.findByRole("region", { name: "Incident card" }));
+    fireEvent.click(card.getByRole("button", { name: "Copy card.md" }));
+    await screen.findByRole("dialog", { name: "card.md" });
+    expect(h.last()).toEqual({ action: "PUSH", path: `/runs/${CONFIRMED}?card=md` });
     h.back(); // the phone's Back button
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -302,6 +329,9 @@ describe("the last page and dataset across restarts", () => {
     expect(routeToRemember("/connection", "?reason=unauthorized")).toBe("/connection");
     expect(routeToRemember(`/runs/${CONFIRMED}`, "?atom=Ed5c1d9ce83&ev_kind=spectrum")).toBe(
       `/runs/${CONFIRMED}?ev_kind=spectrum`,
+    );
+    expect(routeToRemember(`/runs/${CONFIRMED}`, "?card=md&graph=table")).toBe(
+      `/runs/${CONFIRMED}?graph=table`,
     );
     expect(routeToRemember("/", "?dataset=synth&offset=50")).toBe("/?dataset=synth&offset=50");
     expect(routeToRemember("/no/such/page", "")).toBeNull();
