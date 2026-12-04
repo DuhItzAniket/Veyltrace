@@ -121,7 +121,7 @@ describe("case list", () => {
     const row = (await screen.findByText("0123456789ab")).closest("tr") as HTMLElement;
     expect(within(row).getByText("no runs yet")).toBeTruthy();
     expect(within(row).getByText("unknown")).toBeTruthy(); // system
-    expect(within(row).getByText("unknown until the first run")).toBeTruthy(); // sources
+    expect(within(row).getByText("not known yet")).toBeTruthy(); // sources
     expect(screen.getByLabelText<HTMLSelectElement>("Dataset").value).toBe("re2-ob");
   });
 
