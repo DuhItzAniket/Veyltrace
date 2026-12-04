@@ -87,8 +87,8 @@ QR code (`/devices?pair=1`). The code is valid for 5 minutes and works once; the
 the address, the code and the certificate's SHA-256 fingerprint, never a token. The phone app
 scans it in the app, claims the code and gets its own token. With the network listener off, the
 menu item first asks (a shell page, `shell/pair.html`), because turning it on restarts the engine.
-The Devices page lists every paired device with its last-seen time, and Revoke cuts one off at its
-next request. No token or code ever passes through the shell.
+The Devices page (and Settings > Devices) lists every paired device with its last-seen time;
+Rename changes its name and Revoke cuts one off at its next request. No token or code ever passes through the shell.
 
 On Windows, the first network bind makes Windows Firewall ask whether `python.exe` (in the
 install's `py\python\` folder) may accept connections. Allow it on private networks. If the
@@ -109,6 +109,8 @@ The desktop app can update itself with `tauri-plugin-updater` (#685; ADR
   self-built copy) the plugin is not registered, Help > Check for updates… says "Updates are off in
   this build", and `window.__VEYLTRACE_SHELL__.updates` is `"off"`. build.rs only checks that the
   variable is set; it never reads the key into the build or prints it.
+- **Where.** The Updates window opens from Help > Check for updates… and from the console's
+  Settings > Updates ("Check for updates…", the `updates` bridge action).
 - **No network call without consent (NFR-6).** This is the one network call the shell makes that
   is not to its own engine. Check now is always a click. "Check for updates when Veyltrace starts"
   (the Updates window; `auto_check` in `shell.json`) is off by default; when on, the app asks for
@@ -355,8 +357,8 @@ a computer or a server through the app's own pinning forwarder (#685):
 - The scanner and the vault are the app's only IPC permissions, one capabilities file per phone
   platform (`src-tauri/capabilities/android.json`: the scanner's four commands and the vault's
   `load`, `save`, `clear`; `ios.json`: the barcode plugin's four); the desktop app grants none.
-- **Alerts** (`src-tauri/src/link/watch.rs`, `src-tauri/src/mobile.rs`). With Connection > Phone
-  alerts on, the app holds `GET /api/v1/live/events` open and posts a local notification
+- **Alerts** (`src-tauri/src/link/watch.rs`, `src-tauri/src/mobile.rs`). With Phone alerts on
+  (the card of that name in Settings, also on the Connection screen), the app holds `GET /api/v1/live/events` open and posts a local notification
   (`tauri-plugin-notification`) when the alert watcher fires and when a live diagnosis ends. No
   push service. Android freezes apps that are off screen, so "Keep watching with the screen off"
   starts a foreground service (`WatchService.kt`, type `specialUse`) with a permanent silent
@@ -375,8 +377,10 @@ a computer or a server through the app's own pinning forwarder (#685):
 
 1. On the computer: Engine > Pair a phone… (desktop app), or start a checkout's gateway with
    `--allow-lan --lan-port 8443` and run `uv run python -m veyltrace_gateway pair`.
-2. On the phone: open Veyltrace, Connection > Scan QR code, and point the camera at the code. The
-   app claims the code, saves the address, the pin and its own token, and opens the cases.
+2. On the phone: open Veyltrace. On the first start the setup guide's "Pair this phone" step has
+   "Scan or type a pairing code", which opens the Connection screen; later it is Settings >
+   Connection. Tap Scan QR code and point the camera at the code. The app claims the code, saves
+   the address, the pin and its own token, and opens the cases.
 3. Without a camera: type the address and the code; the app shows the certificate's fingerprint in
    groups of four for you to compare with the computer's before it pairs.
 
@@ -394,8 +398,8 @@ the phone in Settings, which often holds their own name (lead decision, #685):
 The Connection screen shows the name in an editable field ("This device's name") before you scan
 or type the code, and the certificate step of the typed path shows it again. The computer's
 Devices list adds the first characters of the device id when two devices share a name ("Moto g35
-5G · b7e4"), so Revoke is never pressed on the wrong one. Renaming a device from the computer
-comes later.
+5G · b7e4"), so Revoke is never pressed on the wrong one. Rename on the computer's Devices page
+(or in Settings) changes the name later; the device stays paired.
 
 To try the app over USB without the network, forward the phone's loopback port to a loopback
 gateway with `adb reverse tcp:<port> tcp:<port>` and pair with `http://127.0.0.1:<port>` (the only
@@ -637,7 +641,7 @@ sign it in Xcode (Organizer).
 | `VEYLTRACE_ANDROID_KEY_PASSWORD` (optional) | `keyPassword` (optional) | the key's password; the store password when unset |
 
 With none of the first three set, the release APK is built unsigned, as before, and does not
-install. With only some of them, Gradle stops and names the missing ones (never their values). A
+install. With only some of them, a release build stops and names the missing ones (never their values); a debug build or an IDE sync goes on. A
 trailing newline, as in a password file, is dropped. `keystore.properties.example` shows the file's
 shape with placeholders. `keystore.properties`, `*.jks` and `*.keystore` are git-ignored
 (`gen/android/.gitignore`, AGENTS Never 6); keep the keystore and its password outside the

@@ -48,7 +48,7 @@ Edit the gateway's settings, then restart it.
 | Where Veyltrace runs | File | Restart |
 |---|---|---|
 | A checkout | `config/gateway.yaml`, or `gateway.yaml` in a copy of `config/` that `VEYLTRACE_CONFIG_DIR` names | stop and start `uv run python -m veyltrace_gateway` |
-| The desktop app | `<app data>/config/gateway.yaml`. `<app data>` is `%LOCALAPPDATA%\dev.veyltrace.console` on Windows, `~/Library/Application Support/dev.veyltrace.console` on macOS and `~/.local/share/dev.veyltrace.console` on Linux | Engine > Restart engine |
+| The desktop app | `<app data>/config/gateway.yaml`. `<app data>` is `%LOCALAPPDATA%\dev.veyltrace.console` on Windows, `~/Library/Application Support/dev.veyltrace.console` on macOS and `~/.local/share/dev.veyltrace.console` on Linux. **File > Open config folder** opens it | Engine > Restart engine |
 
 When the desktop app updates, it replaces its config folder and keeps your edited copy as `config.previous-<version>-<commit>`. Set these keys again after an update.
 
@@ -69,7 +69,7 @@ live:
 After the restart, check three things:
 - `GET /api/v1/health` shows `"live": {"enabled": true, "receiving": false}` until data arrives.
 - The console's Live page shows four tiles: Telemetry, Buffer, Alert watcher and Receiver.
-- The header chip says "Gateway ok", or "AI model offline (optional)" when no model runtime answers, which `ai_modes: ["off"]` does not need.
+- The header chip says "Gateway ok" ("Connected" in a narrow window), or "AI model offline (optional)" when no model runtime answers, which `ai_modes: ["off"]` does not need.
 
 Other live keys, for reference (`config/gateway.yaml` documents each one):
 

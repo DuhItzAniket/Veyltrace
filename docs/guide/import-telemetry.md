@@ -35,13 +35,15 @@ A file holding a single export request (for example one saved by hand from an OT
 
 ## 2. Import the files in the console
 
-Open **Cases**, then **Import telemetry** (or go to `/import`).
+Open **Cases**, then **Import telemetry** (in the desktop app also **File > Import telemetry…**; from the keyboard, `g` then `i`). The page has five numbered steps. Step 1, **What you can import**, repeats the section above and has the **Example Collector configuration**.
 
 1. **Choose the files**: drop them on the page or click **Choose files…**. The page shows each file and its size and refuses compressed files before sending anything.
-2. **Incident time (optional)**: when the problem started or was noticed, in your computer's time zone. Left empty, the newest data in the files is used, as **Diagnose now** does in live mode. Giving the start of the problem is better: the baseline then holds normal behaviour only.
-3. **Name (optional)**: a label for the list of imports. It never changes the diagnosis.
+2. **When did the problem start? (optional)**: the **Incident time**, when the problem started or was noticed, in your computer's time zone. Left empty, the newest data in the files is used, as **Diagnose now** does in live mode. Giving the start of the problem is better: the baseline then holds normal behaviour only.
+3. **Name (optional)**, in the same step: a label for the list of imports. It never changes the diagnosis.
 4. **Check and import**. The Veyltrace server reads every file and reports, per file, how many spans, metric points and log records it found, or every problem it found.
-5. On success, **Run diagnosis** starts a run with AI off (or your default AI mode) and opens it. The case also appears on the case list under the dataset `live`, next to the live snapshots.
+5. **Diagnose it**: on success, **Run diagnosis** starts a run with AI off (or your default AI mode) and opens it. The case also appears on the case list under the dataset `live`, next to the live snapshots.
+
+**Your imports**, at the bottom of the page, lists earlier imports, each with its own **Run diagnosis**.
 
 The phone app shows a short note instead: import on the computer, then the case and its runs show up on the phone too.
 
@@ -69,7 +71,7 @@ At most 20 problems are listed per file; the rest are counted. Notes that do not
 
 ## 4. Limits
 
-- **Size:** at most 64 MiB of files per import and 20 files (`imports.max_mb`, `imports.max_files` in `config/gateway.yaml`). The files travel to the Veyltrace server as text and are read in memory there, which needs several times their size in RAM. Reading takes about a second per MB on a typical PC (*estimate*). For more data, import a shorter stretch around the problem.
+- **Size:** at most 64 MiB of files per import, 20 files and 20,000 export requests (`imports.max_mb`, `imports.max_files`, `imports.max_requests` in `config/gateway.yaml`). One import runs at a time; a second one started meanwhile is refused until the first ends. The files travel to the Veyltrace server as text and are read in memory there, which needs several times their size in RAM. Reading takes about a second per MB on a typical PC (*estimate*). For more data, import a shorter stretch around the problem.
 - **Who may import:** the computer that runs Veyltrace, and any paired device (an import counts as a state-changing request: it needs the device token where one is required, it is refused from other web sites, and it is written to the audit log as `import_requested`).
 - **No change feed:** like live mode, an import has no deploy or flag-change events, so changes are not evidence.
 - **Uncalibrated:** verdicts on your own system are uncalibrated, as live verdicts are. Read the [live limits](live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict) before you act on one.
