@@ -433,6 +433,10 @@ fn show_main(app: &AppHandle, port: u16) -> tauri::Result<()> {
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 600.0)
         .center()
+        // The console's Import page takes files by drag and drop; WebView2 delivers HTML5 drop
+        // events only without Tauri's own handler (the shell reads no DragDropEvent). A file dropped
+        // elsewhere navigates to a file: URL, which on_navigation refuses and never opens (#685).
+        .disable_drag_drop_handler()
         .on_navigation(move |url| {
             let port = on_nav.state::<Shell>().port.load(Ordering::SeqCst);
             if pages::is_engine_page(url, port) {
