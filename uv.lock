@@ -2441,6 +2441,7 @@ name = "veyltrace-gateway"
 version = "1.0.1"
 source = { editable = "packages/gateway" }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "mcp" },
     { name = "opentelemetry-proto" },
@@ -2459,6 +2460,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=44" },
     { name = "fastapi", specifier = ">=0.162.2" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "opentelemetry-proto", specifier = "==1.45.2" },

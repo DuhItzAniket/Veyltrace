@@ -26,6 +26,8 @@ __all__ = [
     "CasePage",
     "CaseSummary",
     "DatasetSummary",
+    "DeviceInfo",
+    "DeviceList",
     "ErrorBody",
     "ErrorDetail",
     "EvidencePage",
@@ -39,6 +41,10 @@ __all__ = [
     "LiveSnapshot",
     "LiveStatus",
     "LiveWatcher",
+    "PairingClaim",
+    "PairingClaimRequest",
+    "PairingCode",
+    "PairingRequest",
     "ReplayCardDiff",
     "ReplayCheck",
     "ReplayHash",
@@ -290,3 +296,73 @@ class LiveStatus(_Envelope):
     snapshots: list[str]
     run_ids: list[str]
     watcher: LiveWatcher
+
+
+# --- devices and pairing (06 §3.6; ADR 20261204-ak-connections-and-security) --------------------
+
+DeviceScope = Literal["device", "admin"]
+
+
+class DeviceInfo(_Envelope):
+    """A paired device as the Devices view lists it. Never its token or the token's hash."""
+
+    device_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    name: str
+    #: `admin` may pair and revoke devices; `device` may use everything else.
+    scope: DeviceScope
+    #: UTC `YYYY-MM-DDThh:mm:ssZ`; empty for the v1.0 token, whose pairing time was not recorded.
+    created_at: str
+    last_seen_at: str | None
+    #: The v1.0 per-install token (`gateway/token.sha256`), migrated as an admin device.
+    legacy: bool
+    #: The device whose token made this request.
+    current: bool
+
+
+class DeviceList(_Envelope):
+    items: list[DeviceInfo]
+    #: The URL other devices pair with (the LAN listener), or null when the gateway listens on
+    #: loopback only.
+    pairing_url: str | None
+    #: SHA-256 of the LAN listener's certificate (64 lower-case hex), which phones pin; null with
+    #: no LAN listener or a publicly trusted certificate.
+    fingerprint: str | None
+
+
+class PairingRequest(_Envelope):
+    #: `admin` pairs a device that may itself pair and revoke (a second computer's browser).
+    scope: DeviceScope = "device"
+
+
+class PairingCode(_Envelope):
+    """A one-time pairing code and how to show it. Short-lived; never logged."""
+
+    #: `XXXXX-XXXXX`, Crockford base32.
+    code: str
+    #: The gateway origin the device should use.
+    url: str
+    fingerprint: str | None
+    scope: DeviceScope
+    #: UTC `YYYY-MM-DDThh:mm:ssZ` and seconds from now.
+    expires_at: str
+    expires_in_s: int
+    #: The QR code's text: compact JSON `{"code","fp","url","veyltrace_pair":2}`.
+    payload: str
+    #: The same as an SVG document (dark modules on a light background), for an `<img>`.
+    qr_svg: str
+    #: Whether `url` is reachable from other devices (false: loopback only, e.g. adb reverse).
+    reachable_off_machine: bool
+
+
+class PairingClaimRequest(_Envelope):
+    #: As shown or scanned; case, spaces and dashes do not matter.
+    code: str = Field(min_length=1, max_length=64)
+    #: The device's name in the Devices list, e.g. "Pixel 8".
+    name: str = Field(min_length=1, max_length=200)
+
+
+class PairingClaim(_Envelope):
+    """The new device's token: shown once, stored by the device, never again by the gateway."""
+
+    token: str
+    device: DeviceInfo

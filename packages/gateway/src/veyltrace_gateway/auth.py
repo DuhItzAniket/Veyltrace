@@ -1,33 +1,44 @@
-"""The per-install bearer token and the request guards around the API (06 §3.6).
+"""The request guards around the API: per-device tokens, the Host-header allowlist, the cross-site
+(CSRF) guard and the rate limits (06 §3.6; ADR 20261204-ak-connections-and-security).
 
-Why a single token: the gateway serves one user, so one shared secret per install is enough to
-keep a LAN or phone client out of reach of other people on the network. It is not the
-multi-tenant auth that 02 §11 leaves out of v1.0.
+Why per-device tokens: the gateway serves one person, but on several devices; each device holds its
+own token (`veyltrace_gateway.devices`), issued by a one-time pairing code (`veyltrace_gateway.pairing`),
+so one lost phone is revoked without touching the others. It is not the multi-tenant auth that
+02 §11 leaves out: every token reads every run.
 
-- The token is minted with `secrets.token_urlsafe(32)` by `python -m veyltrace_gateway pair` and
-  only its SHA-256 is kept, at `${VEYLTRACE_DATA}/gateway/token.sha256` (never in the repo or
-  `runs/`). Requests are checked with `hmac.compare_digest` on the hashes.
-- `GET /api/v1/health` is exempt, so a client can probe the gateway before it is paired; the
-  console's static files are exempt too (they hold no run data). FastAPI's `/openapi.json` is
-  guarded like the API.
-- The Host-header allowlist applies while the bind is loopback: CORS does not stop a page whose
-  own name resolves to 127.0.0.1 (DNS rebinding), a Host check does. A request without a Host
-  header is not a browser request and passes.
-- The Origin guard refuses a state-changing request (any method but GET, HEAD, OPTIONS) that a
-  browser sent from another site. CORS only stops a page from *reading* the answer: a no-cors
-  POST with no body or a text/plain body still reaches the route and would start a run or a
-  replay on a loopback gateway without a token. Browsers always send `Origin` on such a POST, so
-  one that is neither this origin nor in the CORS list (or `Sec-Fetch-Site: cross-site` without an
-  allowed `Origin`) is refused; requests without either header (curl, the CLI, MCP clients) pass.
+- Tokens go only in `Authorization: Bearer <token>`, never in a URL, and are never logged. The
+  gateway stores only their SHA-256.
+- The token is required on the LAN listener always, and on the loopback listener with
+  `api.auth_required` or a forwarded name in `api.allowed_hosts` (`guard.Security.token_required`).
+- Exempt: `GET /api/v1/health` (a client probes before pairing), `POST /api/v1/pairing/claim` (the
+  pairing code is the credential there; it has its own rate limit), CORS preflights, and the
+  console's static files (they hold no run data). FastAPI's `/openapi.json` is guarded like the API.
+- A request refused for its token is audited (`auth_failed`) and counts against the address's
+  `auth_failures` bucket; an empty bucket answers 429 before the token is even looked at.
+- State-changing API requests (any method but GET, HEAD, OPTIONS) count against the `writes` bucket.
+  Run, replay and live diagnose/snapshot requests are audited as `diagnose_requested`.
+- The Host-header allowlist applies to the loopback listener: CORS does not stop a page whose own
+  name resolves to 127.0.0.1 (DNS rebinding), a Host check does. A request without a Host header is
+  not a browser request and passes. The LAN listener has no such check: its clients use LAN names,
+  and the token guards it.
+- The cross-site guard refuses (403 `cross_origin`) a state-changing request that a browser sent
+  from another site: an `Origin` that is neither this origin nor an allowed CORS origin, or
+  `Sec-Fetch-Site: cross-site` without an allowed `Origin`. CORS only stops a page from *reading*
+  the answer; a no-cors POST still reaches the route. A browser request (one with `Origin` or
+  `Sec-Fetch-Site`) must also be *non-simple*: carry `Authorization`, a JSON `Content-Type` or
+  `X-Veyltrace-Client`, none of which a form or a no-cors `fetch` can send without a CORS preflight
+  that the gateway grants no other site. Requests without either header (curl, the CLI, MCP clients)
+  are not from a browser and pass. Tokens never live in cookies, so an authenticated request cannot
+  be forged from another site in the first place; this guard protects the open loopback gateway.
+
+The legacy helpers (`token_path`, `store_token`, `load_token_sha256`) read and write the v1.0
+per-install `token.sha256`, which `DeviceRegistry` still accepts as an admin device.
 """
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import os
 import re
-import secrets
 from collections.abc import Awaitable, Callable, MutableMapping
 from pathlib import Path
 from typing import Any, Final
@@ -35,28 +46,32 @@ from typing import Any, Final
 from veyltrace_core.config import data_root
 from veyltrace_core.errors import ConfigError
 from veyltrace_gateway.api_models import ErrorBody, ErrorDetail
-from veyltrace_gateway.settings import GatewaySettings, auth_needed, forwarded_hosts, is_loopback
+from veyltrace_gateway.devices import token_sha256
+from veyltrace_gateway.guard import ADMIN_KEY, DEVICE_KEY, Security, client_address, retry_after
 
 __all__ = [
+    "CLIENT_HEADER",
     "TOKEN_FILE",
-    "BearerAuth",
     "HostAllowlist",
     "OriginGuard",
+    "TokenGuard",
     "load_token_sha256",
-    "mint_token",
-    "resolve_token",
     "store_token",
     "token_path",
     "token_sha256",
 ]
 
-#: Where the token's hash lives, relative to the data root (06 §3.6).
+#: Where the v1.0 token's hash lives, relative to the data root (06 §3.6).
 TOKEN_FILE: Final = ("gateway", "token.sha256")
-#: secrets.token_urlsafe(32): 32 random bytes, 43 URL-safe characters.
-TOKEN_BYTES: Final = 32
+#: The header the console sends on every request, which makes it non-simple (module docstring).
+CLIENT_HEADER: Final = b"x-veyltrace-client"
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 _BEARER: Final = b"bearer "
 _TOKEN_FILE_MODE: Final = 0o600
+#: Methods that never change state (RFC 9110 §9.2.1 safe methods); everything else is guarded.
+_SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
+#: Routes whose POST starts an analysis or a snapshot, audited as `diagnose_requested`.
+_DIAGNOSE_RE: Final = re.compile(r"/api/v1/(runs|live/diagnose|live/snapshot|runs/[0-9a-f]{16}/replay)")
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -65,27 +80,19 @@ Send = Callable[[Message], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 
+# --- the v1.0 per-install token file ------------------------------------------------------------
+
+
 def token_path(root: Path | None = None) -> Path:
     """`<data root>/gateway/token.sha256`."""
     return (root if root is not None else data_root()).joinpath(*TOKEN_FILE)
 
 
-def token_sha256(token: str) -> str:
-    """Lower-case hex SHA-256 of the token's UTF-8 bytes."""
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def mint_token() -> str:
-    """A fresh random token (the gateway may use entropy; it is not analysis code)."""
-    return secrets.token_urlsafe(TOKEN_BYTES)
-
-
 def store_token(token: str, path: Path | None = None) -> Path:
-    """Replace the stored hash with this token's (older pairings stop working) and return the file."""
+    """Write a v1.0 token hash (tests and migration fixtures; pairing no longer does this)."""
     target = path if path is not None else token_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
-    # Created owner-only where the OS has mode bits (Windows ignores them; the data root is per user).
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), _TOKEN_FILE_MODE)
     with os.fdopen(fd, "wb") as handle:
         handle.write((token_sha256(token) + "\n").encode("ascii"))
@@ -94,7 +101,7 @@ def store_token(token: str, path: Path | None = None) -> Path:
 
 
 def load_token_sha256(path: Path | None = None) -> str | None:
-    """The stored hash, or None when no token has been paired yet; a malformed file is exit 4."""
+    """The stored v1.0 hash, or None when there is none; a malformed file is exit 4."""
     target = path if path is not None else token_path()
     try:
         raw = target.read_bytes()
@@ -104,34 +111,11 @@ def load_token_sha256(path: Path | None = None) -> str | None:
         raise ConfigError(f"cannot read the gateway token file {target}: {exc}") from exc
     value = raw.decode("ascii", errors="replace").strip()
     if _SHA256_RE.fullmatch(value) is None:
-        msg = f"{target} must hold one lower-case hex SHA-256; run `python -m veyltrace_gateway pair` again"
-        raise ConfigError(msg)
+        raise ConfigError(f"{target} must hold one lower-case hex SHA-256; delete it or pair again")
     return value
 
 
-def resolve_token(settings: GatewaySettings, path: Path | None = None) -> str | None:
-    """The hash the API must check, or None when auth is off (loopback without api.auth_required).
-
-    A bind that needs auth (06 §3.6) without a paired token is a ConfigError (exit 4).
-    """
-    if not auth_needed(settings):
-        return None
-    stored = load_token_sha256(path)
-    if stored is None:
-        where = path if path is not None else token_path()
-        why = _why_auth(settings)
-        msg = f"{why} but no token is paired ({where}); run `python -m veyltrace_gateway pair` first"
-        raise ConfigError(msg)
-    return stored
-
-
-def _why_auth(settings: GatewaySettings) -> str:
-    if not is_loopback(settings.host):
-        return f"{settings.host!r} is not loopback"
-    forwarded = forwarded_hosts(settings)
-    if forwarded:
-        return f"api.allowed_hosts holds forwarded names {list(forwarded)} (reachable off this machine)"
-    return "api.auth_required is true"
+# --- helpers ------------------------------------------------------------------------------------
 
 
 def _header(scope: Scope, name: bytes) -> bytes | None:
@@ -149,32 +133,47 @@ def _host_name(raw: bytes) -> str:
     return host.rsplit(":", 1)[0] if ":" in host else host
 
 
-async def _send_error(
-    send: Send, status: int, code: str, message: str, extra: list[tuple[bytes, bytes]]
+def _unsafe(scope: Scope) -> bool:
+    return scope["type"] == "http" and str(scope.get("method", "")).upper() not in _SAFE_METHODS
+
+
+async def send_error(
+    send: Send, status: int, code: str, message: str, extra: list[tuple[bytes, bytes]] | None = None
 ) -> None:
     body = ErrorBody(error=ErrorDetail(code=code, message=message)).model_dump_json().encode("utf-8")
-    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), *extra]
+    headers = [
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(body)).encode()),
+        (b"cache-control", b"no-store"),
+        *(extra or []),
+    ]
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
 
-class HostAllowlist:
-    """Refuse (400 `invalid_host`) an HTTP request whose Host header is not in the allowlist."""
+async def _rate_limited(send: Send, seconds: float) -> None:
+    await send_error(
+        send, 429, "rate_limited", "too many requests from this address; try again later (06 §3.6)",
+        [(b"retry-after", retry_after(seconds))],
+    )  # fmt: skip
 
-    def __init__(self, app: ASGIApp, *, allowed: tuple[str, ...]) -> None:
-        self._app, self._allowed = app, frozenset(allowed)
+
+# --- guards -------------------------------------------------------------------------------------
+
+
+class HostAllowlist:
+    """Refuse (400 `invalid_host`) a loopback-listener request whose Host is not in the allowlist."""
+
+    def __init__(self, app: ASGIApp, *, allowed: tuple[str, ...], security: Security) -> None:
+        self._app, self._allowed, self._security = app, frozenset(allowed), security
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
+        if scope["type"] == "http" and self._security.listener(dict(scope)) == "loopback":
             raw = _header(scope, b"host")
             if raw is not None and _host_name(raw) not in self._allowed:
-                await _send_error(send, 400, "invalid_host", "Host header not allowed (06 §3.6)", [])
+                await send_error(send, 400, "invalid_host", "Host header not allowed (06 §3.6)")
                 return
         await self._app(scope, receive, send)
-
-
-#: Methods that never change state (RFC 9110 §9.2.1 safe methods); everything else is guarded.
-_SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def _netloc(origin: str) -> str | None:
@@ -185,31 +184,62 @@ def _netloc(origin: str) -> str | None:
     return rest.lower()
 
 
+def _json_content(scope: Scope) -> bool:
+    raw = _header(scope, b"content-type")
+    if raw is None:
+        return False
+    media = raw.decode("latin-1").split(";", 1)[0].strip().lower()
+    return media == "application/json" or (media.startswith("application/") and media.endswith("+json"))
+
+
 class OriginGuard:
-    """Refuse (403 `cross_origin`) a state-changing request that a browser sent from another site.
+    """Refuse (403 `cross_origin`) a state-changing browser request from another site, or one that a
+    form could have sent (module docstring).
 
     Same origin means the Origin's host and port equal the Host header (a TLS-terminating proxy
     may change the scheme, so the scheme is not compared); `allowed` are the CORS origins.
     """
 
-    def __init__(self, app: ASGIApp, *, allowed: tuple[str, ...]) -> None:
+    def __init__(self, app: ASGIApp, *, allowed: tuple[str, ...], security: Security | None = None) -> None:
         self._app, self._allowed = app, frozenset(o.lower().rstrip("/") for o in allowed)
+        self._security = security
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        unsafe = scope["type"] == "http" and str(scope.get("method", "")).upper() not in _SAFE_METHODS
-        if unsafe and not self._permitted(scope):
-            await _send_error(
-                send, 403, "cross_origin",
-                "a state-changing request from another site is refused (06 §3.6)", [],
-            )  # fmt: skip
-            return
+        if _unsafe(scope):
+            reason = self._refusal(scope)
+            if reason is not None:
+                if self._security is not None:
+                    self._security.audit.write(
+                        "cross_site_refused", client=client_address(dict(scope)),
+                        listener=self._security.listener(dict(scope)), route=str(scope.get("path", "")),
+                        reason=reason,
+                    )  # fmt: skip
+                await send_error(
+                    send, 403, "cross_origin",
+                    "a state-changing request from another site, or one a web form could send, is "
+                    "refused (06 §3.6)",
+                )  # fmt: skip
+                return
         await self._app(scope, receive, send)
 
-    def _permitted(self, scope: Scope) -> bool:
+    def _refusal(self, scope: Scope) -> str | None:
         raw_origin = _header(scope, b"origin")
+        site = _header(scope, b"sec-fetch-site")
+        if raw_origin is None and site is None:
+            return None  # not a browser: curl, the CLI, MCP clients
         if raw_origin is None:
-            site = _header(scope, b"sec-fetch-site")
-            return site is None or site.strip().lower() != b"cross-site"
+            if site is not None and site.strip().lower() == b"cross-site":
+                return "cross_site"
+        elif not self._same_or_allowed(scope, raw_origin):
+            return "foreign_origin"
+        simple = not (
+            _header(scope, b"authorization") is not None
+            or _json_content(scope)
+            or _header(scope, CLIENT_HEADER) is not None
+        )
+        return "simple_request" if simple else None
+
+    def _same_or_allowed(self, scope: Scope, raw_origin: bytes) -> bool:
         origin = raw_origin.decode("latin-1").strip().lower().rstrip("/")
         if origin in self._allowed:
             return True
@@ -218,33 +248,73 @@ class OriginGuard:
         return host is not None and netloc is not None and netloc == host.decode("latin-1").strip().lower()
 
 
-class BearerAuth:
-    """Require `Authorization: Bearer <token>` on `/api/...` except the exempt paths, and on the
-    paths in `also` (FastAPI's `/openapi.json`), with 401 otherwise.
-
-    CORS preflights (OPTIONS) pass, because a browser never sends credentials on them; the CORS
-    middleware outside this one answers them.
-    """
+class TokenGuard:
+    """Check the device token on `/api/...` (and the paths in `also`), set the scope keys of
+    `guard.py`, apply the auth-failure and write rate limits, and audit (module docstring)."""
 
     def __init__(
         self,
         app: ASGIApp,
         *,
-        token_sha256: str,
+        security: Security,
         prefix: str,
         exempt: frozenset[str],
         also: frozenset[str] = frozenset(),
     ) -> None:
-        self._app, self._hash, self._prefix, self._exempt = app, token_sha256, prefix, exempt
+        self._app, self._security, self._prefix, self._exempt = app, security, prefix, exempt
         self._also = also
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and self._guarded(scope) and not self._authorized(scope):
-            await _send_error(
-                send, 401, "unauthorized", "missing or wrong bearer token (06 §3.6)",
-                [(b"www-authenticate", b'Bearer realm="veyltrace"')],
-            )  # fmt: skip
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
             return
+        sec = self._security
+        view = dict(scope)
+        listener = sec.listener(view)
+        address = client_address(view)
+        limits = sec.settings.security
+        scope[DEVICE_KEY], scope[ADMIN_KEY] = None, False
+        if self._guarded(scope):
+            if sec.token_required(listener):
+                device = None
+                wait = sec.limiter.check("auth_failures", address, limits.auth_failure_limit)
+                if wait is not None:
+                    await _rate_limited(send, wait)
+                    return
+                presented = self._presented(scope)
+                if presented is not None:
+                    device = sec.devices.authenticate(presented)
+                if device is None:
+                    sec.limiter.take("auth_failures", address, limits.auth_failure_limit)
+                    sec.audit.write(
+                        "auth_failed", client=address, listener=listener, route=str(scope.get("path", "")),
+                        reason="no_token" if presented is None else "unknown_token",
+                    )  # fmt: skip
+                    await send_error(
+                        send, 401, "unauthorized", "missing, wrong or revoked device token (06 §3.6)",
+                        [(b"www-authenticate", b'Bearer realm="veyltrace"')],
+                    )  # fmt: skip
+                    return
+                scope[DEVICE_KEY], scope[ADMIN_KEY] = device, device.scope == "admin"
+            else:
+                scope[ADMIN_KEY] = True  # the local user on an open loopback listener (v1.0 model)
+            if _unsafe(scope):
+                wait = sec.limiter.take("writes", address, limits.write_limit)
+                if wait is not None:
+                    sec.audit.write(
+                        "rate_limited", client=address, listener=listener, route=str(scope.get("path", "")),
+                        reason="writes",
+                    )  # fmt: skip
+                    await _rate_limited(send, wait)
+                    return
+                if _DIAGNOSE_RE.fullmatch(str(scope.get("path", ""))):
+                    device = sec.device(dict(scope))
+                    sec.audit.write(
+                        "diagnose_requested", client=address, listener=listener,
+                        route=str(scope.get("path", "")),
+                        device_id=device.device_id if device else None,
+                        device_name=device.name if device else None,
+                    )  # fmt: skip
         await self._app(scope, receive, send)
 
     def _guarded(self, scope: Scope) -> bool:
@@ -253,9 +323,10 @@ class BearerAuth:
             return False
         return path == self._prefix or path.startswith(self._prefix + "/") or path in self._also
 
-    def _authorized(self, scope: Scope) -> bool:
+    @staticmethod
+    def _presented(scope: Scope) -> str | None:
         raw = _header(scope, b"authorization")
         if raw is None or raw[: len(_BEARER)].lower() != _BEARER:
-            return False
-        presented = raw[len(_BEARER) :].strip().decode("latin-1")
-        return hmac.compare_digest(token_sha256(presented), self._hash)
+            return None
+        token = raw[len(_BEARER) :].strip().decode("latin-1")
+        return token or None

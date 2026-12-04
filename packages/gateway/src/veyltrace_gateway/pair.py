@@ -1,22 +1,24 @@
-"""`python -m veyltrace_gateway pair`: mint the bearer token and print how a device connects (06 §3.6).
+"""The admin commands of the gateway (06 §3.6; ADR 20261204-ak-connections-and-security):
 
-Why it always mints: only the token's SHA-256 is stored, so an old token cannot be shown again.
-Pairing therefore rotates the token, and devices paired before must pair again.
+- `python -m veyltrace_gateway pair [--admin] [--url URL] [--json]`: make a one-time pairing code and
+  print it, the URL, the certificate fingerprint and a terminal QR code. A device scans the code (or
+  the person types the URL and the code) and gets its own token from the gateway.
+- `python -m veyltrace_gateway devices [list]` and `devices revoke <device_id>`: list and revoke
+  paired devices. A revoke takes effect on the device's next request, also in a running gateway.
+- `python -m veyltrace_gateway audit verify`: check the audit log's hash chain.
 
-The device gets the gateway URL and the token as text and as a terminal QR code. The QR code holds
-one JSON object, `{"url": ..., "token": ..., "veyltrace_pair": 1}` (sorted keys, no spaces), never a
-URL with the token in its query, so the token cannot end up in a server or proxy log. `--json`
-prints one line for a launcher (the desktop app draws its own QR code from `pair`).
+Why the CLI can do this without the gateway's API: codes and devices are one file each under
+`${VEYLTRACE_DATA}/gateway/` (`pairing.py`, `devices.py`), which the running gateway reads. So the
+command works before the gateway starts, and from `docker exec` on a server.
 
-The token is printed to stdout on purpose and is never logged.
+The code is printed to stdout on purpose (it is valid for `security.pairing_ttl_s` and works once)
+and is never logged. No token is ever printed: the device receives its own when it claims the code.
 """
 
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import json
-import socket
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -25,122 +27,192 @@ from urllib.parse import urlsplit
 
 import segno
 
+from veyltrace_core.config import data_root
 from veyltrace_core.errors import ConfigError
-from veyltrace_gateway.auth import mint_token, store_token
+from veyltrace_gateway.audit import AuditLog, verify
+from veyltrace_gateway.devices import DeviceRegistry
+from veyltrace_gateway.listeners import plan_listeners, url_host
+from veyltrace_gateway.pairing import PairingCodes
+from veyltrace_gateway.pairing_routes import PAIR_VERSION, pair_payload
 from veyltrace_gateway.settings import GatewaySettings, is_loopback, load_settings
+from veyltrace_gateway.tls import format_fingerprint
 
-__all__ = ["PAIR_VERSION", "gateway_url", "lan_address", "loopback_warning", "main", "pair_payload"]
+__all__ = ["PAIR_VERSION", "gateway_url", "loopback_warning", "main", "pair_payload"]
 
-#: Version of the QR payload; a client refuses a version it does not know.
-PAIR_VERSION: Final = 1
-#: RFC 5737 TEST-NET-1: connecting a UDP socket to it picks the outgoing interface without
-#: sending a packet, which tells the LAN address of a wildcard bind.
-_PROBE: Final = ("192.0.2.1", 9)
-_FALLBACK_HOST: Final = "127.0.0.1"
-_IPV6: Final = 6
 _SCHEMES: Final = ("http://", "https://")
 _USAGE_EXIT: Final = 2
-
-
-def lan_address() -> str:
-    """This machine's address on its default route, or 127.0.0.1 without a network."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(_PROBE)
-            return str(probe.getsockname()[0])
-    except OSError:
-        return _FALLBACK_HOST
-
-
-def _url_host(host: str) -> str:
-    try:
-        address = ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        return host
-    if address.is_unspecified:
-        return lan_address()
-    return f"[{address}]" if address.version == _IPV6 else str(address)
+_NOT_FOUND_EXIT: Final = 1
+_BROKEN_EXIT: Final = 1
 
 
 def gateway_url(settings: GatewaySettings) -> str:
-    """The origin a device should use for this bind: https with TLS keys, a wildcard bind
-    (0.0.0.0, ::) replaced by the LAN address."""
-    scheme = "https" if settings.tls_cert is not None else "http"
-    return f"{scheme}://{_url_host(settings.host)}:{settings.port}"
+    """The origin of this machine's main listener (https with TLS keys, a wildcard bind replaced
+    by the LAN address): what a device uses when there is no LAN listener (adb reverse)."""
+    scheme = "https" if settings.tls_cert is not None or not is_loopback(settings.host) else "http"
+    return f"{scheme}://{url_host(settings.host)}:{settings.port}"
 
 
 def loopback_warning(url: str) -> str | None:
-    """A warning when `url` names this machine only, which another device cannot reach."""
+    """A warning when `url` names this machine only, which another device cannot use (except over
+    `adb reverse`)."""
     host = urlsplit(url).hostname
     if host is None or not is_loopback(host):
         return None
     return (
-        f"warning: {url} is a loopback address, which another device cannot use. Pass --host "
-        "0.0.0.0 (with --allow-lan when starting the gateway), or --url with the name the device "
-        "reaches, e.g. --url https://<name>.ts.net behind `tailscale serve` (06 §3.6)."
+        f"warning: {url} is a loopback address, which another device can use only through `adb "
+        "reverse`. Start the gateway with --allow-lan --lan-port 8443 (or set api.public_url, e.g. "
+        "https://<name>.ts.net behind `tailscale serve`) and pair again (06 §3.6)."
     )
-
-
-def pair_payload(url: str, token: str) -> str:
-    """The QR code's text: compact JSON, sorted keys."""
-    body = {"token": token, "url": url, "veyltrace_pair": PAIR_VERSION}
-    return json.dumps(body, sort_keys=True, separators=(",", ":"))
 
 
 def _parse(argv: Sequence[str]) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(prog="python -m veyltrace_gateway pair", description=__doc__,
+    ap = argparse.ArgumentParser(prog="python -m veyltrace_gateway", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
-    ap.add_argument("--url", help="origin the device should use (default: from gateway.api.host/port)")
-    ap.add_argument("--host", help="host the gateway will bind (default: gateway.api.host)")
-    ap.add_argument("--port", type=int, help="port the gateway will bind (default: gateway.api.port)")
-    ap.add_argument("--json", action="store_true", help="print one JSON line, no QR code")
-    ap.add_argument("--no-qr", action="store_true", help="print the URL and token only")
+    sub = ap.add_subparsers(dest="command", required=True)
+    pair = sub.add_parser("pair", help="make a one-time pairing code")
+    pair.add_argument("--url", help="origin the device should use (default: the LAN listener's)")
+    pair.add_argument("--host", help="host the gateway will bind (default: gateway.api.host)")
+    pair.add_argument("--port", type=int, help="port the gateway will bind (default: gateway.api.port)")
+    pair.add_argument("--lan-port", type=int, help="the LAN listener's port (default: gateway.api.lan_port)")
+    pair.add_argument("--admin", action="store_true", help="the device may itself pair and revoke devices")
+    pair.add_argument("--json", action="store_true", help="print one JSON line, no QR code")
+    pair.add_argument("--no-qr", action="store_true", help="print the text only")
+    devices = sub.add_parser("devices", help="list or revoke paired devices")
+    devices.add_argument("action", nargs="?", choices=("list", "revoke"), default="list")
+    devices.add_argument("device_id", nargs="?", help="the device to revoke (16 hex, from `devices list`)")
+    devices.add_argument("--json", action="store_true", help="print JSON")
+    audit = sub.add_parser("audit", help="check the audit log")
+    audit.add_argument("action", choices=("verify",))
     return ap.parse_args(list(argv))
 
 
-def _write(out: TextIO, url: str, token: str, *, qr: bool, where: str) -> None:
-    out.write("Paired. On the device, scan the QR code or enter:\n")
-    out.write(f"  URL:   {url}\n  Token: {token}\n\n")
-    if qr:
-        segno.make(pair_payload(url, token), error="m").terminal(out=out, compact=True)
-        out.write("\n")
-    out.write(
-        f"Only the token's SHA-256 is stored ({where}); devices paired before must pair again.\n"
-        "Start or restart the gateway to use it, e.g. `python -m veyltrace_gateway --allow-lan "
-        "--host 0.0.0.0`. Over plain HTTP the token can be read on the network: prefer TLS keys, "
-        "`tailscale serve` or a reverse proxy (06 §3.6).\n"
-    )
-
-
-def main(argv: Sequence[str] = (), out: TextIO | None = None) -> int:
-    args = _parse(argv)
-    if args.url is not None and not str(args.url).startswith(_SCHEMES):
-        print(f"error: --url must start with http:// or https://, got {args.url!r}", file=sys.stderr)
-        return _USAGE_EXIT
-    stream = out if out is not None else sys.stdout
+def _utf8(stream: TextIO) -> None:
     reconfigure = getattr(stream, "reconfigure", None)
     if callable(reconfigure):  # Windows consoles default to cp1252; the QR code uses block glyphs
         reconfigure(encoding="utf-8")
-    try:
-        settings = load_settings()
-        settings = replace(
-            settings,
-            host=args.host if args.host is not None else settings.host,
-            port=args.port if args.port is not None else settings.port,
-        )
-        url = str(args.url).rstrip("/") if args.url is not None else gateway_url(settings)
-        token = mint_token()
-        where = store_token(token)
-    except ConfigError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return int(exc.exit_code)
+
+
+def _audit(settings: GatewaySettings) -> AuditLog:
+    return AuditLog(data_root() / "gateway" / "audit.log", max_mb=settings.security.audit_max_mb)
+
+
+def _pair(args: argparse.Namespace, out: TextIO) -> int:
+    if args.url is not None and not str(args.url).startswith(_SCHEMES):
+        print(f"error: --url must start with http:// or https://, got {args.url!r}", file=sys.stderr)
+        return _USAGE_EXIT
+    settings = load_settings()
+    settings = replace(
+        settings,
+        host=args.host if args.host is not None else settings.host,
+        port=args.port if args.port is not None else settings.port,
+        lan_port=args.lan_port if args.lan_port is not None else settings.lan_port,
+    )
+    data = data_root()
+    plan = plan_listeners(settings, data)  # makes the certificate now, so its pin is known
+    fingerprint = plan.info.fingerprint if plan.info is not None else None
+    if args.url is not None:
+        url = str(args.url).rstrip("/")
+        if url.startswith("http://"):
+            fingerprint = None
+    else:
+        url = plan.info.url if plan.info is not None else gateway_url(settings)
+    if url.startswith("http://") and not is_loopback(urlsplit(url).hostname or ""):
+        print(f"error: {url} is plain HTTP off this machine; only loopback may be plain HTTP (06 §3.6)",
+              file=sys.stderr)  # fmt: skip
+        return _USAGE_EXIT
+    scope = "admin" if args.admin else "device"
+    sec = settings.security
+    codes = PairingCodes(data / "gateway", ttl_s=sec.pairing_ttl_s, max_failures=sec.pairing_max_failures)
+    code, expires = codes.create(scope)
+    _audit(settings).write("pairing_code_created", client="cli", scope=scope)
     warning = loopback_warning(url)
     if warning is not None:
         print(warning, file=sys.stderr)
+    payload = pair_payload(url, code, fingerprint)
+    minutes = max(1, round(sec.pairing_ttl_s / 60))
     if args.json:
-        line = {"pair": pair_payload(url, token), "token": token, "token_file": str(where), "url": url}
-        stream.write(json.dumps(line, sort_keys=True) + "\n")
-    else:
-        _write(stream, url, token, qr=not args.no_qr, where=str(where))
-    stream.flush()
+        line = {
+            "code": code, "expires_at": int(expires), "expires_in_s": sec.pairing_ttl_s,
+            "fingerprint": fingerprint, "pair": payload, "scope": scope, "url": url,
+        }  # fmt: skip
+        out.write(json.dumps(line, sort_keys=True) + "\n")
+        return 0
+    out.write(f"Pairing code (valid {minutes} min, works once): {code}\n")
+    out.write(f"  URL:         {url}\n")
+    if fingerprint is not None:
+        out.write(f"  Certificate: {format_fingerprint(fingerprint)}\n")
+    out.write(f"  Scope:       {scope}\n\n")
+    if not args.no_qr:
+        out.write("In the phone app, tap Scan QR code and point it at this code:\n")
+        segno.make(payload, error="m").terminal(out=out, compact=True)
+        out.write("\n")
+    out.write(
+        "Or type the URL and the code on the device's Connection screen, and check that the "
+        "certificate it shows matches the one above.\n"
+    )
     return 0
+
+
+def _devices(args: argparse.Namespace, out: TextIO) -> int:
+    settings = load_settings()
+    registry = DeviceRegistry(data_root() / "gateway", flush_s=settings.security.last_seen_flush_s)
+    if args.action == "revoke":
+        if args.device_id is None:
+            print("error: devices revoke needs a device id (see `devices list`)", file=sys.stderr)
+            return _USAGE_EXIT
+        device = registry.revoke(str(args.device_id))
+        if device is None:
+            print(f"error: no paired device has id {args.device_id!r}", file=sys.stderr)
+            return _NOT_FOUND_EXIT
+        _audit(settings).write(
+            "device_revoked", client="cli", device_id=device.device_id, device_name=device.name, reason="cli"
+        )
+        out.write(f"Revoked {device.name} ({device.device_id}); its token stops working now.\n")
+        return 0
+    items = registry.devices()
+    if args.json:
+        rows = [
+            {"device_id": d.device_id, "name": d.name, "scope": d.scope, "created_at": d.created_at,
+             "last_seen_at": seen, "legacy": d.legacy}
+            for d, seen in items
+        ]  # fmt: skip
+        out.write(json.dumps(rows, sort_keys=True) + "\n")
+        return 0
+    if not items:
+        out.write("No device is paired. Run `python -m veyltrace_gateway pair` to pair one.\n")
+        return 0
+    for device, seen in items:
+        out.write(
+            f"{device.device_id}  {device.scope:<6}  paired {device.created_at or 'before v1.1':<20}  "
+            f"last seen {seen or 'never':<20}  {device.name}\n"
+        )
+    return 0
+
+
+def _audit_verify(out: TextIO) -> int:
+    path = data_root() / "gateway" / "audit.log"
+    status, count, broken = verify(path)
+    if status == "ok":
+        out.write(f"audit log ok: {count} lines, chain intact ({path})\n")
+        return 0
+    out.write(f"audit log BROKEN at line {broken} of {count} ({path}): a line was edited or removed\n")
+    return _BROKEN_EXIT
+
+
+def main(argv: Sequence[str] = (), out: TextIO | None = None) -> int:
+    """`argv` starts with the subcommand (`pair`, `devices` or `audit`)."""
+    args = _parse(argv)
+    stream = out if out is not None else sys.stdout
+    _utf8(stream)
+    try:
+        if args.command == "pair":
+            code = _pair(args, stream)
+        elif args.command == "devices":
+            code = _devices(args, stream)
+        else:
+            code = _audit_verify(stream)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return int(exc.exit_code)
+    stream.flush()
+    return code

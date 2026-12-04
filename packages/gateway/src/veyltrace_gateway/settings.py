@@ -25,12 +25,16 @@ __all__ = [
     "GatewaySettings",
     "LiveSettings",
     "McpSettings",
+    "RateLimit",
+    "SecuritySettings",
     "WatcherSettings",
     "auth_needed",
     "check_bind",
     "forwarded_hosts",
     "is_loopback",
+    "lan_listener",
     "load_settings",
+    "loopback_auth",
     "settings_from",
 ]
 
@@ -66,6 +70,34 @@ class LiveSettings:
     system: System
     #: Live events `/live/events` keeps for reconnecting clients (06 §3.4).
     events_max: int
+    #: Seconds between keep-alive comments on an idle `/live/events` stream (#685).
+    events_keepalive_s: int
+
+
+@dataclass(frozen=True)
+class RateLimit:
+    """One token bucket per client address: `burst` requests at once, refilled at `per_min`."""
+
+    per_min: int
+    burst: int
+
+
+@dataclass(frozen=True)
+class SecuritySettings:
+    """The `security.*` keys: pairing codes, devices, rate limits and the audit log (06 §3.6, #685)."""
+
+    #: How long a pairing code can be claimed, in seconds.
+    pairing_ttl_s: int
+    #: Wrong codes after which every pending code is cancelled.
+    pairing_max_failures: int
+    #: How often a device's last-seen time is written to disk at most, in seconds.
+    last_seen_flush_s: int
+    #: Size at which `audit.log` is rotated to `audit.1.log`, in MiB.
+    audit_max_mb: int
+    #: Pairing claims, failed authentications and state-changing requests per client address.
+    claim_limit: RateLimit
+    auth_failure_limit: RateLimit
+    write_limit: RateLimit
 
 
 @dataclass(frozen=True)
@@ -126,6 +158,14 @@ class GatewaySettings:
     #: TLS certificate and key (PEM); both or neither. Relative paths are under the data root.
     tls_cert: str | None
     tls_key: str | None
+    #: Generate a self-signed certificate for a non-loopback listener without tls_cert (#685).
+    tls_auto: bool
+    #: The second, HTTPS-only listener for other devices (mode b), or None; `--lan-port` sets it.
+    lan_host: str
+    lan_port: int | None
+    #: The origin other devices use when it differs from this machine's LAN address (Docker port
+    #: mapping, `tailscale serve`, a reverse proxy), or None to derive it.
+    public_url: str | None
     #: Health's LLM runtime probe (06 §3.2, §7): on or off, its timeout and how long an answer is
     #: reused, in seconds.
     health_probe: bool
@@ -135,6 +175,8 @@ class GatewaySettings:
     fixtures_dir: str
     #: The MCP server's keys (06 §4).
     mcp: McpSettings
+    #: Pairing, devices, rate limits and the audit log (#685).
+    security: SecuritySettings
 
 
 def _get(body: Mapping[str, Any], dotted: str) -> object:
@@ -191,11 +233,69 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         allowed_hosts=_hosts(body),
         auth_required=_bool(body, "api.auth_required"),
         **_tls(body),
+        tls_auto=_bool(body, "api.tls_auto"),
+        lan_host=_lan_host(body),
+        lan_port=_optional_port(body, "api.lan_port"),
+        public_url=_public_url(body),
         health_probe=_bool(body, "api.health_probe"),
         health_probe_timeout_s=_seconds(body, "api.health_probe_timeout_s", _MAX_PROBE_S),
         health_probe_ttl_s=_seconds(body, "api.health_probe_ttl_s", None),
         fixtures_dir=_path(body, "api.fixtures_dir"),
         mcp=_mcp(body),
+        security=_security(body),
+    )
+
+
+def _optional_port(body: Mapping[str, Any], dotted: str) -> int | None:
+    value = _get(body, dotted)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= _MAX_PORT:
+        raise ConfigError(f"gateway.{dotted} must be null or an int in 1..{_MAX_PORT}, got {value!r}")
+    return value
+
+
+def _public_url(body: Mapping[str, Any]) -> str | None:
+    """An `http(s)://host[:port]` origin with nothing after it, or None."""
+    value = _get(body, "api.public_url")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _plain_origin(value):
+        raise ConfigError(f"gateway.api.public_url must be null or an http(s) origin, got {value!r}")
+    return value.rstrip("/")
+
+
+def _plain_origin(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    plain = not (parts.path.strip("/") or parts.query or parts.fragment or parts.username or parts.password)
+    return parts.scheme in ("http", "https") and bool(parts.hostname) and plain and port != 0
+
+
+def _lan_host(body: Mapping[str, Any]) -> str:
+    """The LAN listener's address: never loopback (that is api.host's job)."""
+    host = _get(body, "api.lan_host")
+    if not isinstance(host, str) or not host or is_loopback(host):
+        raise ConfigError(f"gateway.api.lan_host must be a non-loopback address, got {host!r}")
+    return host
+
+
+def _limit(body: Mapping[str, Any], dotted: str) -> RateLimit:
+    return RateLimit(per_min=_positive(body, f"{dotted}.per_min"), burst=_positive(body, f"{dotted}.burst"))
+
+
+def _security(body: Mapping[str, Any]) -> SecuritySettings:
+    return SecuritySettings(
+        pairing_ttl_s=_positive(body, "security.pairing_ttl_s"),
+        pairing_max_failures=_positive(body, "security.pairing_max_failures"),
+        last_seen_flush_s=_positive(body, "security.last_seen_flush_s"),
+        audit_max_mb=_positive(body, "security.audit_max_mb"),
+        claim_limit=_limit(body, "security.rate_limits.claim"),
+        auth_failure_limit=_limit(body, "security.rate_limits.auth_failures"),
+        write_limit=_limit(body, "security.rate_limits.writes"),
     )
 
 
@@ -324,6 +424,7 @@ def _live(body: Mapping[str, Any]) -> LiveSettings:
         settle_s=_non_negative(body, "live.settle_s"),
         system=_system(body),
         events_max=_positive(body, "live.events_max"),
+        events_keepalive_s=_positive(body, "live.events_keepalive_s"),
     )
 
 
@@ -397,8 +498,24 @@ def forwarded_hosts(settings: GatewaySettings) -> tuple[str, ...]:
     return tuple(h for h in settings.allowed_hosts if not is_loopback(h))
 
 
+def lan_listener(settings: GatewaySettings) -> tuple[str, int] | None:
+    """The listener other devices use, `(host, port)`: the main one when `api.host` is not
+    loopback, else the second one on `lan_host:lan_port`, else None (loopback only)."""
+    if not is_loopback(settings.host):
+        return settings.host, settings.port
+    if settings.lan_port is not None:
+        return settings.lan_host, settings.lan_port
+    return None
+
+
 def auth_needed(settings: GatewaySettings) -> bool:
     """The bearer token is required whenever the API is reachable off this machine (06 §3.6): on a
-    non-loopback bind, on loopback when `api.allowed_hosts` holds a forwarded (non-loopback) name,
-    and on loopback with api.auth_required."""
-    return settings.auth_required or not is_loopback(settings.host) or bool(forwarded_hosts(settings))
+    non-loopback bind or a LAN listener (`lan_port`), on loopback when `api.allowed_hosts` holds a
+    forwarded (non-loopback) name, and on loopback with api.auth_required."""
+    return lan_listener(settings) is not None or loopback_auth(settings)
+
+
+def loopback_auth(settings: GatewaySettings) -> bool:
+    """Whether requests on the loopback listener need the token too: api.auth_required, or a
+    forwarded name in `api.allowed_hosts` (reachable off this machine through the forwarder)."""
+    return settings.auth_required or bool(forwarded_hosts(settings))

@@ -55,6 +55,7 @@ EVENT_STREAM: Final[dict[int | str, dict[str, Any]]] = {
     }
 }
 _OPENED: Final = b": live events\n\n"
+_KEEPALIVE: Final = b": keep-alive\n\n"
 
 
 def _sse(event_id: int, event: str, data: object) -> bytes:
@@ -62,17 +63,28 @@ def _sse(event_id: int, event: str, data: object) -> bytes:
 
 
 async def live_event_stream(
-    events: LiveEvents, after: int, poll_s: float, disconnected: Callable[[], Awaitable[bool]]
+    events: LiveEvents,
+    after: int,
+    poll_s: float,
+    disconnected: Callable[[], Awaitable[bool]],
+    keepalive_s: float | None = None,
 ) -> AsyncIterator[bytes]:
     """The events after id `after`, then each new one as it is published, until the client goes.
-    A comment line comes first, so the client sees the stream open before the first event."""
+    A comment line comes first, so the client sees the stream open before the first event, and
+    another after every `keepalive_s` without an event, so a phone watching for alerts notices a
+    dead connection and a router keeps an idle one open (`live.events_keepalive_s`, #685)."""
     yield _OPENED
     sent = after
+    idle = 0.0
     while not await disconnected():
         for item in events.after(sent):
             yield _sse(item.id, item.event, item.data)
-            sent = item.id
+            sent, idle = item.id, 0.0
         await asyncio.sleep(poll_s)
+        idle += poll_s
+        if keepalive_s is not None and idle >= keepalive_s:
+            yield _KEEPALIVE
+            idle = 0.0
 
 
 def resume_from(header: str | None, last: int) -> int:
@@ -177,7 +189,10 @@ def live_router(
     async def get_events(request: Request) -> StreamingResponse:
         live()
         after = resume_from(request.headers.get("last-event-id"), state.events.last_id)
-        stream = live_event_stream(state.events, after, settings.events_poll_s, request.is_disconnected)
+        stream = live_event_stream(
+            state.events, after, settings.events_poll_s, request.is_disconnected,
+            settings.live.events_keepalive_s,
+        )  # fmt: skip
         return StreamingResponse(
             stream, media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
         )

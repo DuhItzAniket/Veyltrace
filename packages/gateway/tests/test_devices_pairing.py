@@ -1,0 +1,541 @@
+"""#685 Phase 2 (06 §3.6; ADR 20261204-ak-connections-and-security): per-device tokens, one-time
+pairing codes, the LAN listener, TLS pinning data, rate limits, CSRF and the audit log.
+
+Requests go through ASGI in-process, as in test_security.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import io
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+from veyltrace_core.config import DATA_ENV, load_section_file
+from veyltrace_core.errors import ConfigError
+from veyltrace_core.testing import repo_root
+from veyltrace_gateway import __main__ as cli
+from veyltrace_gateway import pair
+from veyltrace_gateway.app import create_app, disk_security
+from veyltrace_gateway.audit import AuditLog, verify
+from veyltrace_gateway.auth import store_token, token_path
+from veyltrace_gateway.devices import DeviceRegistry, clean_name, token_sha256
+from veyltrace_gateway.guard import LanInfo, ListenerTag, RateLimiter
+from veyltrace_gateway.listeners import plan_listeners
+from veyltrace_gateway.live import live_event_stream
+from veyltrace_gateway.pairing import PairingCodes, normalise_code
+from veyltrace_gateway.pairing_routes import pair_payload
+from veyltrace_gateway.session import LiveEvents
+from veyltrace_gateway.settings import GatewaySettings, RateLimit, load_settings, settings_from
+from veyltrace_gateway.tls import ensure_certificate, fingerprint, format_fingerprint
+
+CONFIG = repo_root() / "config"
+Headers = list[tuple[bytes, bytes]]
+JSON = (b"content-type", b"application/json")
+PIN = "ab" * 32
+
+
+class Clock:
+    def __init__(self, now: float = 1_800_000_000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _settings(**changes: Any) -> GatewaySettings:
+    return dataclasses.replace(
+        load_settings(CONFIG), **{"console_dist": None, "health_probe": False, **changes}
+    )
+
+
+async def _call(
+    app: Any, method: str, path: str, headers: Headers, body: bytes, client: str
+) -> tuple[int, dict[bytes, bytes], bytes]:
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+        "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
+        "root_path": "", "headers": headers, "client": (client, 50000),
+        "server": ("127.0.0.1", 8101),
+    }  # fmt: skip
+    sent: list[dict[str, Any]] = []
+    received: list[bool] = []
+
+    async def receive() -> dict[str, Any]:
+        if not received:
+            received.append(True)
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.Event().wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    data = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return start["status"], dict(start["headers"]), data
+
+
+def _request(
+    app: Any,
+    path: str,
+    headers: Headers | None = None,
+    method: str = "GET",
+    body: object = None,
+    client: str = "127.0.0.1",
+) -> tuple[int, dict[bytes, bytes], bytes]:
+    raw = b"" if body is None else json.dumps(body).encode()
+    hdrs = [*(headers or []), *([JSON] if body is not None else [])]
+    return asyncio.run(_call(app, method, path, hdrs, raw, client))
+
+
+def _bearer(token: str) -> tuple[bytes, bytes]:
+    return (b"authorization", f"Bearer {token}".encode())
+
+
+@pytest.fixture
+def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "data"
+    monkeypatch.setenv(DATA_ENV, str(root))
+    monkeypatch.chdir(repo_root())
+    return root
+
+
+def _lan_app(tmp_path: Path, data: Path, **changes: Any) -> tuple[Any, Any]:
+    """A loopback-bound gateway with a LAN listener (setup b), wrapped as the LAN server is."""
+    settings = _settings(lan_port=8443, **changes)
+    security = disk_security(settings, data, LanInfo("https://192.168.1.5:8443", PIN))
+    app = create_app(settings, config_dir=CONFIG, runs=tmp_path / "runs", security=security)
+    return app, security
+
+
+def _pair(app: Any, name: str = "Pixel", scope: str = "device") -> tuple[str, dict[str, Any]]:
+    """Make a code on the open loopback listener (the local admin) and claim it."""
+    status, headers, body = _request(app, "/api/v1/pairing", method="POST", body={"scope": scope})
+    assert status == 201 and headers[b"cache-control"] == b"no-store"
+    code = json.loads(body)
+    status, headers, body = _request(
+        ListenerTag(app, "lan"), "/api/v1/pairing/claim", method="POST",
+        body={"code": code["code"], "name": name}, client="192.168.1.20",
+    )  # fmt: skip
+    assert status == 201 and headers[b"cache-control"] == b"no-store", body
+    claim = json.loads(body)
+    return claim["token"], claim["device"]
+
+
+# --- devices -----------------------------------------------------------------------------------
+
+
+def test_device_tokens_are_stored_hashed_and_revoked_at_once(tmp_path: Path) -> None:
+    gw = tmp_path / "gateway"
+    registry = DeviceRegistry(gw)
+    token, device = registry.add("Pixel 8", "device")
+    stored = (gw / "devices" / f"{device.device_id}.json").read_text(encoding="utf-8")
+    assert token not in stored and token_sha256(token) in stored
+    assert registry.authenticate(token) == device
+    assert registry.authenticate("wrong") is None
+    other = DeviceRegistry(gw)  # the CLI, in another process
+    assert other.revoke(device.device_id) == device
+    assert registry.authenticate(token) is None  # the gateway sees the deletion on its next check
+
+
+def test_malformed_device_files_are_skipped_not_fatal(tmp_path: Path) -> None:
+    gw = tmp_path / "gateway"
+    registry = DeviceRegistry(gw)
+    token, _ = registry.add("ok", "device")
+    (gw / "devices" / "0123456789abcdef.json").write_text("{not json", encoding="utf-8")
+    (gw / "devices" / "fedcba9876543210.json").write_text('{"device_id": "x"}', encoding="utf-8")
+    fresh = DeviceRegistry(gw)
+    assert fresh.authenticate(token) is not None and len(fresh.devices()) == 1
+
+
+def test_device_names_are_cleaned() -> None:
+    assert clean_name("  Pixel\n8\x00 ") == "Pixel 8"
+    assert clean_name("") == "Unnamed device"
+    assert len(clean_name("x" * 500)) == 64
+
+
+def test_legacy_token_migrates_as_a_revocable_admin_device(tmp_path: Path) -> None:
+    store_token("old-token", token_path(tmp_path))
+    registry = DeviceRegistry(tmp_path / "gateway")
+    device = registry.authenticate("old-token")
+    assert device is not None and device.legacy and device.scope == "admin"
+    assert registry.revoke(device.device_id) == device
+    assert not token_path(tmp_path).exists() and registry.authenticate("old-token") is None
+
+
+def test_last_seen_is_flushed_at_most_every_interval(tmp_path: Path) -> None:
+    clock = Clock()
+    registry = DeviceRegistry(tmp_path / "gateway", flush_s=60, clock=clock)
+    token, device = registry.add("p", "device")
+    seen = tmp_path / "gateway" / "last_seen.json"
+    registry.authenticate(token)
+    assert not seen.exists()
+    clock.now += 61
+    registry.authenticate(token)
+    assert device.device_id in json.loads(seen.read_text(encoding="utf-8"))
+    assert token not in seen.read_text(encoding="utf-8")
+
+
+# --- pairing codes -----------------------------------------------------------------------------
+
+
+def test_codes_work_once_expire_and_read_back_loosely(tmp_path: Path) -> None:
+    clock = Clock()
+    codes = PairingCodes(tmp_path / "gateway", ttl_s=300, max_failures=20, clock=clock)
+    code, expires = codes.create()
+    assert expires == clock.now + 300 and len(code) == 11 and code[5] == "-"
+    assert code.replace("-", "") not in "".join(p.name for p in (tmp_path / "gateway" / "pairing").iterdir())
+    assert codes.claim(f"  {code.lower()} ").outcome == "ok"
+    assert codes.claim(code).outcome == "refused"  # replayed
+    late, _ = codes.create()
+    clock.now += 301
+    assert codes.claim(late).outcome == "refused"  # expired
+    assert normalise_code("abcde-fghjk") == "ABCDEFGHJK"
+    assert normalise_code("0oIl1-22222") == "00111" + "22222"
+    assert normalise_code("ABCDE-FGHJU") is None and normalise_code("short") is None
+
+
+def test_a_code_made_by_the_cli_works_in_a_running_gateway(tmp_path: Path) -> None:
+    gateway = PairingCodes(tmp_path / "gateway", ttl_s=300, max_failures=20)
+    cli_side = PairingCodes(tmp_path / "gateway", ttl_s=300, max_failures=20)
+    code, _ = cli_side.create("admin")
+    result = gateway.claim(code)
+    assert (result.outcome, result.scope) == ("ok", "admin")
+
+
+def test_too_many_wrong_codes_cancel_every_pending_code(tmp_path: Path) -> None:
+    codes = PairingCodes(tmp_path / "gateway", ttl_s=300, max_failures=3)
+    good, _ = codes.create()
+    assert codes.claim("AAAAA-AAAAA").outcome == "refused"
+    assert codes.claim("AAAAA-AAAAB").outcome == "refused"
+    assert codes.claim("AAAAA-AAAAC").outcome == "cancelled"
+    assert codes.pending() == 0 and codes.claim(good).outcome == "refused"
+
+
+# --- the pairing and device routes -------------------------------------------------------------
+
+
+def test_pairing_flow_gives_each_device_its_own_revocable_token(tmp_path: Path, data: Path) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    status, _, body = _request(app, "/api/v1/pairing", method="POST")
+    code = json.loads(body)
+    assert status == 201 and code["url"] == "https://192.168.1.5:8443" and code["fingerprint"] == PIN
+    assert json.loads(code["payload"]) == {
+        "code": code["code"], "fp": PIN, "url": "https://192.168.1.5:8443", "veyltrace_pair": 2,
+    }  # fmt: skip
+    assert code["qr_svg"].startswith("<svg") and code["reachable_off_machine"] is True
+    assert "token" not in code["payload"]
+    first, device = _pair(app, "Pixel 8")
+    second, _ = _pair(app, "Tablet")
+    assert first != second and device["scope"] == "device" and device["current"]
+    assert _request(lan, "/api/v1/datasets")[0] == 401  # the LAN listener always needs a token
+    assert _request(lan, "/api/v1/datasets", [_bearer(first)])[0] == 200
+    assert _request(lan, "/api/v1/devices", [_bearer(first)])[0] == 403  # not an admin
+    listed = json.loads(_request(app, "/api/v1/devices")[2])
+    assert sorted(d["name"] for d in listed["items"]) == ["Pixel 8", "Tablet"]  # same second: by id
+    assert listed["pairing_url"] == "https://192.168.1.5:8443" and listed["fingerprint"] == PIN
+    assert all("token" not in json.dumps(d) or "token_sha" not in json.dumps(d) for d in listed["items"])
+    status, _, body = _request(app, f"/api/v1/devices/{device['device_id']}/revoke", method="POST")
+    assert status == 200 and json.loads(body)["name"] == "Pixel 8"
+    assert _request(lan, "/api/v1/datasets", [_bearer(first)])[0] == 401  # revoked: refused now
+    assert _request(lan, "/api/v1/datasets", [_bearer(second)])[0] == 200  # the other still works
+    assert _request(app, f"/api/v1/devices/{device['device_id']}/revoke", method="POST")[0] == 404
+
+
+def test_revoke_from_the_cli_bites_a_running_gateway(
+    tmp_path: Path, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    token, device = _pair(app)
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)])[0] == 200
+    assert cli.main(["devices", "revoke", device["device_id"]]) == 0
+    assert "Revoked" in capsys.readouterr().out
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)])[0] == 401
+
+
+def test_an_admin_device_may_pair_and_revoke_from_the_lan(tmp_path: Path, data: Path) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    admin, _ = _pair(app, "Laptop browser", scope="admin")
+    status, _, body = _request(lan, "/api/v1/pairing", [_bearer(admin)], method="POST")
+    assert status == 201 and json.loads(body)["scope"] == "device"
+
+
+def test_wrong_expired_and_replayed_codes_get_the_same_refusal(tmp_path: Path, data: Path) -> None:
+    app, security = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    code = json.loads(_request(app, "/api/v1/pairing", method="POST")[2])["code"]
+    claim = {"code": code, "name": "x"}
+    assert _request(lan, "/api/v1/pairing/claim", method="POST", body=claim)[0] == 201
+    replay = _request(lan, "/api/v1/pairing/claim", method="POST", body=claim)
+    wrong = _request(lan, "/api/v1/pairing/claim", method="POST", body={"code": "AAAAA-AAAAA", "name": "x"})
+    assert replay[0] == wrong[0] == 401 and replay[2] == wrong[2]
+    assert json.loads(replay[2])["error"]["code"] == "pairing_refused"
+    del security
+
+
+def test_pairing_on_a_loopback_only_gateway_says_it_is_not_reachable(tmp_path: Path) -> None:
+    app = create_app(_settings(), config_dir=CONFIG, runs=tmp_path)
+    body = json.loads(_request(app, "/api/v1/pairing", [(b"host", b"127.0.0.1:8000")], method="POST")[2])
+    assert body["reachable_off_machine"] is False and body["fingerprint"] is None
+    assert body["url"] == "http://127.0.0.1:8000"
+
+
+# --- rate limits ---------------------------------------------------------------------------------
+
+
+def test_claim_attempts_are_rate_limited_per_address(tmp_path: Path, data: Path) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    wrong = {"code": "AAAAA-AAAAA", "name": "x"}
+    burst = load_settings(CONFIG).security.claim_limit.burst
+    for _ in range(burst):
+        assert _request(lan, "/api/v1/pairing/claim", method="POST", body=wrong, client="10.0.0.9")[0] == 401
+    status, headers, body = _request(
+        lan, "/api/v1/pairing/claim", method="POST", body=wrong, client="10.0.0.9"
+    )
+    assert status == 429 and int(headers[b"retry-after"]) >= 1
+    assert json.loads(body)["error"]["code"] == "rate_limited"
+    assert _request(lan, "/api/v1/pairing/claim", method="POST", body=wrong, client="10.0.0.10")[0] == 401
+
+
+def test_failed_tokens_trip_a_per_address_lockout(tmp_path: Path, data: Path) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    token, _ = _pair(app)
+    burst = load_settings(CONFIG).security.auth_failure_limit.burst
+    for _ in range(burst):
+        assert _request(lan, "/api/v1/datasets", [_bearer("guess")], client="10.0.0.9")[0] == 401
+    assert _request(lan, "/api/v1/datasets", [_bearer("guess")], client="10.0.0.9")[0] == 429
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)], client="10.0.0.8")[0] == 200
+
+
+def test_state_changing_requests_are_rate_limited(tmp_path: Path, data: Path) -> None:
+    limits = dataclasses.replace(load_settings(CONFIG).security, write_limit=RateLimit(per_min=1, burst=2))
+    app, _ = _lan_app(tmp_path, data, security=limits)
+    codes = [_request(app, "/api/v1/live/snapshot", method="POST", body={})[0] for _ in range(3)]
+    assert codes[:2] != [429, 429] and codes[2] == 429
+
+
+def test_rate_limiter_refills_and_bounds_its_memory() -> None:
+    clock = Clock(0.0)
+    limiter = RateLimiter(clock=clock, max_keys=2)
+    limit = RateLimit(per_min=60, burst=1)
+    assert limiter.take("a", "x", limit) is None
+    assert limiter.take("a", "x", limit) == pytest.approx(1.0)
+    clock.now += 1.0
+    assert limiter.take("a", "x", limit) is None
+    for key in ("y", "z", "w"):
+        limiter.take("a", key, limit)
+    assert len(limiter._buckets) == 2
+
+
+# --- CSRF ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ([(b"origin", b"https://evil.example"), JSON], 403),
+        ([(b"sec-fetch-site", b"cross-site"), JSON], 403),
+        ([(b"origin", b"http://127.0.0.1:8000"), (b"content-type", b"text/plain")], 403),  # a form
+        (
+            [(b"origin", b"http://127.0.0.1:8000"), (b"content-type", b"multipart/form-data")],
+            403,
+        ),
+        ([(b"origin", b"http://127.0.0.1:8000"), JSON], 201),
+    ],
+)
+def test_pairing_codes_cannot_be_minted_from_another_site_or_a_form(
+    tmp_path: Path, headers: Headers, status: int
+) -> None:
+    app = create_app(_settings(), config_dir=CONFIG, runs=tmp_path)
+    got, _, body = _request(app, "/api/v1/pairing", [(b"host", b"127.0.0.1:8000"), *headers], "POST")
+    assert got == status, body
+
+
+# --- listeners, TLS and CORS -------------------------------------------------------------------
+
+
+def test_lan_listener_skips_the_host_check_and_allows_app_origins_only_there(
+    tmp_path: Path, data: Path
+) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    preflight = [(b"origin", b"tauri://localhost"), (b"access-control-request-method", b"GET")]
+    assert b"access-control-allow-origin" not in _request(app, "/api/v1/datasets", preflight, "OPTIONS")[1]
+    assert _request(lan, "/api/v1/datasets", preflight, "OPTIONS")[1][b"access-control-allow-origin"] == (
+        b"tauri://localhost"
+    )
+    assert _request(app, "/api/v1/health", [(b"host", b"192.168.1.5:8443")])[0] == 400
+    assert _request(lan, "/api/v1/health", [(b"host", b"192.168.1.5:8443")])[0] == 200
+    assert _request(app, "/api/v1/datasets")[0] == 200  # this machine, open as in v1.0
+
+
+def test_generated_certificate_is_stable_and_its_fingerprint_is_the_der_hash(tmp_path: Path) -> None:
+    cert, key, created = ensure_certificate(tmp_path, extra_ips=("192.168.1.5",))
+    assert created and cert.parent == tmp_path / "gateway" / "tls"
+    again = ensure_certificate(tmp_path)
+    assert again == (cert, key, False)
+    loaded = x509.load_pem_x509_certificate(cert.read_bytes())
+    import hashlib
+
+    assert fingerprint(cert) == hashlib.sha256(loaded.public_bytes(serialization.Encoding.DER)).hexdigest()
+    names = loaded.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert "192.168.1.5" in {str(ip) for ip in names.get_values_for_type(x509.IPAddress)}
+    assert b"PRIVATE KEY" in key.read_bytes() and b"PRIVATE KEY" not in cert.read_bytes()
+    assert format_fingerprint("ab12" * 16).count(" ") == 15
+
+
+def test_plan_listeners_for_each_setup(tmp_path: Path) -> None:
+    desktop = plan_listeners(_settings(), tmp_path)
+    assert desktop.main_tls is None and desktop.lan is None and desktop.info is None
+    host = plan_listeners(_settings(lan_port=8443, public_url="https://box.lan:8443"), tmp_path)
+    assert host.main_tls is None and host.lan == ("0.0.0.0", 8443) and host.lan_tls is not None
+    assert host.info is not None and host.info.url == "https://box.lan:8443"
+    assert host.info.fingerprint == fingerprint(Path(host.lan_tls[0])) and host.created
+    server = plan_listeners(_settings(host="0.0.0.0", port=8443), tmp_path)
+    assert server.main_tls == host.lan_tls and server.lan is None and not server.created
+    serve = plan_listeners(_settings(public_url="https://box.tail1234.ts.net"), tmp_path)
+    assert serve.info == LanInfo("https://box.tail1234.ts.net", None)  # tailscale serve: no pin
+    with pytest.raises(ConfigError, match="plain HTTP"):
+        plan_listeners(_settings(host="0.0.0.0", tls_auto=False), tmp_path / "other")
+
+
+def _thaw(node: Any) -> Any:
+    if isinstance(node, Mapping):
+        return {k: _thaw(v) for k, v in cast(Mapping[str, Any], node).items()}
+    if isinstance(node, list | tuple):
+        return [_thaw(v) for v in cast(list[Any], node)]
+    return node
+
+
+def test_bad_new_settings_are_config_errors() -> None:
+    for key, value in (("lan_host", "127.0.0.1"), ("lan_port", 0), ("public_url", "https://x/path")):
+        changed = _thaw(load_section_file("gateway", config_dir=CONFIG))
+        changed["api"][key] = value
+        with pytest.raises(ConfigError, match=key):
+            settings_from(changed)
+
+
+# --- CLI -----------------------------------------------------------------------------------------
+
+
+def test_pair_cli_prints_a_code_never_a_token(data: Path) -> None:
+    out = io.StringIO()
+    assert pair.main(["pair", "--json", "--lan-port", "8443"], out=out) == 0
+    line = json.loads(out.getvalue())
+    payload = json.loads(line["pair"])
+    assert payload["veyltrace_pair"] == 2 and payload["code"] == line["code"]
+    assert payload["fp"] == line["fingerprint"] == fingerprint(data / "gateway" / "tls" / "cert.pem")
+    assert payload["url"].startswith("https://") and "token" not in line
+    gateway = PairingCodes(data / "gateway", ttl_s=300, max_failures=20)
+    assert gateway.claim(line["code"]).outcome == "ok"
+
+
+def test_pair_cli_text_and_qr(data: Path) -> None:
+    out = io.StringIO()
+    assert pair.main(["pair", "--url", "https://box.tail1234.ts.net"], out=out) == 0
+    text = out.getvalue()
+    assert "Pairing code (valid 5 min, works once):" in text and "box.tail1234.ts.net" in text
+    assert "▀" in text or "█" in text
+
+
+def test_pair_cli_refuses_plain_http_off_loopback(data: Path) -> None:
+    assert pair.main(["pair", "--url", "http://192.168.1.5:8000"], out=io.StringIO()) == 2
+    assert pair.main(["pair", "--url", "ftp://x"], out=io.StringIO()) == 2
+    assert pair.main(["pair", "--url", "http://127.0.0.1:8000", "--json"], out=io.StringIO()) == 0  # adb
+
+
+def test_devices_cli_lists_without_secrets(data: Path) -> None:
+    registry = DeviceRegistry(data / "gateway")
+    token, device = registry.add("Pixel", "device")
+    out = io.StringIO()
+    assert pair.main(["devices", "--json"], out=out) == 0
+    rows = json.loads(out.getvalue())
+    assert rows[0]["device_id"] == device.device_id and token not in out.getvalue()
+    assert token_sha256(token) not in out.getvalue()
+    assert pair.main(["devices", "revoke", "0000000000000000"], out=io.StringIO()) == 1
+
+
+def test_pair_payload_is_compact_and_sorted() -> None:
+    assert pair_payload("https://h:1", "ABCDE-FGHJK", None) == (
+        '{"code":"ABCDE-FGHJK","url":"https://h:1","veyltrace_pair":2}'
+    )
+
+
+# --- audit log -----------------------------------------------------------------------------------
+
+
+def test_audit_log_records_security_events_without_secrets(tmp_path: Path, data: Path) -> None:
+    app, security = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    token, device = _pair(app)
+    _request(lan, "/api/v1/datasets", [_bearer("guess")], client="10.0.0.7")
+    _request(lan, "/api/v1/runs", [_bearer(token)], "POST", {"dataset": "synth", "case_id": "x"})
+    _request(app, f"/api/v1/devices/{device['device_id']}/revoke", method="POST")
+    log = security.audit.path.read_text(encoding="utf-8")
+    events = [json.loads(line)["event"] for line in log.splitlines()]
+    assert events == [
+        "pairing_code_created", "pairing_claimed", "auth_failed", "diagnose_requested", "device_revoked",
+    ]  # fmt: skip
+    assert token not in log and "guess" not in log and "Bearer" not in log
+    assert verify(security.audit.path) == ("ok", 5, None)
+
+
+def test_audit_chain_shows_an_edited_or_removed_line(tmp_path: Path) -> None:
+    path = tmp_path / "audit.log"
+    log = AuditLog(path)
+    for n in range(4):
+        log.write("auth_failed", client=f"10.0.0.{n}")
+    lines = path.read_bytes().splitlines(keepends=True)
+    path.write_bytes(lines[0] + lines[2] + lines[3])
+    assert verify(path)[0] == "broken"
+    path.write_bytes(lines[0] + lines[1].replace(b"10.0.0.1", b"10.0.0.9") + lines[2] + lines[3])
+    assert verify(path) == ("broken", 3, 3)
+
+
+def test_audit_log_rotates_and_keeps_the_chain(tmp_path: Path) -> None:
+    path = tmp_path / "audit.log"
+    log = AuditLog(path, max_mb=1)
+    log._max = 300
+    for n in range(10):
+        log.write("auth_failed", client=f"10.0.0.{n}")
+    assert (tmp_path / "audit.1.log").exists() and verify(path)[0] == "ok"
+    with pytest.raises(ValueError, match="unknown"):
+        log.write("auth_failed", token="x")  # type: ignore[arg-type]  # a field that is not allowed
+
+
+def test_audit_cli_verify(data: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    AuditLog(data / "gateway" / "audit.log").write("auth_failed", client="1.2.3.4")
+    assert cli.main(["audit", "verify"]) == 0
+    assert "chain intact" in capsys.readouterr().out
+
+
+# --- live alerts stream ---------------------------------------------------------------------------
+
+
+def test_live_event_stream_sends_keepalives_when_idle() -> None:
+    async def collect() -> list[bytes]:
+        calls = 0
+
+        async def disconnected() -> bool:
+            nonlocal calls
+            calls += 1
+            return calls > 6
+
+        return [c async for c in live_event_stream(LiveEvents(10), 0, 0.001, disconnected, 0.002)]
+
+    chunks = asyncio.run(collect())
+    assert chunks[0] == b": live events\n\n" and b": keep-alive\n\n" in chunks

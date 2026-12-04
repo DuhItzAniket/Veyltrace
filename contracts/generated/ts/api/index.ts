@@ -167,6 +167,24 @@ export interface DatasetSummary {
   dataset: string;
 }
 
+/** A paired device as the Devices view lists it. Never its token or the token's hash. */
+export interface DeviceInfo {
+  created_at: string;
+  current: boolean;
+  device_id: string;
+  last_seen_at: string | null;
+  legacy: boolean;
+  name: string;
+  scope: "device" | "admin";
+}
+
+/** `openapi.json` #/components/schemas/DeviceList. */
+export interface DeviceList {
+  fingerprint: string | null;
+  items: DeviceInfo[];
+  pairing_url: string | null;
+}
+
 /** `openapi.json` #/components/schemas/ErrorDetail. */
 export interface ErrorDetail {
   code: string;
@@ -343,6 +361,36 @@ export interface Onsets {
   schema_version: string;
   slo_breach_ns: number | null;
   t_onset_ns: number;
+}
+
+/** The new device's token: shown once, stored by the device, never again by the gateway. */
+export interface PairingClaim {
+  device: DeviceInfo;
+  token: string;
+}
+
+/** `openapi.json` #/components/schemas/PairingClaimRequest. */
+export interface PairingClaimRequest {
+  code: string;
+  name: string;
+}
+
+/** A one-time pairing code and how to show it. Short-lived; never logged. */
+export interface PairingCode {
+  code: string;
+  expires_at: string;
+  expires_in_s: number;
+  fingerprint: string | null;
+  payload: string;
+  qr_svg: string;
+  reachable_off_machine: boolean;
+  scope: "device" | "admin";
+  url: string;
+}
+
+/** `openapi.json` #/components/schemas/PairingRequest. */
+export interface PairingRequest {
+  scope?: "device" | "admin";
 }
 
 /** One hypothesis with the predicate claims and trials that would test it. proposal_id = P + first 8 hex of SHA-256(canonical_json({hypothesis, claims without claim_id})). */
@@ -739,9 +787,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": CasePage } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -758,9 +808,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": CaseManifest } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -777,9 +829,53 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": DatasetSummary[] } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/devices": {
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": DeviceList } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/devices/{device_id}/revoke": {
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: { device_id: string };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": DeviceInfo } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -810,9 +906,11 @@ export interface paths {
       responses: {
         202: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -829,9 +927,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "text/event-stream": string } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -848,9 +948,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": LiveSeries } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -867,9 +969,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": LiveSnapshot } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -886,9 +990,53 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": LiveStatus } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/pairing": {
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: { content: { "application/json": PairingRequest | null } };
+      responses: {
+        201: { headers: { [name: string]: unknown }; content: { "application/json": PairingCode } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/pairing/claim": {
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: { content: { "application/json": PairingClaimRequest } };
+      responses: {
+        201: { headers: { [name: string]: unknown }; content: { "application/json": PairingClaim } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -905,9 +1053,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus[] } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -923,9 +1073,11 @@ export interface paths {
         200: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };
         202: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -942,9 +1094,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -961,9 +1115,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": AgentTrace } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -980,9 +1136,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Alert } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -999,9 +1157,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Card } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1018,9 +1178,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "text/markdown": string } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1037,9 +1199,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": ChangesRow[] } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1056,9 +1220,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": JsonValue } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1075,9 +1241,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "text/event-stream": string } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1094,9 +1262,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": EvidencePage } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1113,9 +1283,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": EvidenceRow } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1132,9 +1304,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": GraphView } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1151,9 +1325,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Onsets } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1170,9 +1346,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Proposals } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1189,9 +1367,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Receipt } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1208,9 +1388,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": ReplayReport } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1225,9 +1407,11 @@ export interface paths {
       responses: {
         202: { headers: { [name: string]: unknown }; content: { "application/json": ReplayReport } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1244,9 +1428,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": RunManifest } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1263,9 +1449,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": SignalCubeSeriesRow[] } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1282,9 +1470,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Slate } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
@@ -1301,9 +1491,11 @@ export interface paths {
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Verdict } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
