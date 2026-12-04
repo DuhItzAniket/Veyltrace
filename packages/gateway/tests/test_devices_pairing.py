@@ -1017,3 +1017,15 @@ def test_a_public_url_for_the_lan_listener_keeps_the_desktop_window_open(tmp_pat
     app, _ = _lan_app(tmp_path, data, public_url="https://100.64.1.2:8443")
     assert _request(app, "/api/v1/devices")[0] == 200
     assert _request(ListenerTag(app, "lan"), "/api/v1/datasets")[0] == 401
+
+
+def test_the_qr_svg_is_a_standalone_document_an_img_can_decode() -> None:
+    """Regression (#685 camera step): `svg_inline` left out the SVG namespace, so the Devices page's
+    `<img src="data:image/svg+xml;...">` showed a broken image while the inline form looked fine."""
+    import xml.etree.ElementTree as ET
+
+    from veyltrace_gateway.pairing_routes import qr_svg
+
+    root = ET.fromstring(qr_svg(pair_payload("https://192.168.1.5:8443", "ABCDE-FGHJK", PIN)))
+    assert root.tag == "{http://www.w3.org/2000/svg}svg"
+    assert root.get("width") and root.get("height")

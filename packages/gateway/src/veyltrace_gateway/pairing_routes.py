@@ -11,6 +11,7 @@ that a code was created or claimed and by which address and device.
 """
 
 # No `from __future__ import annotations`: FastAPI reads the route annotations at creation.
+import io
 import json
 import math
 from typing import Final
@@ -53,8 +54,14 @@ def pair_payload(url: str, code: str, fingerprint: str | None) -> str:
 
 
 def qr_svg(payload: str) -> str:
-    """An SVG document of the QR code, dark on light whatever the page theme (scanners need it)."""
-    return segno.make(payload, error="m").svg_inline(scale=_QR_SCALE, dark="#000", light="#fff")
+    """A standalone SVG document of the QR code, dark on light whatever the page theme (scanners
+    need it). It carries the SVG namespace: the console shows it as an `<img>` data URI, where an
+    SVG without `xmlns` does not decode (segno's `svg_inline` leaves it out; #685 camera step)."""
+    buffer = io.BytesIO()
+    segno.make(payload, error="m").save(
+        buffer, kind="svg", xmldecl=False, svgns=True, scale=_QR_SCALE, dark="#000", light="#fff"
+    )
+    return buffer.getvalue().decode("utf-8")
 
 
 def device_info(device: Device, last_seen: str | None, current: Device | None) -> DeviceInfo:
