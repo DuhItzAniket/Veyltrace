@@ -19,6 +19,7 @@ ROUTES = (
     "/runs/{run_id}/onsets", "/runs/{run_id}/changes", "/runs/{run_id}/replay",
     "/live/status", "/live/snapshot", "/live/diagnose", "/live/series", "/live/events",
     "/pairing", "/pairing/claim", "/devices", "/devices/{device_id}/revoke",
+    "/devices/{device_id}/rename",
 )  # fmt: skip
 
 

@@ -1,7 +1,7 @@
 """`uv run python -m veyltrace_gateway [--host H] [--port P] [--allow-lan] [--console-dist DIR]
 [--fixtures [DIR]]`: serve the API and the built console (06 §2, §3.6); `python -m
 veyltrace_gateway pair`: make a one-time pairing code and print it with its QR code;
-`devices` lists and revokes paired devices, `audit verify` checks the audit log
+`devices` lists, revokes and renames paired devices, `audit verify` checks the audit log
 (`veyltrace_gateway.pair`). `--fixtures` serves the captured console responses instead of runs
 (`veyltrace_gateway.fixtures`, 06 §5.5): read-only, with no job runner and no OTLP receiver.
 
@@ -140,8 +140,8 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         prog="python -m veyltrace_gateway",
         description=__doc__,
         epilog=(
-            "Subcommands: `python -m veyltrace_gateway pair --help` (pairing code), `devices` (list "
-            "and revoke), `audit verify` (check the audit log's chain)."
+            "Subcommands: `python -m veyltrace_gateway pair --help` (pairing code), `devices` (list, "
+            "revoke and rename), `audit verify` (check the audit log's chain)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
