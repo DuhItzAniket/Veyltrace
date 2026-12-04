@@ -97,7 +97,8 @@ export function signingSource(env, propertiesText) {
 export function apkSigning(path) {
   const name = path.replace(/^.*[\\/]/, "");
   if (name.endsWith("-unsigned.apk")) return "unsigned: it does not install";
-  if (/-debug\.apk$/.test(name)) return "signed with the debug key";
+  // Debug builds, their instrumented-test APK included (`-debug-androidTest.apk`), use the debug key.
+  if (/-debug(-androidTest)?\.apk$/.test(name)) return "signed with the debug key";
   return "signed with the release key";
 }
 
