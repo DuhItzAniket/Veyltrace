@@ -48,11 +48,16 @@ Topics are typed data in the console bundle (no fetch, no Markdown parser, no HT
 
 ### 5. Import builds an ordinary case through the live seam
 
-The import route reads OTLP/JSON exports (the Collector `file` exporter's one request per line, or one request per file), passes each request to Infralume's converter, the same seam as the live receiver, and writes the case with the contract writers in the layout and index the live snapshots use, so `run_case`, replay and receipts work unchanged. Errors name the file, the line and the reason. The size limit is a config key. Details, and why no contract change is needed, are in the stream notes and [06 §3](../06-gateway-and-console.md).
+`POST /api/v1/imports` takes `{files: [{name, content}], incident_ns?, name?}` as JSON (the gateway has no multipart dependency) holding OTLP/JSON exports: the Collector `file` exporter's one request per line, or one request per file. Each request goes through Infralume's converter, the same seam as the live receiver, and the case is written by the snapshot writer (`write_tables`) as one more snapshot of the **`live` dataset** with the existing trigger kind `manual`, indexed in `index/live.json`. So the unchanged `otlp_live` adapter reads it, and `run_case`, replay and receipts work as for any live case. A dataset of its own (`imported`) was the other option: the dataset name pattern would allow it, but the frozen Infralume adapter would not accept it, so it stays a possible Observe-lane follow-up; no contract change and no CCR were needed.
+
+- Errors name the file, the line and the reason ("line 3 is not JSON", "spans have no service.name"); all problems of all files are collected, and nothing is written while any file has one.
+- The incident time follows core's alert rules (inside the data, more than the minimum window of data before it from `core.windows`); less than the full baseline is a warning, not a refusal. The same files give the same case id in any order.
+- Limits are config keys (`imports.max_mb`, `imports.max_files`, `imports.max_problems_per_file`); the body limit applies inside the token guard (`auth.BodyLimit`), so no body is read without a valid token. Imports are audited (`import_requested`). `POST /api/v1/imports/{case_id}/diagnose` queues a run like "Diagnose now". See [06 §3.7](../06-gateway-and-console.md) and the guide [import-telemetry](../guide/import-telemetry.md).
+- The conversion runs in the gateway process: a large import holds it for up to about a minute (*estimate* from a 1.6 MB import taking 2.8 s). Moving it to the worker process is a follow-up.
 
 ### 6. Search, report export, shortcuts
 
-Search covers cases and runs. Report export writes the run's `card.md` with a header of artifact values (case, run, verdict, receipt hashes) as Markdown, and PDF through the webview's print dialog on a print-friendly report page; the phone apps share or copy the Markdown. Shortcuts: `?` lists them, `/` searches, `g` then a letter moves between pages; never while typing.
+Search is one read-only route, `GET /api/v1/search?q=&limit=` (every word must match a field of a case or run; fixed order; `api.search_limit`), because doing it in the browser would need every dataset's pages and a verdict request per run. Report export writes the run's `card.md` with a header of artifact values (case, run, verdict, receipt hashes) as Markdown, and PDF through the webview's print dialog on a print-friendly report page; the phone apps share or copy the Markdown. Shortcuts: `?` lists them, `/` searches, `g` then a letter moves between pages; never while typing.
 
 ### 7. Device rename
 
@@ -87,6 +92,17 @@ Gradle reads the upload keystore from environment variables or a git-ignored `ke
 - **Positive:** a new customer is guided to a first verdict; their own telemetry becomes a case without YAML; Help works offline; the phone's token is no longer readable from a webview storage dump; desktop users can update with a verified signature, only when they choose.
 - **Negative / costs:** one more plugin (`tauri-plugin-updater`) and one more Kotlin plugin to maintain in the generated Android project; release builds need two secrets; losing the updater key ends auto-updates for installed apps, and losing the upload key forces sideloaded users to reinstall (both keys have a backup warning in their README).
 - **Follow-ups:** iOS Keychain storage for the token; the alert watcher's copy of the token in `watch.json` on Android (sealed by the same vault, which needs the Rust watcher to reach the Kotlin plugin); Apple and Windows code signing (lead); the customer-trial product findings (live calibration wording, NO_FAULT on thin data) are engine work for a later version.
+
+## Dependencies
+
+Checked on 5 Dec 2026. No new Python or npm package; the vault is plain Android Keystore and `javax.crypto` code with no new Gradle library.
+
+| Name | Version | Scope | Licence | Maintainer | Latest release | Why |
+|---|---|---|---|---|---|---|
+| `tauri-plugin-updater` (features `rustls-tls`, `system-proxy`) | 2.14.1 (`~2.14`) | desktop | Apache-2.0 OR MIT | Tauri (`tauri-apps/plugins-workspace`) | 2.14.1, 2026-10-28 (3.0.0 alphas not used) | download, verify and install signed updates. Needs `tauri ^2.12` and Rust 1.90, so `rust-version` moves from 1.85 to 1.90 |
+| `minisign-verify` (through the plugin) | 0.3.0 | desktop | MIT | Frank Denis (jedisct1) | 0.3.0, 2026-09-25 | checks the update's minisign signature |
+
+New transitive crates through the plugin (all permissive, texts in `apps/veyltrace/THIRD_PARTY_RUST.txt`): `hyper-rustls`, `rustls-platform-verifier` (and `-android`), `rustls-native-certs`, `webpki-root-certs`, `openssl-probe`, `security-framework` (macOS), `schannel` and `windows-registry` (Windows), `system-configuration` (macOS), `jni`, `tar`, `filetime`, `xattr`, `simdutf8`, `simd_cesu8`, `osakit`, `objc2-osa-kit`, `core-foundation`. The full list is the `Cargo.lock` diff of this change.
 
 ## Confirmation
 
