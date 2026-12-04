@@ -34,6 +34,7 @@ test("each APK says how it is signed, from AGP's file name", () => {
   );
   assert.equal(apkSigning("out\\apk\\arm64\\release\\app-arm64-release.apk"), "signed with the release key");
   assert.equal(apkSigning("out/apk/arm64/debug/app-arm64-debug.apk"), "signed with the debug key");
+  assert.equal(apkSigning("out/apk/androidTest/arm64/debug/app-arm64-debug-androidTest.apk"), "signed with the debug key");
 });
 
 test("one target assembles its ABI flavor and skips its rust task", () => {
