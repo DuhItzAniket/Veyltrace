@@ -56,7 +56,7 @@ live:
   ai_modes: ["off"]    # [off, record] only if a local model runtime (Ollama) answers
 ```
 
-- **`ai_modes`.** With `record`, every snapshot also queues an AI run. If no model answers, the header chip says "Gateway degraded" (its panel shows "Model reachable: no"), and `reason` in `GET /api/v1/health` says why.
+- **`ai_modes`.** With `record`, every snapshot also queues an AI run. If no model answers, `GET /api/v1/health` reports `"status": "degraded"` with a `reason` that says why, and the header's health chip and its panel show that the AI model is offline. With `["off"]` the model is not needed, and an absent one leaves the status `ok`.
 - **`otlp_host` and `otlp_port`.** The receiver listens on `live.otlp_host:live.otlp_port`, by default `127.0.0.1:4319`.
   - Keep `otlp_host` on loopback: the receiver has no authentication, so any other address stops start-up (exit 4), even with `--allow-lan`.
   - Change `otlp_port` only if the port is taken, and change the Collector's endpoint with it.
@@ -222,13 +222,28 @@ service:
 
 To try live mode on the [OpenTelemetry Demo](https://opentelemetry.io/docs/demo/) 3.1.0 with Docker Compose on Docker Desktop (for Linux Docker Engine, see [§3.1](#31-the-endpoint)):
 1. Put this file in the demo's own customisation file, `src/otel-collector/otelcol-config-extras.yml`.
-2. Recreate the Collector: `docker compose up -d --force-recreate otel-collector`.
+2. Recreate the Collector: `docker compose up -d --force-recreate otel-collector`, with the same `-f` files you started the demo with.
 3. Set `live.system: otel` ([§6](#6-livesystem-entry-services-and-the-live-profile)).
 
 The layer repeats the demo's own exporters and metrics processors, because lists replace. It passes `validate` with the demo's Collector, 0.159.0, layered over the demo's `otelcol-config.yml`.
 
+**This file is for the demo's minimal setup:** `compose.yaml` alone, whose Collector loads `otelcol-config.yml` and then this file. The demo's default setup also layers `compose.full.yaml` and `compose.observability.yaml`, and its Collector loads two more files before this one:
+- `otelcol-config-full.yml` adds metrics receivers only, which this file leaves alone;
+- `otelcol-config-observability.yml` sends traces to Jaeger, metrics to Prometheus and logs to OpenSearch. This file still comes last, so its `exporters` lists win, and the demo's own backends would stop getting data.
+
+With the observability layer, use these three `exporters` lists in the file below instead. The names are those of the demo's 3.1.0 `otelcol-config-observability.yml`; this variant was not run through `validate`.
+
 ```yaml
-# otelcol-config-extras.yml for OpenTelemetry Demo 3.1.0: send everything to Veyltrace too.
+    traces:
+      exporters: [debug, otlp_grpc/jaeger, span_metrics, otlp_http/veyltrace]
+    metrics:
+      exporters: [debug, otlp_http/prometheus, otlp_http/veyltrace]
+    logs:
+      exporters: [debug, opensearch, otlp_http/veyltrace]
+```
+
+```yaml
+# otelcol-config-extras.yml for OpenTelemetry Demo 3.1.0 (minimal setup): send everything to Veyltrace too.
 exporters:
   otlp_http/veyltrace:
     endpoint: http://host.docker.internal:4319
@@ -359,7 +374,8 @@ entry:
 - **Older config copies.** A config folder copied before v1.0.1 has no `profiles/` folder, so its live runs use the base config. Copy `profiles/` from v1.0.1.
 - **What a profile file may hold.** One file per config section (`anomara.yaml`, `causalith.yaml`, …).
   - Mappings merge key by key, and any other value replaces the base value.
-  - `gateway.yaml` and environment keys (`core.paths`, `causivra.signing`, `fetch`) are refused, as is a misspelt file name.
+  - `gateway.yaml` and environment keys (`core.paths`, `causivra.signing`, `fetch`) are refused.
+  - So is any other name in the folder, `.yml` included: write `causalith.yaml`, not `causalith.yml`. With live on, the gateway then stops at start-up (exit 4) with a config error that names the file it expected. Hidden files, such as `.DS_Store`, are ignored.
 - **Replay.** A live run's `config.lock.json` records the merged values and `core.profile: live`, so replay needs no profile file.
 
 The design is in [ADR live-profile](../adr/20261204-ak-live-profile.md).
@@ -399,13 +415,14 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 | Live page says "The live receiver is off"; the API answers 503 `live_disabled` | `live.enabled` is not true in the config the gateway reads | [§2](#2-turn-live-mode-on), then restart |
 | Start-up fails: `gateway.live.otlp_host ... is not loopback` (exit 4) | `live.otlp_host` is not a loopback address | set it back to `127.0.0.1` ([§3.1](#31-the-endpoint)) |
 | Start-up fails: `cannot listen for OTLP on 127.0.0.1:4319` | another program holds the port | set `live.otlp_port`, and the same port in the endpoint |
+| Start-up fails: `config/profiles/live: causalith.yml is not a config section file` (exit 4) | a file in the live profile is not named `<section>.yaml` ([§6](#6-livesystem-entry-services-and-the-live-profile)) | rename it as the message says, or move it out of the folder |
 | "not receiving"; `requests.accepted` stays 0 | the Collector cannot reach the receiver: `127.0.0.1` inside a container, Linux Docker Engine ([§3.1](#31-the-endpoint)), the exporter missing from a pipeline, or a wrong port | read the Collector's `Exporting failed` lines; fix the endpoint or the pipeline |
 | `requests.rejected` grows | the gateway log's `otlp_rejected` line gives the status and code: 415 `unsupported_encoding` (compression other than gzip), 415 `unsupported_media_type`, 413 `body_too_large` (a request over `live.max_body_mb`), 400 `malformed_body` or `invalid_capture`, 500 `conversion_failed` (a Veyltrace bug: please report it) | `compression: gzip` or `none`; smaller batches (`send_batch_max_size` of the batch processor) |
 | `dropped.future` grows | a source's clock runs more than 5 minutes ahead of this machine | fix that clock (NTP) |
 | A service, or its metrics or logs, is missing | no usable `service.name` ([§4](#4-service-names)) | look for `infralume.rows_dropped` in the gateway log; use the transform; set `OTEL_SERVICE_NAME` |
 | Some metrics are missing for a service that is there | delta temporality, exponential histograms and summaries are skipped (gateway log: `infralume.otlp_metrics_skipped`) | keep the SDKs' default cumulative temporality and explicit-bucket histograms |
 | No entry-service charts on the Live page; the watcher never fires | no entry service found, or fewer than 5 entry spans per 10 s | check that the entry service sends server spans and that callers propagate trace context; check `live.system`; name the entries ([§6](#6-livesystem-entry-services-and-the-live-profile)) |
-| Header chip says "Gateway degraded" | `live.ai_modes` includes `record` and no model answers | `ai_modes: ["off"]`, or start the model runtime |
+| The header's health chip says the AI model is offline; `GET /api/v1/health` says `degraded` | `live.ai_modes` includes `record`, or `jobs.default_ai_mode` is `record`, and no model answers; `reason` in `/health` says which | `ai_modes: ["off"]` (and `default_ai_mode: "off"`), or start the model runtime |
 | Diagnose now: 409 `buffer_empty` | no data in the snapshot's window | wait for data |
 | Diagnose now: 409 `snapshot_conflict` | two different rows share one key | please report it, with the message |
 | A run ends `failed` | see `error` in `GET /api/v1/runs/<run_id>`, and the gateway log | — |
