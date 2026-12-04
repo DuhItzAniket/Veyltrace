@@ -16,7 +16,7 @@ import {
   readConnection,
   writeConnection,
 } from "../shell/mobile/connect-lib.js";
-import { assemble, fallbackAllowed, hasConnectionScreen } from "./mobile_web.mjs";
+import { RUST_NOTICES, assemble, fallbackAllowed, hasConnectionScreen } from "./mobile_web.mjs";
 
 function memoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -88,10 +88,18 @@ test("bundle: a console with its Connection screen is used, otherwise the stand-
     assert.equal(hasConnectionScreen(join(root, "missing")), false);
 
     const out = join(root, "out");
-    assert.equal(assemble(withScreen, out), "console");
+    const notices = join(root, RUST_NOTICES);
+    writeFileSync(notices, "Rust crates: MIT OR Apache-2.0\n");
+    assert.equal(assemble(withScreen, out, notices), "console");
     assert.ok(existsSync(join(out, "assets", "index-abc.js")));
+    // The Rust crates' licences travel with the phone app's web content.
+    assert.equal(readFileSync(join(out, RUST_NOTICES), "utf8"), "Rust crates: MIT OR Apache-2.0\n");
+    assert.ok(JSON.parse(readFileSync(join(out, "MOBILE_WEB.json"), "utf8")).files.includes(RUST_NOTICES));
+    // The real file, which scripts/rust_notices.py writes, is committed.
+    assert.ok(existsSync(join(dirname(fileURLToPath(import.meta.url)), "..", RUST_NOTICES)));
 
-    assert.equal(assemble(without, out), "fallback");
+    assert.equal(assemble(without, out, join(root, "absent.txt")), "fallback");
+    assert.equal(existsSync(join(out, RUST_NOTICES)), false);
     assert.equal(existsSync(join(out, "assets")), false, "a previous bundle is cleared first");
     for (const name of ["index.html", "mobile.js", "connect-lib.js", "mobile.css", "shell.css", "mark.svg"]) {
       assert.ok(existsSync(join(out, name)), name);

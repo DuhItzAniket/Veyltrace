@@ -7,7 +7,9 @@ shapes:
   CPython 3.12 as `python -I -m veyltrace_gateway --port <free>`, waits for `/api/v1/health`, then
   shows the console that the gateway serves on that same origin (`http://127.0.0.1:<port>/`).
   Web, desktop and LAN all run the same code path. The app registers no commands and grants
-  no IPC permissions (there is no capabilities file), so pages cannot call into Rust.
+  no IPC permissions (no capabilities file applies to the desktop), so pages cannot call into
+  Rust; the console learns a few facts about the shell and asks it for a few actions without IPC
+  (see [Console bridge](#console-bridge)).
 - **Mobile** (Android, iOS) is a client only. pyarrow and duckdb publish no phone wheels, so the
   engine cannot run on a phone. The app loads the bundled console build, which connects to a
   paired gateway through its Connection screen (see [Phone app](#phone-app)).
@@ -26,13 +28,35 @@ in `src-tauri/gen/android/`.
 | Port | Free loopback port. The last one is reused when it is still free, so the console keeps its origin, and with it its saved theme and connection, from one launch to the next. With Listen on the local network on, the port is fixed: paired phones saved it, so if another program holds it the error window says so instead of moving to a new port. The port is tested on the address the engine binds (`0.0.0.0` on the network). |
 | Start | A splash window shows progress while the shell polls `/api/v1/health` (timeout 180 s). If the engine exits or never answers, an error window shows the reason, the last 120 lines of `logs/engine.log`, and buttons to try again, open the logs or quit. |
 | Lifetime | The engine runs in a Windows job object, or a Unix process group with a parent-death signal on Linux, so it dies with the app even if the app crashes. macOS has no parent-death signal: there a normal quit stops the engine, but a crashed app leaves it running. Linux sends the signal when the *thread* that started the child exits, not the app, so the app starts every child process on one thread that lives as long as the app (`spawner` in `engine.rs`), whichever thread asks: boot, Try again, the network toggle or a new pairing. Version 1.0.0 started the engine on a short-lived thread, so on Linux the engine was stopped about 1 s after it was ready (#685). If the engine exits while the app is open, the error window says so. |
-| Windows | Single instance (a second launch focuses the first). The main window's size and position are remembered. Links to other sites open in the system browser. |
-| Menu | File: Open data folder, Open runs folder, Open logs folder, Quit. Engine: Pair a phone…, Listen on the local network, Restart engine. View: Reload. Help: About (version and engine build). |
+| Windows | Single instance (a second launch focuses the first). The main window's size and position are remembered; it is at least 720 x 480 (audit W-08). Links to other sites open in the system browser. A finished download (a run's card, a report) is shown in the file manager, since the console itself gives no sign of it (audit W-12). |
+| Menu | File: Import telemetry… (the console's `/import`), Open data folder, Open runs folder, Open config folder, Open logs folder, Settings… (`Ctrl+,`; the console's `/settings`), Quit. Engine: Pair a phone…, Listen on the local network, Restart engine. View: Reload. Help: Veyltrace Help (`/help`), Keyboard shortcuts (`/help/shortcuts`), Check for updates… (the [Updates](#updates) window), About (version and engine build). On macOS, Settings… (`Cmd+,`) and About are in the Veyltrace menu. The console pages open in the main window; the console keeps its own route memory, so after an engine restart it reopens the page it was on. |
 
 `<app data>` is `%LOCALAPPDATA%\dev.veyltrace.console` on Windows,
 `~/Library/Application Support/dev.veyltrace.console` on macOS, and
 `~/.local/share/dev.veyltrace.console` on Linux. It also holds `shell.json` (port, network
-setting) and `logs/` (`engine.log`, `engine.1.log`, `shell.log`).
+setting, `auto_check` for updates) and `logs/` (`engine.log`, `engine.1.log`, `shell.log`).
+
+### Console bridge
+
+The console in the main window knows it runs in the desktop app, and asks the shell for things,
+without any IPC permission (`console/src/shell.ts`, #685):
+
+- **Facts.** An initialization script of the main window sets `window.__VEYLTRACE_SHELL__` before
+  the console's scripts run: `{version, updates: "on"|"off", autoCheck, dataDir, configDir,
+  logsDir, lan}`, a frozen object built with serde_json, which the console renders as text. An
+  initialization script is fixed when its window is built, so when these facts change at an engine
+  restart (the network listener on or off) the shell builds the hidden main window again before it
+  shows it; a change while the page is open (the check-at-start switch) is sent to the page with
+  `eval`, followed by a `veyltrace-shell` event on `window`, and again when each page finishes
+  loading.
+- **Actions.** The console navigates to `http://shell-action.invalid/<name>`; the main window's
+  navigation handler runs the action and cancels the navigation (`.invalid` never resolves). Only
+  six names exist: `updates` (open the Updates window; `?theme=light|dark` makes it match the
+  console's theme), `lan-on-pair` (as Engine > Pair a phone…), `open-data`, `open-config`,
+  `open-logs` (open the folder) and `restart-engine`. Anything else on that host, or any other
+  form (another scheme, a port, a user, a fragment, another query), is cancelled and ignored, never
+  handed to the system browser (`pages::main_navigation`, with unit tests). Everything else keeps
+  the old policy: the engine's own pages load, other links open in the system browser.
 
 ### Splash, error and pairing windows
 
@@ -44,7 +68,9 @@ status word, so status is never colour alone. Inter is the console's own npm cop
 licence into `shell/fonts/` (gitignored) during `pnpm run console`, which every bundle runs first.
 Without it the pages fall back to system-ui. These pages live on the app's own origin, not the
 gateway's, so they cannot read the theme saved in the console: they follow the system theme, which
-is also the console's default.
+is also the console's default. The one exception is the Updates window opened from the console
+with `?theme=light|dark`: the shell sets that window's theme (and a matching background, so it
+does not flash white) to the console's.
 
 ### Phone pairing
 
@@ -71,6 +97,42 @@ prompt is dismissed or denied, the engine still starts but no phone gets an answ
 firewall. The pairing page says the same. The app never changes firewall rules itself.
 
 Setups, Tailscale and the Docker server are in [docs/guide/connect-devices.md](../../docs/guide/connect-devices.md).
+
+### Updates
+
+The desktop app can update itself with `tauri-plugin-updater` (#685; ADR
+20261205-ak-first-run-help-import-updates, decision 1), driven from Rust with no IPC permission.
+
+- **Only a signed build updates.** `src-tauri/build.rs` turns updates on (`cfg(veyltrace_updates)`)
+  only when the build had `TAURI_SIGNING_PRIVATE_KEY` in its environment, which is how a release
+  is built (see [Signing](#signing)). In any other build (development, CI without the secret, a
+  self-built copy) the plugin is not registered, Help > Check for updates… says "Updates are off in
+  this build", and `window.__VEYLTRACE_SHELL__.updates` is `"off"`. build.rs only checks that the
+  variable is set; it never reads the key into the build or prints it.
+- **No network call without consent (NFR-6).** This is the one network call the shell makes that
+  is not to its own engine. Check now is always a click. "Check for updates when Veyltrace starts"
+  (the Updates window; `auto_check` in `shell.json`) is off by default; when on, the app asks for
+  the latest version once per start, and opens the Updates window only if there is one.
+- **What it asks.** `GET https://github.com/DuhItzAniket/Veyltrace/releases/latest/download/latest.json`
+  (compiled in from `src-tauri/tauri.updater.conf.json`), which GitHub redirects to the asset of
+  the release marked Latest. The request carries the plugin's user agent and nothing about the
+  person or their data.
+- **Install.** The window shows the new version, its date and its release notes (as text).
+  Install and restart asks first, on the page; then the app downloads the installer with a
+  progress bar, the plugin checks its minisign signature against the public key compiled into
+  the app (`tauri.updater.conf.json`) and that the signature names the version `latest.json`
+  announces (`requireSignedVersion`: the Tauri CLI 2.12 bundler writes `version:` into the
+  signature's trusted comment, checked on a test bundle on 5 Dec 2026), the shell stops the engine, the plugin installs the update
+  and the app restarts. On Windows the NSIS installer runs in passive mode (a progress window) and
+  starts the app again; on Linux a .deb update asks for the password through `pkexec`; the
+  AppImage is replaced in place. A failed check or install says why in plain words (offline,
+  GitHub unreachable or answering with an error, no update for this computer, a bad signature, a
+  cancelled password prompt) and leaves the installed version and its engine running.
+- **The window** is `shell/updates.html`, a shell page like the others: data in `window.__VT__`,
+  buttons as `http://shell-action.invalid/<name>` (`check`, `install`, `auto-check-on`,
+  `auto-check-off`, `close`), and every state change pushed by the shell with `eval` of
+  `window.__VT_UPDATE__(<json>)`, rendered with textContent. Download progress repaints once per
+  percent.
 
 ### AI
 
@@ -106,13 +168,95 @@ following:
 - Writes `THIRD_PARTY_NOTICES.txt`: the repository LICENSE, CPython's `LICENSE.txt` (which
   carries the notices of the libraries CPython links), and for every third-party wheel its name,
   version, declared licence and each licence file in its dist-info. The build fails if a wheel
-  ships no licence file. It is installed as `py/THIRD_PARTY_NOTICES.txt`. Notices for the Rust
-  crates compiled into the shell executable are not collected yet.
+  ships no licence file. It is installed as `py/THIRD_PARTY_NOTICES.txt`. The Rust crates
+  compiled into the shell executable have their own file, `THIRD_PARTY_RUST.txt` (see
+  [Rust crate notices](#rust-crate-notices)), which the bundle installs next to the app.
 - Smoke-tests the result: imports, 10 engine entry points, no bench package.
 
-It also writes `src-tauri/tauri.bundle.json`, the `--config` overlay that maps the runtime to `py/`
-and the console build to `console/` inside the bundle. A plain `cargo build` or `cargo clippy` needs
-neither: the desktop `frontendDist` is `shell/`, and only the overlay adds the large resources.
+It also writes `src-tauri/tauri.bundle.json`, the `--config` overlay that maps the runtime to `py/`,
+the console build to `console/` and `THIRD_PARTY_RUST.txt` into the bundle. A plain `cargo build`
+or `cargo clippy` needs none of it: the desktop `frontendDist` is `shell/`, and only the overlay
+adds the large resources. `pnpm bundle` is `scripts/bundle.mjs`: `tauri build --config
+src-tauri/tauri.bundle.json`, plus `--config src-tauri/tauri.updater.conf.json` when
+`TAURI_SIGNING_PRIVATE_KEY` is set ([Signing](#signing)); extra options (`--target`, `--bundles`)
+are passed on.
+
+### Rust crate notices
+
+`THIRD_PARTY_RUST.txt` (committed, generated) lists every Rust crate compiled into the app for the
+five shipped targets (Windows x64, Linux x64, macOS arm64, Android arm64, iOS arm64) with its
+version, declared licence (SPDX), repository and targets, and carries each crate's licence files
+(`LICENSE*`, `COPYING*`, `NOTICE*` and the `license-file` it names), identical texts once. Dev-
+and build-dependencies are left out; procedural macros, which run in the compiler, are listed by
+name and licence only. Crates that ship no licence file are listed with their expression, and no
+text is invented for them. The desktop bundle installs it next to the app; the phone apps carry it
+in their web content (`scripts/mobile_web.mjs`).
+
+```sh
+uv run --no-project python apps/veyltrace/scripts/rust_notices.py            # after any Cargo.lock change
+uv run --no-project python apps/veyltrace/scripts/rust_notices.py --check    # was it regenerated?
+```
+
+The generator (`scripts/rust_notices.py`, standard library only) reads `cargo metadata --locked
+--filter-platform <triple>` and the crates' sources in the cargo registry. The file records the
+SHA-256 of `Cargo.lock`: `--check`, and `pnpm test` (`scripts/rust_notices.test.mjs`), fail when the
+lock changed without a regeneration, with no cargo needed; `--check --full` regenerates in memory
+and compares the bytes. Its tests: `uv run pytest apps/veyltrace/scripts/test_rust_notices.py`.
+
+### Signing
+
+Two kinds of signing, independent of each other:
+
+**Update signing (minisign, in place).** Signed update artifacts are what the updater installs.
+A release build that should be able to update itself is made with the updater key in the
+environment:
+
+```sh
+export TAURI_SIGNING_PRIVATE_KEY="$(cat /path/outside/the/repo/veyltrace-updater.key)"  # or the key file's path
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=...                                           # the key's password
+pnpm build-runtime && pnpm bundle
+```
+
+With the key set, `pnpm bundle` merges `src-tauri/tauri.updater.conf.json` (the public key, the
+endpoint, `bundle.createUpdaterArtifacts: true`), so the Tauri CLI writes a `.sig` next to each
+update artifact: the NSIS `-setup.exe` on Windows, the `.AppImage` (and `.deb`) on Linux, and
+`Veyltrace.app.tar.gz` on macOS. The same variable turns updates on in the app (build.rs), so a
+build is either signed and updatable, or neither. Without the key, `pnpm bundle` builds exactly as
+before. The private key and its password stay outside the repository (AGENTS Never 6); losing the
+key means no installed copy can be updated again, so keep a backup. The public key is in
+`tauri.updater.conf.json` (key id `623BBE2AC6326A4D`).
+
+To publish an update:
+
+1. Build and sign on each platform as above, with `version` in `package.json` raised.
+2. Write the manifest from the artifacts and their `.sig` files:
+
+   ```sh
+   pnpm latest-json --version 1.1.0 --notes-file notes.md --out latest.json \
+     --asset windows-x86_64-nsis=Veyltrace_1.1.0_x64-setup.exe \
+     --asset linux-x86_64-appimage=Veyltrace_1.1.0_amd64.AppImage \
+     --asset linux-x86_64-deb=Veyltrace_1.1.0_amd64.deb \
+     --asset darwin-aarch64-app=aarch64/Veyltrace.app.tar.gz \
+     --asset darwin-x86_64-app=x86_64/Veyltrace.app.tar.gz
+   ```
+
+   `scripts/latest_json.mjs` puts each `.sig` text and the release download URL
+   (`releases/download/v<version>/<file>`) under the updater's `{os}-{arch}-{bundle}` key and the
+   `{os}-{arch}` fallback. The two macOS archives have the same file name: rename one before the
+   upload and pass the renamed file.
+3. Create the GitHub Release `v<version>` with the installers, the update artifacts, their `.sig`
+   files and `latest.json`, and mark it Latest. Installed apps find it through
+   `releases/latest/download/latest.json`; a pre-release or draft is never offered.
+
+**Code signing (out of scope for now).** The installers are not code-signed, so Windows
+SmartScreen warns on first run and macOS Gatekeeper blocks an unsigned, un-notarized app until it
+is opened with right-click > Open. The updater's signature is checked by the app itself and does
+not replace them. When certificates exist, they plug into the bundle config: on Windows
+`bundle.windows.certificateThumbprint` (with `digestAlgorithm` and `timestampUrl`) or
+`bundle.windows.signCommand` for a cloud or hardware key; on macOS `bundle.macOS.signingIdentity`
+plus notarization credentials (`APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`, or an App Store
+Connect API key) in the environment. Put them in an overlay like `tauri.updater.conf.json`, not in
+`tauri.conf.json`, so a plain build keeps working without them.
 
 Build each platform's runtime and installer on that platform: wheels and the smoke test need the
 target's own interpreter.
@@ -125,8 +269,9 @@ target's own interpreter.
 | Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and release APK, signed with the upload key when one is set ([Signing](#signing)), else unsigned | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d. A signed release APK was built and verified with `apksigner` on 2026-12-05 (#685 Phase 3); it was not installed on a phone |
 | iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` and `.ipa` | not built here (no Mac); the `apps` workflow builds all three (first green run 47174037119, 2026-12-03); not installed or tested on a simulator or device |
 
-The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
-an unsigned, un-notarized app until it is opened with right-click > Open.
+The installers are not code-signed. Windows SmartScreen warns on first run, and macOS Gatekeeper
+blocks an unsigned, un-notarized app until it is opened with right-click > Open (see
+[Signing](#signing)).
 
 ### Developing
 
@@ -449,10 +594,11 @@ and each library's Maven POM (checked 5 Dec 2026). [NOTICE](../../NOTICE) §4 ha
 | Jackson (core, annotations, databind, datatype-json-org) | 2.15.3 | Apache-2.0 |
 | Guava listenablefuture, Error Prone, AutoValue, JetBrains and JSpecify annotations | 1.0, 2.15.0, 1.6.3, 23.0.0, 1.0.0 | Apache-2.0 |
 | Android code of Tauri, `tauri-plugin-notification`, `tauri-plugin-opener` | 2.12.7, 2.8.1, 2.7.3 | Apache-2.0 OR MIT |
-| Rust crates in `libveyltrace_app_lib.so` | `src-tauri/Cargo.lock` | not collected yet |
+| Rust crates in `libveyltrace_app_lib.so` | `src-tauri/Cargo.lock` | listed with their texts in `THIRD_PARTY_RUST.txt` ([Rust crate notices](#rust-crate-notices)) |
 
-The APK does not carry these licence texts yet, nor the Rust crates' notices: a known follow-up
-(ADR, Dependencies).
+The APK carries the Rust crates' notices (`THIRD_PARTY_RUST.txt` in its web content, from
+`scripts/mobile_web.mjs`), but not yet the licence texts of the Java, Kotlin and native libraries
+above: a known follow-up (ADR, Dependencies).
 
 #### Signing the Android release
 
@@ -557,7 +703,10 @@ user decided: Actions is used for builds only, and only for the apps that need a
 Linux and Android are built by hand on their own platform with the commands above. The workflow
 runs on manual dispatch (Actions > apps > Run workflow) and on a pushed `v*` tag, never on a pull
 request or a branch push. It uploads the builds as workflow artifacts (kept 30 days). It never
-creates or publishes a release, signs nothing and needs no secrets.
+creates or publishes a release, signs nothing and needs no secrets, so its Mac builds have
+updates off ([Updates](#updates)). A signed release build is made by hand with the key
+([Signing](#signing)); if CI ever signs, the key goes in as a repository secret mapped to
+`TAURI_SIGNING_PRIVATE_KEY` only in the job that bundles, and the job must still run without it.
 
 | Job | Runner | Artifacts |
 |---|---|---|

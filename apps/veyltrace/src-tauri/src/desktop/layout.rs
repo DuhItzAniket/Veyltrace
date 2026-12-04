@@ -103,6 +103,11 @@ impl Layout {
         self.home.join("runs")
     }
 
+    /// The engine's configuration: the byte-identical copy `sync_config` keeps.
+    pub fn config(&self) -> PathBuf {
+        self.home.join("config")
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.home.join("shell.json")
     }
@@ -244,6 +249,11 @@ pub struct ShellSettings {
     /// The HTTPS port phones use while `lan` is on. Kept once chosen: a paired phone saved it.
     #[serde(default)]
     pub lan_port: Option<u16>,
+    /// Check for updates when the app starts (#685). Off by default: no network call without the
+    /// person's consent (NFR-6). Turned on in the Updates window; builds that cannot update
+    /// themselves ignore it.
+    #[serde(default)]
+    pub auto_check: bool,
 }
 
 impl ShellSettings {
@@ -344,9 +354,13 @@ mod tests {
         let dir = scratch("settings");
         let file = dir.join("shell.json");
         assert_eq!(ShellSettings::load(&file), ShellSettings::default());
-        let settings = ShellSettings { port: Some(51234), lan: true, lan_port: Some(52345) };
+        let settings =
+            ShellSettings { port: Some(51234), lan: true, lan_port: Some(52345), auto_check: true };
         settings.save(&file).unwrap();
         assert_eq!(ShellSettings::load(&file), settings);
+        // A file from 1.0 has no auto_check: the check at start stays off.
+        fs::write(&file, br#"{"port": 51234, "lan": false, "lan_port": null}"#).unwrap();
+        assert!(!ShellSettings::load(&file).auto_check);
         fs::write(&file, b"{not json").unwrap();
         assert_eq!(ShellSettings::load(&file), ShellSettings::default());
     }

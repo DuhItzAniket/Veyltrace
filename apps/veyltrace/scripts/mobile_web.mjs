@@ -24,6 +24,11 @@ export const CONNECTION_MARKER = "veyltrace.connection";
 const FALLBACK_SHARED = ["shell.css", "mark.svg"];
 /** Inter for shell.css's @font-face, when scripts/shell_fonts.mjs has put it there (gitignored). */
 const FALLBACK_FONTS = "fonts";
+/**
+ * The licence notices of the Rust crates compiled into the app (scripts/rust_notices.py, #685).
+ * The phone apps carry them in their web content, beside the console (`/THIRD_PARTY_RUST.txt`).
+ */
+export const RUST_NOTICES = "THIRD_PARTY_RUST.txt";
 
 /** Every file under `dir`, sorted, as paths relative to it. */
 function walk(dir, prefix = "") {
@@ -48,8 +53,11 @@ export function fallbackAllowed(argv, env) {
   return argv.includes("--allow-fallback") || env.VEYLTRACE_MOBILE_ALLOW_FALLBACK === "1";
 }
 
-/** Write the bundle to `out` and return which source it used: "console" or "fallback". */
-export function assemble(consoleDist, out) {
+/**
+ * Write the bundle to `out` and return which source it used: "console" or "fallback". `notices` is
+ * the Rust crates' licence file, copied in when it exists.
+ */
+export function assemble(consoleDist, out, notices = join(APP, RUST_NOTICES)) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   let source;
@@ -64,6 +72,7 @@ export function assemble(consoleDist, out) {
     }
     source = "fallback";
   }
+  if (existsSync(notices)) cpSync(notices, join(out, RUST_NOTICES));
   writeFileSync(join(out, "MOBILE_WEB.json"), JSON.stringify({ source, files: walk(out) }, null, 2) + "\n");
   return source;
 }
