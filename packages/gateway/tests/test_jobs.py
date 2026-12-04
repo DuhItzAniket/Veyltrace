@@ -2,8 +2,9 @@
 
 Jobs run in child processes (`ChildWorker`, the default; #685). Tests that patch `run_case` or the
 replay entry point use `InlineWorker`, the same requests in this process (`inline` fixture). The
-child-process tests are at the end: byte-identical outputs, a crashed worker, stray output,
-cancel at shutdown and a worker whose gateway goes away.
+child-process tests are at the end: byte-identical outputs, a crashed worker, stray output, a
+worker that does not exit after its result, cancel at shutdown, a submit that races the shutdown
+and a worker whose gateway goes away.
 """
 
 from __future__ import annotations
@@ -11,10 +12,13 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
+import queue
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,12 +28,21 @@ from veyltrace_core import plugins
 from veyltrace_core.config import ResolvedConfig
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.ids import case_id
+from veyltrace_core.log import NAMESPACE
 from veyltrace_core.steps import STEPS
 from veyltrace_core.testing import FIXTURE_CODE_COMMIT, repo_root
 from veyltrace_gateway import jobs, worker
 from veyltrace_gateway.api_models import ReplayCardDiff
 from veyltrace_gateway.app import create_app
-from veyltrace_gateway.jobs import CANCELLED, ChildWorker, JobRunner, worker_command
+from veyltrace_gateway.jobs import (
+    CANCELLED,
+    ChildWorker,
+    Job,
+    JobRunner,
+    ReplayJob,
+    WorkerStopped,
+    worker_command,
+)
 from veyltrace_gateway.settings import settings_from
 from veyltrace_gateway.testing import InlineWorker
 
@@ -37,6 +50,12 @@ CONFIG = repo_root() / "config"
 CASE = case_id("synth-01")
 WAIT_S = 300  # a synth run takes seconds; the bound only stops a hung test
 GIT_WAIT_S = 120  # the git regression: a hang must fail, not hold the suite for WAIT_S
+#: The shutdown race: how long `close` may try to overtake a held put, and how long its job may take
+#: to end once released (a regression fails after RACE_END_S, not WAIT_S).
+RACE_S = 0.5
+RACE_END_S = 30
+#: EXIT_GRACE_S in the lingering-worker test: long enough for the child to start, short for the suite.
+LINGER_GRACE_S = 1.0
 FIRST = STEPS[0].name
 _PROGRESS = f"json.dumps({{'kind': 'progress', 'step': 0, 'step_name': {FIRST!r}, 'event': 'started'}})"
 #: A fake worker: reads the request, prints a stray line, one progress message, then a failure.
@@ -54,6 +73,14 @@ HANG = (
     "request = json.loads(sys.stdin.readline())\n"
     "pathlib.Path(sys.argv[1], request['case_id']).write_text('started')\n"
     f"print({_PROGRESS}, flush=True)\n"
+    "time.sleep(600)\n"
+)
+#: A fake worker that sends its result and then does not exit (a stuck thread or exit hook).
+LINGER = (
+    "import json, sys, time\n"
+    "sys.stdin.readline()\n"
+    "result = {'kind': 'result', 'ok': False, 'run_id': None, 'error': 'fake failure'}\n"
+    "print(json.dumps(result), flush=True)\n"
     "time.sleep(600)\n"
 )
 
@@ -459,9 +486,8 @@ def test_stray_output_is_skipped_and_progress_and_errors_reach_the_job(tmp_path:
     ]
 
 
-def test_close_kills_the_running_worker_and_cancels_the_queue(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _spy_popen(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[bytes]]:
+    """Every process `ChildWorker` starts from now on, in order."""
     started: list[subprocess.Popen[bytes]] = []
     popen = subprocess.Popen
 
@@ -471,6 +497,35 @@ def test_close_kills_the_running_worker_and_cancels_the_queue(
         return proc
 
     monkeypatch.setattr(subprocess, "Popen", spy)  # the module jobs.py calls it through
+    return started
+
+
+def test_a_worker_that_does_not_exit_after_its_result_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A child that sent its result but does not exit is killed after EXIT_GRACE_S with a
+    `worker_exit_slow` warning, and its job ends with that result instead of waiting on it."""
+    started = _spy_popen(monkeypatch)
+    monkeypatch.setattr(jobs, "EXIT_GRACE_S", LINGER_GRACE_S)
+    runner = JobRunner(
+        tmp_path / "runs", commit=FIXTURE_CODE_COMMIT, config_dir=CONFIG,
+        worker=ChildWorker([sys.executable, "-c", LINGER]),
+    )  # fmt: skip
+    with caplog.at_level(logging.WARNING, logger=NAMESPACE):
+        job = runner.submit("synth", CASE, "off", "0123456789abcdef")
+        assert job.finished.wait(WAIT_S)
+    assert (job.state, job.error) == ("failed", "fake failure")
+    assert len(started) == 1 and started[0].poll() is not None  # killed, not left running
+    slow = [r for r in caplog.records if r.getMessage() == "worker_exit_slow"]
+    assert len(slow) == 1, [r.getMessage() for r in caplog.records]
+    fields = getattr(slow[0], "veyltrace_fields", {})
+    assert (fields["pid"], fields["effect"]) == (started[0].pid, "killed")
+
+
+def test_close_kills_the_running_worker_and_cancels_the_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _spy_popen(monkeypatch)
     marks = tmp_path / "marks"
     marks.mkdir()
     runner = JobRunner(
@@ -495,6 +550,57 @@ def test_close_kills_the_running_worker_and_cancels_the_queue(
     replay = runner.submit_replay("00000000000000aa", tmp_path / "receipt.json")
     assert replay.finished.is_set() and (replay.state, replay.error) == ("failed", CANCELLED)
     runner.close()  # a second close does nothing
+
+
+class _UntilCancelled:
+    """A worker whose request runs until `cancel`, as a child does until `close` kills it."""
+
+    def __init__(self) -> None:
+        self.cancelled = threading.Event()
+
+    def run(
+        self, request: Mapping[str, Any], progress: Callable[[Mapping[str, Any]], None]
+    ) -> Mapping[str, Any]:
+        self.cancelled.wait(WAIT_S)
+        raise WorkerStopped("stopped by the test")
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+
+
+@pytest.mark.parametrize("kind", ["run", "replay"])
+def test_a_submit_that_races_close_still_ends(tmp_path: Path, kind: str) -> None:
+    """Regression (#685 review): `submit` and `submit_replay` queued the job after releasing the
+    lock, so a `close` in that gap queued its stop first. The worker thread then stopped before the
+    job, which stayed `queued` and never released its waiters. Here the job's put is held open
+    while `close` runs in another thread: the job must still end `failed` with CANCELLED."""
+    runner = JobRunner(
+        tmp_path / "runs", commit=FIXTURE_CODE_COMMIT, config_dir=CONFIG, worker=_UntilCancelled()
+    )
+    closer = threading.Thread(target=runner.close, name="closer", daemon=True)
+    raced: list[bool] = []
+
+    class Racing(queue.Queue[Any]):
+        def put(self, item: Any, block: bool = True, timeout: float | None = None) -> None:
+            if item is not None and not raced:  # the job, not close's stop
+                raced.append(True)
+                closer.start()
+                closer.join(RACE_S)  # time for close to overtake this put, if the lock allows it
+            super().put(item, block, timeout)
+
+    runner._queue = Racing()  # pyright: ignore[reportPrivateUsage] # hold the job's put open
+    rid = "0123456789abcdef"
+    job: Job | ReplayJob = (
+        runner.submit("synth", CASE, "off", rid)
+        if kind == "run"
+        else runner.submit_replay(rid, tmp_path / "receipt.json")
+    )
+    assert raced and job.finished.wait(RACE_END_S), job.state
+    assert (job.state, job.error) == ("failed", CANCELLED)
+    closer.join(RACE_END_S)
+    assert not closer.is_alive()
+    late = runner.submit("synth", CASE, "off", "fedcba9876543210")  # after close: ends at once
+    assert late.finished.is_set() and (late.state, late.error) == ("failed", CANCELLED)
 
 
 def test_the_app_shutdown_closes_its_job_runner(tmp_path: Path) -> None:

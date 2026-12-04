@@ -2,8 +2,9 @@
 
 `diagnose` and `get_receipt` on a synth case; `verify_hypothesis` in a derived run directory that
 leaves its source run unchanged; every refusal of an untrusted input (unknown service, predicate,
-args, a `subject` key, ids, enums); the live path against a fake gateway; the settings; and the
-stdio entry point launched as a subprocess, so nothing but the protocol reaches its stdout.
+args, a `subject` key, ids, enums); the live path against a fake gateway; the settings; the
+stdio entry point launched as a subprocess, so nothing but the protocol reaches its stdout; and
+the entry point killing a run in progress when the server stops.
 """
 
 from __future__ import annotations
@@ -11,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import io as stdio
 import json
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -24,12 +27,15 @@ import pytest
 from mcp import Client, StdioServerParameters
 from mcp.server.mcpserver import MCPServer
 
+import veyltrace_gateway.mcp.__main__ as entry
 from veyltrace_core import io
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.hashing import sha256_file
 from veyltrace_core.ids import case_id, derived_run_id
+from veyltrace_core.steps import STEPS
 from veyltrace_core.testing import FIXTURE_CODE_COMMIT, repo_root
-from veyltrace_gateway.jobs import JobRunner
+from veyltrace_gateway import jobs
+from veyltrace_gateway.jobs import CANCELLED, Job, JobRunner
 from veyltrace_gateway.mcp import live_client
 from veyltrace_gateway.mcp.__main__ import http_security
 from veyltrace_gateway.mcp.live_client import GatewayLive, LiveError
@@ -40,6 +46,17 @@ from veyltrace_gateway.settings import GatewaySettings, load_settings, settings_
 CONFIG = repo_root() / "config"
 CASE = case_id("synth-01")
 ZSCORE = {"predicate": "zscore_above", "args": {"k": 3.0, "signal": "cpu"}}
+WAIT_S = 120  # a fake worker starts in about a second; the bound only stops a hung test
+_STARTED = {"kind": "progress", "step": 0, "step_name": STEPS[0].name, "event": "started"}
+#: A fake analysis worker that never ends: it marks its case as started (a file in argv[1]), reports
+#: its first step, then waits for the kill.
+HANG = (
+    "import json, pathlib, sys, time\n"
+    "request = json.loads(sys.stdin.readline())\n"
+    "pathlib.Path(sys.argv[1], request['case_id']).write_text('started')\n"
+    f"print({json.dumps(json.dumps(_STARTED))}, flush=True)\n"
+    "time.sleep(600)\n"
+)
 
 
 def _call(server: MCPServer, name: str, args: dict[str, Any]) -> Any:
@@ -463,3 +480,60 @@ def test_stdio_entry_point_speaks_only_the_protocol_on_stdout() -> None:
     names, refused = asyncio.run(go())
     assert names == ["diagnose", "get_receipt", "verify_hypothesis"]
     assert refused.is_error and "run_not_found" in " ".join(getattr(c, "text", "") for c in refused.content)
+
+
+@pytest.mark.parametrize("ends", ["returns", "raises"])
+def test_the_entry_point_kills_a_running_worker_when_the_server_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: GatewaySettings, ends: str
+) -> None:
+    """#685: `main` closes its job runner however the server stops (the stdio client hung up, or the
+    transport failed), so a run in progress is killed and ends failed as cancelled; no analysis
+    worker outlives the MCP server."""
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    started: list[subprocess.Popen[bytes]] = []
+    popen = subprocess.Popen
+
+    def spy(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        proc = cast("subprocess.Popen[bytes]", popen(*args, **kwargs))  # Popen is the spy now
+        started.append(proc)
+        return proc
+
+    runners: list[JobRunner] = []
+    running: list[Job] = []
+
+    class Recording(JobRunner):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            runners.append(self)
+
+    class Server:
+        """The MCP server's `run`: a client's diagnose starts a run, then the server stops."""
+
+        def run(self, transport: str, **kwargs: Any) -> None:
+            (runner,) = runners
+            job = runner.submit("synth", CASE, "off", "0123456789abcdef")
+            deadline = time.monotonic() + WAIT_S
+            while not job.events and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert job.state == "running", job.error
+            running.append(job)
+            if ends == "raises":
+                raise RuntimeError("transport failed")
+
+    monkeypatch.setattr(subprocess, "Popen", spy)  # the module jobs.py calls it through
+    monkeypatch.setattr(jobs, "worker_command", lambda: [sys.executable, "-c", HANG, str(marks)])
+    monkeypatch.setattr(entry, "configure_logging", lambda **kwargs: None)  # keep pytest's logging
+    monkeypatch.setattr(entry, "load_settings", lambda: settings)
+    monkeypatch.setattr(entry, "runs_root", lambda: tmp_path / "runs")
+    monkeypatch.setattr(entry, "JobRunner", Recording)
+    monkeypatch.setattr(entry, "create_server", lambda tools: Server())
+    if ends == "returns":
+        assert entry.main([]) == 0
+    else:
+        with pytest.raises(RuntimeError, match="transport failed"):
+            entry.main([])
+    (job,) = running
+    assert job.finished.is_set() and (job.state, job.error) == ("failed", CANCELLED)
+    assert len(started) == 1 and started[0].poll() is not None  # killed when main ended
+    assert [p.name for p in marks.iterdir()] == [CASE]

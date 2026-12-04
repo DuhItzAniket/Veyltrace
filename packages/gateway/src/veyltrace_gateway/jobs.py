@@ -16,7 +16,8 @@ which handles the same requests in this process.
 
 `close` (the app's shutdown) stops the runner: no new job starts, and the running child is killed.
 Every queued or running job then ends `failed` with `CANCELLED` as its error, so its waiters (MCP
-tools, event streams) are released. A killed run leaves its directory without a receipt. Such a
+tools, event streams) are released; a submit that races `close` is either queued ahead of the stop
+or ends at once, never left queued. A killed run leaves its directory without a receipt. Such a
 directory is never served, and the next run of that id clears it. The run's lock dies with the
 process.
 
@@ -394,11 +395,9 @@ class JobRunner:
             self._jobs[run_id] = job
             closed = self._closed
             if not closed:
-                self._start()
+                self._enqueue(lambda: self._run(job))
         if closed:
             self._end(job, False, CANCELLED)
-        else:
-            self._queue.put(lambda: self._run(job))
         return job
 
     def replay(self, run_id: str) -> ReplayJob | None:
@@ -417,11 +416,9 @@ class JobRunner:
             self._replays[run_id] = job
             closed = self._closed
             if not closed:
-                self._start()
+                self._enqueue(lambda: self._replay(job, receipt, command))
         if closed:
             self._end_replay(job, None, CANCELLED, {})
-        else:
-            self._queue.put(lambda: self._replay(job, receipt, command))
         return job
 
     def close(self, timeout_s: float = CLOSE_WAIT_S) -> None:
@@ -435,13 +432,19 @@ class JobRunner:
             thread = self._thread
         self._worker.cancel()
         if thread is not None:
-            self._queue.put(None)  # after every queued job, so each is marked first
+            # After every queued job (`_enqueue` puts under the lock), so each is marked first.
+            self._queue.put(None)
             thread.join(timeout_s)
 
-    def _start(self) -> None:
-        if self._thread is None:  # caller holds the lock
+    def _enqueue(self, item: Callable[[], None]) -> None:
+        """Queue `item` and start the worker thread if needed; the caller holds the lock and has seen
+        the runner open. Putting under the lock is what keeps `close` correct: it sets `_closed`
+        under the same lock, so every job queued before it is ahead of its stop sentinel, and the
+        worker thread marks each one. The queue is unbounded, so `put` never blocks."""
+        if self._thread is None:
             self._thread = threading.Thread(target=self._work, name="veyltrace-jobs", daemon=True)
             self._thread.start()
+        self._queue.put(item)
 
     def _work(self) -> None:
         while (item := self._queue.get()) is not None:
