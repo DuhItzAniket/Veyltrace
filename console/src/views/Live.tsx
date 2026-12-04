@@ -11,14 +11,25 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import type { LiveSeries, LiveStatus, RunStatus } from "../../../contracts/generated/ts/api";
+import type { Health, LiveSeries, LiveStatus, RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, type SseMessage, api, streamLiveEvents } from "../api";
 import { STEPS } from "../steps";
 import { useReducedMotion, useTokens } from "../tokens";
 import { RunEntry } from "./CaseList";
 import { type LiveSignal, SIGNAL_LABEL, formatValue, linesFor, liveOption } from "./liveOption";
 import { iso } from "./timelineModel";
-import { Chip, Failure, RefreshFailure, Skeleton, num, refreshError, shownError, useSearchWith } from "./ui";
+import { useGatewayAway } from "./away";
+import {
+  Chip,
+  Failure,
+  RefreshFailure,
+  Skeleton,
+  WaitingForServer,
+  num,
+  refreshError,
+  shownError,
+  useSearchWith,
+} from "./ui";
 
 const LiveChart = lazy(() => import("./LiveChart"));
 
@@ -354,6 +365,8 @@ function StatusTiles({ status }: { status: LiveStatus }) {
 
 /** The four status tiles' shape while /health or /live/status loads. */
 function TilesSkeleton() {
+  const away = useGatewayAway();
+  if (away) return <WaitingForServer />;
   return (
     <div className="tiles">
       {["telemetry", "buffer", "alert watcher", "receiver"].map((name, i) => (
@@ -616,7 +629,46 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
 
 // ---------- Diagnose now ----------
 
-function DiagnosePanel({ onClose }: { onClose: () => void }) {
+// The baseline a snapshot reaches back by default (a priori: live.snapshot_before_min's default; the
+// console cannot read the gateway's value, so the text says "by default").
+const BASELINE_MIN = 20;
+
+/** Minutes of data time the buffer holds, or null before the first batch. */
+export function bufferMinutes(status: LiveStatus): number | null {
+  if (status.oldest_ns === null || status.newest_ns === null) return null;
+  return (status.newest_ns - status.oldest_ns) / 60e9;
+}
+
+/**
+ * The panel's sentence on the buffer, and whether there is nothing to diagnose. Plain words on when a
+ * click helps (v1.0 customer trial, item 6): the panel used to speak in config keys and to snapshot an
+ * empty buffer.
+ */
+export function bufferAdvice(status: LiveStatus | undefined): { empty: boolean; text: string } | null {
+  if (status === undefined) return null;
+  const minutes = bufferMinutes(status);
+  if (total(status.rows) === 0 || minutes === null) {
+    return {
+      empty: true,
+      text: "Nothing to diagnose yet: no telemetry has arrived. Point your OpenTelemetry Collector at this gateway first (the live guide says how).",
+    };
+  }
+  const held = Math.floor(minutes);
+  if (held < BASELINE_MIN) {
+    return {
+      empty: false,
+      text: `The buffer holds ${String(held)} ${held === 1 ? "minute" : "minutes"} of data. A diagnosis compares the problem with the healthy time before it and needs about ${String(BASELINE_MIN)} minutes; with less it may find little.`,
+    };
+  }
+  return { empty: false, text: `The buffer holds ${String(held)} minutes of data, enough for a diagnosis.` };
+}
+
+function DiagnosePanel(props: {
+  onClose: () => void;
+  status: LiveStatus | undefined;
+  health: Health | undefined;
+}) {
+  const { onClose, status, health } = props;
   const client = useQueryClient();
   const [minutes, setMinutes] = useState("");
   const confirm = useRef<HTMLButtonElement>(null);
@@ -633,15 +685,39 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
     },
   });
   const run = diagnose.data;
+  const advice = bufferAdvice(status);
+  const empty = advice?.empty === true;
+  // The gateway is degraded exactly when what it is set to do needs the model (06 §3.2): with live on
+  // and the model down, that is the AI record run a diagnosis queues.
+  const aiDown = health?.ai.reachable === false && health.status === "degraded";
   return (
     <section aria-labelledby="diagnose-heading" className="card confirm">
       <h3 id="diagnose-heading">{run === undefined ? "Diagnose now?" : "Diagnosis queued"}</h3>
       {run === undefined ? (
         <>
           <p>
-            This writes a snapshot of the buffer, from the chosen number of minutes before now up to now, to
-            the data root, then queues one run per <code>live.ai_modes</code>, AI off first.
+            Use this when something is wrong right now and the alert watcher has not started a run. Wait about
+            90 seconds to 2 minutes after the problem starts, so it is in the data, then click; later, its
+            start falls into the baseline and hides it. Veyltrace saves the recent telemetry as a snapshot and
+            diagnoses it; the runs appear under Live runs.
           </p>
+          {advice !== null &&
+            (empty ? (
+              <div className="notice notice-warn">
+                <span className="shape" aria-hidden="true">
+                  ▲
+                </span>
+                <p id="diagnose-buffer">{advice.text}</p>
+              </div>
+            ) : (
+              <p className="muted">{advice.text}</p>
+            ))}
+          {aiDown && (
+            <p className="muted">
+              The AI model does not answer, so the AI record run this queues will fail; the AI off run still
+              works.
+            </p>
+          )}
           <div className="field field-inline">
             <label htmlFor="before-min">Minutes before now</label>
             <input
@@ -661,7 +737,7 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
             <small id="before-min-help">
               {invalid
                 ? "Enter a whole number of minutes, 1 or more."
-                : "1 to live.buffer_minutes (30 by default). Empty: live.snapshot_before_min (20 by default), the baseline the engines need."}
+                : `How far back the snapshot reaches. Empty: the gateway's default, ${String(BASELINE_MIN)} minutes unless changed (live.snapshot_before_min), the healthy time a diagnosis needs. At most the buffer's length, 30 minutes by default (live.buffer_minutes).`}
             </small>
           </div>
           {diagnose.error !== null && <Failure error={diagnose.error} action="diagnose now" />}
@@ -670,7 +746,8 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
               ref={confirm}
               type="button"
               className="btn btn-primary"
-              disabled={invalid || diagnose.isPending}
+              disabled={invalid || empty || diagnose.isPending}
+              aria-describedby={empty ? "diagnose-buffer" : undefined}
               onClick={() => {
                 diagnose.mutate();
               }}
@@ -810,6 +887,8 @@ export function Live() {
       )}
       {asking && on && (
         <DiagnosePanel
+          status={status.data}
+          health={health.data}
           onClose={() => {
             setAsking(false);
           }}

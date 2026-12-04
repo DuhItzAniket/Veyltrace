@@ -8,7 +8,7 @@ import type { LiveSeries, LiveStatus, RunStatus } from "../../../contracts/gener
 import { parseSse } from "../api";
 import { Raw, health, renderAt, stubGateway } from "../test/gateway";
 import { readTokens } from "../tokens";
-import { feedKey } from "./Live";
+import { bufferAdvice, feedKey } from "./Live";
 import { formatValue, linesFor, liveOption } from "./liveOption";
 
 afterEach(() => {
@@ -231,6 +231,30 @@ describe("live view, receiver on", () => {
     expect(screen.getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(`/runs/${RUN}`);
   });
 
+  it("says in plain words when to click, and keeps the button off with an empty buffer", async () => {
+    // v1.0 customer trial, item 6: the panel spoke in config keys and snapshotted an empty buffer.
+    const empty = {
+      ...status,
+      rows: { metrics: 0, logs: 0, spans: 0, events: 0 },
+      oldest_ns: null,
+      newest_ns: null,
+    };
+    const calls = stubLive({
+      "/live/status": { ...empty, seconds_since_last_batch: null, receiving: false },
+    });
+    renderAt("/live");
+    fireEvent.click(await screen.findByRole("button", { name: "Diagnose now…" }));
+    expect(screen.getByText(/Wait about 90 seconds to 2 minutes after the problem starts/)).toBeTruthy();
+    const go = await screen.findByRole<HTMLButtonElement>("button", { name: "Snapshot and diagnose" });
+    await waitFor(() => {
+      expect(go.disabled).toBe(true);
+    });
+    const reason = document.getElementById(go.getAttribute("aria-describedby") ?? "");
+    expect(reason?.textContent).toMatch(/^Nothing to diagnose yet: no telemetry has arrived\./);
+    fireEvent.click(go);
+    expect(calls.some((c) => c.url.pathname === "/api/v1/live/diagnose")).toBe(false);
+  });
+
   it("refuses a minutes value that is not a whole number of 1 or more", async () => {
     stubLive();
     renderAt("/live");
@@ -245,6 +269,17 @@ describe("live view, receiver on", () => {
 });
 
 describe("live helpers", () => {
+  it("says how much data the buffer holds against the 20-minute baseline", () => {
+    expect(bufferAdvice(undefined)).toBeNull();
+    expect(bufferAdvice({ ...status, rows: { spans: 0 } })?.empty).toBe(true);
+    expect(bufferAdvice(status)).toEqual({
+      empty: false,
+      text: "The buffer holds 24 minutes of data, enough for a diagnosis.",
+    });
+    const short = { ...status, oldest_ns: T0 - 5 * 60_000_000_000 };
+    expect(bufferAdvice(short)?.text).toMatch(/^The buffer holds 5 minutes of data\. A diagnosis compares/);
+  });
+
   it("keeps the SSE id field", () => {
     expect(parseSse("id: 7\nevent: alert_fired\ndata: {}\n\n").messages).toEqual([
       { event: "alert_fired", data: "{}", id: "7" },

@@ -340,6 +340,7 @@ Click **Diagnose now…** on the Live page, or `POST /api/v1/live/diagnose`.
   - Later, the start of the problem falls into the baseline and hides it.
   - Diagnose now cannot look at an earlier moment. If you notice a problem late, rely on the watcher's run, if it fired.
 - **Metrics are coarse.** SDKs export metrics every 60 s by default (`OTEL_METRIC_EXPORT_INTERVAL`), so the last 2 minutes hold one or two metric points of each series. Spans arrive within seconds.
+- **The dialog** says this in short, how many minutes of data the buffer holds, and whether the AI record run will fail because the model does not answer. Its "Snapshot and diagnose" button stays off while the buffer is empty: no telemetry has arrived, so there is nothing to diagnose.
 - **What happens.** The gateway writes the snapshot, then queues one run per `live.ai_modes`, AI off first. The run appears under Live runs.
   - In the trial, the snapshot took about 8 s to write, and the AI-off verdict was on disk 6 to 15 s later.
   - A second click with no new data returns the same run.
