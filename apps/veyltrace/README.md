@@ -169,13 +169,17 @@ the engine. `smoke_app.py` launches the built app and checks the engine the app 
 uv run python apps/veyltrace/scripts/smoke_app.py [--app <binary or AppImage>] [--screenshots <dir>]
 ```
 
-It waits for `engine ready` in the app's `shell.log`, then requires `/api/v1/health` to answer
-every 0.5 s for 15 s (`--hold`), runs a synth case with AI off through `POST /api/v1/runs`, and
-finally kills the app and requires the engine to stop within 10 s. The default `--app` is
-`src-tauri/target/release/veyltrace-app`; pass `/usr/bin/veyltrace-app` for an installed .deb, or
-an AppImage. On Linux it runs the app under `xvfb-run` (`sudo apt install xvfb`; ImageMagick for
-`--screenshots`) with the X11 backend, a D-Bus session of its own and temporary XDG folders, so it
-never touches your own Veyltrace or its data. The data root is a temporary folder everywhere, but
+It waits for `engine ready` in the app's `shell.log` and, on Linux, checks that this engine is a
+child of the app. Then it requires `/api/v1/health` to answer every 0.5 s for 15 s (`--hold`),
+runs a synth case with AI off through `POST /api/v1/runs`, and finally kills the app and requires
+the engine to stop within 10 s. After a failed step it waits 3 s for the shell to notice and prints
+what the shell logged. The default `--app` is `src-tauri/target/release/veyltrace-app`; pass
+`/usr/bin/veyltrace-app` for an installed .deb, or an AppImage. The app gets none of your
+`VEYLTRACE_*` variables: `VEYLTRACE_APP_RUNTIME`, for one, would swap the bundled runtime for
+another. On Linux it runs the app under `xvfb-run` (`sudo apt install xvfb`) with the X11 backend,
+a D-Bus session of its own and temporary XDG folders, so it never touches your own Veyltrace or its
+data; `--screenshots` (ImageMagick) saves the screen after the hold, or after a failed step once
+the error window shows. The data root is a temporary folder everywhere, but
 on Windows the app keeps its config, runs and logs in its real folder
 (`%LOCALAPPDATA%\<identifier>`), so test a build with another identifier: build with
 `TAURI_CONFIG={"identifier":"dev.veyltrace.smoke"}` and pass `--identifier dev.veyltrace.smoke`.

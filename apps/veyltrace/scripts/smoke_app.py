@@ -2,31 +2,27 @@
 
   uv run python apps/veyltrace/scripts/smoke_app.py [--app PATH] [--hold 15] [--screenshots DIR]
 
-smoke_bundle.py checks the runtime by running the bundled Python itself, so it cannot see what
-the Rust shell does to the engine. This script runs the shell: it launches the built app and talks
-over HTTP to the engine the app started, as the console does.
+smoke_bundle.py runs the bundled Python itself, so it cannot see what the Rust shell does to the
+engine. This script launches the built app and talks over HTTP to the engine the app started:
 
-  1. launch  the app binary: this checkout's `src-tauri/target/release/veyltrace-app` by default,
-             or `--app` for an installed one (`/usr/bin/veyltrace-app`) or an AppImage. On Linux
-             it runs under a virtual display (`xvfb-run`) and a D-Bus session of its own
-             (`dbus-run-session`, so it neither finds nor blocks a running Veyltrace), with its
-             data, config and cache folders (XDG_*) in a temporary folder
-  2. ready   wait for `engine ready on 127.0.0.1:<port>` in the app's logs/shell.log
-  3. hold    GET /api/v1/health every 0.5 s for --hold seconds (default 15): every answer must be
-             200 with a health body, and the shell must not log that the engine exited. The
-             v1.0.0 Linux app failed here: its engine was stopped about 1 s after it was ready
-  4. run     a synth case with AI off (POST /api/v1/runs), polled until done, then /health again
-  5. crash   kill the app (SIGKILL; TerminateProcess on Windows) and check that the engine stops
-             within --exit-timeout seconds: the parent-death signal (Linux), the job object
-             (Windows)
+  1. launch  this checkout's src-tauri/target/release build, or --app (an installed
+             /usr/bin/veyltrace-app, an AppImage), with a fresh data root and none of the caller's
+             VEYLTRACE_* variables; on Linux under xvfb-run, with a D-Bus session and XDG folders
+             of its own, so it neither finds nor touches a running Veyltrace
+  2. ready   `engine ready on 127.0.0.1:<port>` in the app's logs/shell.log, and (Linux) that
+             engine still runs as a child of the app
+  3. hold    GET /api/v1/health every 0.5 s for --hold seconds: every answer good and no engine exit
+             logged. The v1.0.0 Linux app lost its engine within about a second of `engine ready`
+  4. run     a synth case with AI off (POST /api/v1/runs) to a verdict, then /health again
+  5. crash   kill the app (SIGKILL; TerminateProcess on Windows): the engine must stop within
+             --exit-timeout seconds (the parent-death signal on Linux, the job object on Windows)
 
-`--screenshots DIR` saves the virtual display after steps 3 and 4, or when step 3 fails (Linux,
-ImageMagick `import`).
-The data root (VEYLTRACE_DATA) is a fresh temporary folder everywhere. On Windows no variable moves
-the app's own folder (`%LOCALAPPDATA%\\<identifier>`, where runs are written), so test a build with
-another identifier (`TAURI_CONFIG={"identifier":"dev.veyltrace.smoke"}` at build time) and pass
-`--identifier dev.veyltrace.smoke`. macOS is not supported: it has no parent-death signal, so the
-engine outlives a killed app there. Exit 0 when every step passes, 1 otherwise.
+--screenshots DIR (Linux under Xvfb, ImageMagick `import`) saves the screen after step 3, or after a
+failed step once the shell has shown its error window. On Windows the app writes to
+%LOCALAPPDATA%\\<identifier>, which no variable moves: build with another identifier
+(TAURI_CONFIG={"identifier":"dev.veyltrace.smoke"}) and pass --identifier dev.veyltrace.smoke.
+macOS is not supported: a killed app leaves its engine running there (no parent-death signal).
+Exit 0 when every step passes, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -126,8 +122,12 @@ def default_app() -> Path:
 
 
 def app_env(work: Path, app: Path, display: str) -> dict[str, str]:
-    """The environment of the launched app: a fresh data root and, on Linux, fresh XDG folders."""
-    env = dict(os.environ)
+    """The environment of the launched app: none of the caller's VEYLTRACE_* variables, a fresh data
+    root and, on Linux, fresh XDG folders."""
+    # VEYLTRACE_APP_RUNTIME would swap the bundled runtime for another (layout.rs RUNTIME_ENV) and
+    # VEYLTRACE_CODE_COMMIT would stamp an unstamped bundle (engine.rs), so the check would not test
+    # the app under --app; the engine reads other VEYLTRACE_* settings too.
+    env = {name: value for name, value in os.environ.items() if not name.startswith("VEYLTRACE_")}
     env["VEYLTRACE_DATA"] = str(work / "data")
     if sys.platform == "linux":
         for name, sub in (
@@ -208,28 +208,40 @@ def check(
     if port is None:
         return False
     print(f"  ready    engine on 127.0.0.1:{port} after {time.monotonic() - started:.1f} s")
-    app_pid = None
+    app_pid = app_process(launcher.pid) if sys.platform == "linux" else None
+    shoot = screenshots(args, app, app_pid)
     if sys.platform == "linux":
         found.engine = engine_pid(port)
-        app_pid = parent_pid(found.engine) if found.engine is not None else None
-        exe = Path(f"/proc/{app_pid}/exe").resolve().name if app_pid is not None else None
-        if found.engine is None or app_pid is None or exe != "veyltrace-app":
-            print(
-                f"  ready    FAIL: no engine (pid {found.engine}) started by the app (pid {app_pid}, {exe})"
-            )
-            return False
+        parent = parent_pid(found.engine) if found.engine is not None else None
+        if app_pid is None or parent != app_pid:
+            if app_pid is None:
+                why = "the app is gone"
+            elif found.engine is None:
+                why = f"no engine serves port {port} any more"
+            else:
+                why = f"the engine on port {port} (pid {found.engine}) is not the app's child"
+            print(f"  ready    FAIL right after `engine ready`: {why}")
+            return failed(shell_log, shoot)
         print(f"           engine pid {found.engine}, started by app pid {app_pid}")
-    shoot = screenshots(args, app, app_pid)
     if not hold(port, shell_log, args.hold):
-        time.sleep(ERROR_WINDOW_S)
-        shoot("failed")
-        return False
+        return failed(shell_log, shoot)
+    # The only screenshot of a pass: the console's Cases page does not refresh for a run started over
+    # the API, so one taken after step 4 is the same picture.
     shoot("hold")
-    if not args.no_run:
-        if not run_case(port, args.case):
-            return False
-        shoot("run")
+    if not args.no_run and not run_case(port, args.case):
+        return False
     return crash(launcher, port, found.engine, app_pid, args.exit_timeout)
+
+
+def failed(shell_log: ShellLog, shoot: Shoot) -> bool:
+    """After a failed step, give the shell time to notice an engine exit (it checks every second) and
+    open its error window, then print what it logged and take a screenshot."""
+    time.sleep(ERROR_WINDOW_S)
+    for line in shell_log.new_lines():
+        if EXITED in line or line.startswith(FAILURES):
+            print(f"           the shell then logged: {line}")
+    shoot("failed")
+    return False
 
 
 def wait_ready(launcher: subprocess.Popen[bytes], shell_log: ShellLog) -> int | None:
@@ -363,6 +375,26 @@ def engine_pid(port: int) -> int | None:
             at = argv.index(b"--port") + 1
             if at < len(argv) and argv[at] == str(port).encode():
                 return int(entry.name)
+    return None
+
+
+def app_process(launcher: int) -> int | None:
+    """The app's pid (Linux): the `veyltrace-app` process below the launcher (xvfb-run and
+    dbus-run-session start it; an AppImage runs it from its extracted copy)."""
+    children: dict[int, list[int]] = {}
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit() and (parent := parent_pid(int(entry.name))) is not None:
+            children.setdefault(parent, []).append(int(entry.name))
+    todo, seen = [launcher], {launcher}
+    while todo:
+        pid = todo.pop()
+        try:
+            if Path(os.readlink(f"/proc/{pid}/exe")).name == "veyltrace-app":
+                return pid
+        except OSError:  # exited meanwhile
+            pass
+        todo.extend(child for child in children.get(pid, []) if child not in seen)
+        seen.update(children.get(pid, []))
     return None
 
 
