@@ -90,9 +90,10 @@ The receiver accepts only loopback connections, so the Collector must reach this
 | In a container on **Linux with Docker Engine** (no Docker Desktop) | run the Collector with host networking (`network_mode: host`, or `docker run --network host`) and use `http://127.0.0.1:4319`, or run the Collector on the host | defaults | no |
 | On another machine | that Collector sends to a Collector on this machine, which sends to `http://127.0.0.1:4319` | defaults | no |
 
+- **On Docker Desktop, every container can reach the gateway's loopback ports,** through the same forwarding, not only your Collector. Set `api.auth_required: true` in `config/gateway.yaml` if containers you don't fully trust run there, such as third-party images; the API then asks for the token ([SECURITY.md](../../SECURITY.md#loopback-by-default)). The OTLP receiver cannot be protected that way: any of those containers can send it telemetry.
 - **Inside a container, `127.0.0.1` is the container itself.** The Collector then logs `Exporting failed. Will retry the request after interval.` (at info level), and the Live page says "not receiving".
 - **On Linux with Docker Engine, `--add-host=host.docker.internal:host-gateway` does not help.** The name then resolves to the Docker bridge's address (often `172.17.0.1`), and the receiver does not listen there. This follows from the loopback-only bind; it was not tested.
-- **For remote systems,** the Collector on this machine listens on the network for the remote ones. Protect its own OTLP receiver as the Collector's documentation describes. Veyltrace's receiver never accepts remote connections ([SECURITY.md](../../SECURITY.md#loopback-by-default)).
+- **For remote systems,** the Collector on this machine listens on the network for the remote ones. Protect its own OTLP receiver as the Collector's documentation describes. Veyltrace's receiver never accepts connections from other machines ([SECURITY.md](../../SECURITY.md#loopback-by-default)); on Docker Desktop, containers on this machine do reach it (above).
 - **The endpoint is a base URL, with no `/v1/traces`.** The exporter adds `/v1/traces`, `/v1/metrics` and `/v1/logs` itself.
 
 ### 3.2 A Collector config to paste
@@ -195,6 +196,7 @@ What the Veyltrace parts do:
 
 **Docker container metrics (optional).** Add the `docker_stats` receiver to see each container's CPU and memory. This matters most for services whose SDKs send no CPU metric that Veyltrace recognises ([§8](#8-limits-read-them-before-you-trust-a-live-verdict)).
 - The Collector must be able to read the Docker socket. The OpenTelemetry Demo mounts `/var/run/docker.sock` read-only and runs its Collector as `user: 0:0`.
+- **That socket is full control of Docker, even mounted `:ro`.** A read-only mount stops writes to the socket file, not API calls through it, so the Collector could start, stop or create any container; on Docker Engine that is root on the host. Put a filtering Docker socket proxy in between that allows only `GET` of containers and their stats, and point `endpoint` at it, or leave `docker_stats` off.
 - The transform then names each container's metrics after `container.name`.
 
 ```yaml

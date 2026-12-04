@@ -99,7 +99,7 @@ uv run python -m veyltrace_gateway          # http://127.0.0.1:8000/
 
    So the exporter's endpoint depends on where the Collector runs:
    - **On this machine, as a program:** `http://127.0.0.1:4319`.
-   - **In a container or a kind cluster on Docker Desktop:** `http://host.docker.internal:4319`. Docker Desktop forwards that name to the host's loopback, so the default settings work, with no `--allow-lan` and no token (tested on Windows).
+   - **In a container or a kind cluster on Docker Desktop:** `http://host.docker.internal:4319`. Docker Desktop forwards that name to the host's loopback, so the default settings work, with no `--allow-lan` and no token (tested on Windows). Every other container on the machine can reach the gateway the same way: set `api.auth_required: true` if containers you don't fully trust run there (the OTLP receiver cannot be protected that way).
    - **In a container on Linux with Docker Engine:** neither address works. Inside a container, `127.0.0.1` is the container itself. `host.docker.internal`, added with `--add-host=host.docker.internal:host-gateway`, points at the Docker bridge, where the receiver does not listen. Run the Collector with host networking (`network_mode: host`) and `http://127.0.0.1:4319`, or run it on the host (not tested).
 3. **Wait until the gateway holds 20 minutes of data.** Its alert watcher then diagnoses a snapshot when an entry service breaks its latency or error SLO. You can also click **Diagnose now** in the Live view, about 90 to 120 s after a problem starts.
 
