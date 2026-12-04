@@ -16,6 +16,7 @@
 // settings page.
 import { useQueryClient } from "@tanstack/react-query";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
@@ -33,7 +34,7 @@ import {
   pageHasNoGateway,
   phoneLink,
   resolvedOrigin,
-  setConnection,
+  switchConnection,
 } from "../api";
 import {
   type Pairing,
@@ -43,10 +44,10 @@ import {
   normaliseOrigin,
   normalisePin,
   parsePairing,
-  saveConnection,
 } from "../connection";
 import { healthNote } from "./Health";
 import { PhoneAlerts } from "./PhoneAlerts";
+import { type ScanSession, startScanSession } from "./scanSession";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { ErrorDetails } from "./ui";
 
@@ -107,6 +108,8 @@ type PairState =
   | { kind: "idle" }
   | { kind: "busy"; text: string }
   | { kind: "confirm"; origin: string; code: string; fingerprint: string }
+  /** A scanned or pasted code for another server than the saved one: replace it only if asked. */
+  | { kind: "replace"; saved: string; origin: string; code: string; pin: string; showPin: boolean }
   | { kind: "info"; text: string }
   | { kind: "error"; text: string; error: Error | null };
 
@@ -137,6 +140,63 @@ function PairStatus({ state }: { state: PairState }) {
         {state.error !== null && <ErrorDetails error={state.error} />}
       </div>
     </div>
+  );
+}
+
+/** "Replace the connection to A with B?" for a scanned or pasted code, in the card it came from. */
+function ReplaceStep(props: {
+  state: Extract<PairState, { kind: "replace" }>;
+  onReplace: () => void;
+  onCancel: () => void;
+}) {
+  const { state, onReplace, onCancel } = props;
+  return (
+    <div className="pair-confirm" role="group" aria-labelledby="replace-heading">
+      <h4 id="replace-heading">
+        Replace the connection to {state.saved} with {state.origin}?
+      </h4>
+      {state.showPin && (
+        <p>
+          {state.pin === "" ? (
+            "This code names no certificate fingerprint: the server must have a public certificate."
+          ) : (
+            <>
+              Certificate in this text: <code className="fingerprint">{formatFingerprint(state.pin)}</code>.
+              Check that it matches the certificate shown on the computer.
+            </>
+          )}
+        </p>
+      )}
+      <div className="actions">
+        <button type="button" className="btn btn-primary" onClick={onReplace}>
+          Replace and pair
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The viewfinder over the camera while a QR scan runs (the plugin's windowed mode shows the camera
+ * behind the see-through page). Rendered into <body>, outside the hidden app root.
+ */
+function ScanOverlay({ onCancel }: { onCancel: () => void }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus();
+  }, []);
+  return createPortal(
+    <div className="scan-overlay" role="dialog" aria-modal="true" aria-label="Scanning a QR code">
+      <div className="scan-frame" aria-hidden="true" />
+      <p>Point the camera at the QR code on your computer</p>
+      <button ref={cancel} type="button" className="btn scan-cancel" onClick={onCancel}>
+        Cancel
+      </button>
+    </div>,
+    document.body,
   );
 }
 
@@ -183,6 +243,9 @@ export function Connection() {
   const [deviceName, setDeviceName] = useState(() => defaultDeviceName(link));
   const [pairState, setPairState] = useState<PairState>({ kind: "idle" });
   const [pairSource, setPairSource] = useState<"pair" | "paste">("pair");
+  const [scanning, setScanning] = useState(false);
+  // The scan in progress, so leaving the screen cancels it and restores the page.
+  const scanSession = useRef<ScanSession | null>(null);
   const reason = params.get("reason");
   // Open at first after a 401, where the token is the thing to fix; the person decides after that.
   const [advancedOpen] = useState(reason === "unauthorized");
@@ -192,10 +255,21 @@ export function Connection() {
   // is still there and which history entry is on screen.
   const mounted = useRef(false);
   const shown = useRef(location.key);
+  // Bumped by every manual attempt and every edit of its fields: a certificate read for an older
+  // attempt (another address or code) must not open the confirm step.
+  const attempt = useRef(0);
+  // A claim in flight is not undone by an edit: its code may already be used up.
+  const claiming = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      const session = scanSession.current;
+      scanSession.current = null;
+      if (session !== null) {
+        session.cancel();
+        void session.end();
+      }
     };
   }, []);
   useEffect(() => {
@@ -213,7 +287,11 @@ export function Connection() {
     };
   };
 
+  // Plain HTTP carries the token in the clear: only to this device itself (06 §3.6).
+  const plainWithToken = (c: Saved) => isPlainRemote(c.origin) && c.token !== "";
+
   const onTest = async () => {
+    if (plainWithToken(candidate())) return;
     const entry = location.key;
     setTesting(true);
     const outcome = await test(candidate());
@@ -232,17 +310,15 @@ export function Connection() {
     e.preventDefault();
     if (invalid) return;
     const next = candidate();
-    saveConnection(next);
-    setConnection(next);
+    if (plainWithToken(next)) return;
+    void switchConnection(next);
     client.clear(); // every cached response came from the old connection
     // Replace this entry: Back must not come back to the form or to its notice.
     void navigate(from ?? "/", { replace: true });
   };
 
   const onForget = () => {
-    const next = { origin: "", token: "", pin: "" };
-    saveConnection(next);
-    setConnection(next);
+    void switchConnection({ origin: "", token: "", pin: "" });
     setOrigin("");
     setToken("");
     setPin({ origin: "", pin: "" });
@@ -257,14 +333,13 @@ export function Connection() {
       return;
     }
     const entry = location.key;
+    claiming.current = true;
     setPairState({ kind: "busy", text: "Pairing…" });
     const name = deviceName.trim() === "" ? defaultDeviceName(link) : deviceName.trim();
     try {
       const claimed = await api.claimPairing({ origin: at, token: "", pin: pinned }, oneTime, name);
       // The code is used up: keep the token even if the person left this screen meanwhile.
-      const next = { origin: at, token: claimed.token, pin: pinned };
-      saveConnection(next);
-      setConnection(next);
+      void switchConnection({ origin: at, token: claimed.token, pin: pinned });
       client.clear();
       if (!mounted.current || shown.current !== entry) return;
       void navigate(from ?? "/", { replace: true });
@@ -272,18 +347,39 @@ export function Connection() {
       if (!mounted.current) return;
       const e = toError(error);
       setPairState({ kind: "error", text: claimFailureText(e, at), error: e });
+    } finally {
+      claiming.current = false;
     }
   };
 
-  /** A scanned or pasted pairing: v2 is claimed at once, v1 fills in the form. */
-  const applyPairing = async (parsed: Pairing) => {
+  /**
+   * A scanned or pasted pairing. v2 is claimed at once, unless another server is saved: then the
+   * person first agrees to replace it (seeing a pasted code's fingerprint). v1 fills in the form.
+   */
+  const applyPairing = async (parsed: Pairing, pasted: boolean) => {
     if (parsed.version === 2) {
+      if (saved.origin !== "" && saved.origin !== parsed.origin) {
+        setPairState({
+          kind: "replace",
+          saved: saved.origin,
+          origin: parsed.origin,
+          code: parsed.code,
+          pin: parsed.pin,
+          showPin: pasted,
+        });
+        return;
+      }
       await claim(parsed.origin, parsed.pin, parsed.code);
+      return;
+    }
+    if (isPlainRemote(parsed.origin) && parsed.token !== "") {
+      setPairState({ kind: "error", text: PLAIN_HTTP, error: null });
       return;
     }
     setOrigin(parsed.origin);
     setToken(parsed.token);
-    setPin({ origin: parsed.origin, pin: "" });
+    // The saved server's pin still holds for it: an older code has none of its own.
+    setPin({ origin: parsed.origin, pin: parsed.origin === saved.origin ? saved.pin : "" });
     setResult(null);
     setPairState({
       kind: "info",
@@ -297,7 +393,7 @@ export function Connection() {
     if (parsed === null) return;
     setPairSource("paste");
     setPairing("");
-    void applyPairing(parsed);
+    void applyPairing(parsed, true);
   };
 
   const onScan = async () => {
@@ -317,7 +413,17 @@ export function Connection() {
         });
         return;
       }
-      content = (await scanner.scan({ formats: [scanner.Format.QRCode], windowed: false })).content;
+      // Windowed: the camera shows behind the page, under this screen's own overlay and Cancel.
+      const session = startScanSession(() => scanner.cancel());
+      scanSession.current = session;
+      setScanning(true);
+      try {
+        content = (await scanner.scan({ formats: [scanner.Format.QRCode], windowed: true })).content;
+      } finally {
+        if (scanSession.current === session) scanSession.current = null;
+        await session.end();
+        if (mounted.current) setScanning(false);
+      }
     } catch (error) {
       if (!mounted.current) return;
       const e = toError(error);
@@ -345,12 +451,13 @@ export function Connection() {
       });
       return;
     }
-    await applyPairing(parsed);
+    await applyPairing(parsed, false);
   };
 
   const onManual = async (e: SyntheticEvent) => {
     e.preventDefault();
     setPairSource("pair");
+    const mine = ++attempt.current;
     const at = normaliseOrigin(address);
     if (at === null || at === "") {
       setPairState({
@@ -377,7 +484,7 @@ export function Connection() {
     setPairState({ kind: "busy", text: "Reading the server's certificate…" });
     try {
       const fingerprint = normalisePin(await linkPeer(at));
-      if (!mounted.current) return;
+      if (!mounted.current || attempt.current !== mine) return;
       if (fingerprint === null) {
         setPairState({
           kind: "error",
@@ -388,17 +495,31 @@ export function Connection() {
       }
       setPairState({ kind: "confirm", origin: at, code: oneTime, fingerprint });
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || attempt.current !== mine) return;
       const err = toError(error);
       setPairState({ kind: "error", text: claimFailureText(err, at), error: err });
     }
   };
 
+  /** An edit of the manual form: an older certificate read or note no longer applies. */
+  const edited = () => {
+    attempt.current += 1;
+    if (!claiming.current) setPairState({ kind: "idle" });
+  };
+
   const target = gatewayOrigin(candidate());
   const pinned = candidate().pin;
+  const plainRefused = !invalid && plainWithToken(candidate());
   const pairBusy = pairState.kind === "busy";
   return (
     <section aria-labelledby="connection-heading">
+      {scanning && (
+        <ScanOverlay
+          onCancel={() => {
+            scanSession.current?.cancel();
+          }}
+        />
+      )}
       <div className="page-head">
         <div>
           <h2 id="connection-heading">Connection</h2>
@@ -489,7 +610,7 @@ export function Connection() {
                   value={address}
                   onChange={(e) => {
                     setAddress(e.target.value);
-                    if (pairState.kind !== "busy") setPairState({ kind: "idle" });
+                    edited();
                   }}
                 />
               </div>
@@ -506,7 +627,7 @@ export function Connection() {
                   value={code}
                   onChange={(e) => {
                     setCode(e.target.value);
-                    if (pairState.kind !== "busy") setPairState({ kind: "idle" });
+                    edited();
                   }}
                 />
               </div>
@@ -547,6 +668,10 @@ export function Connection() {
                     <code className="fingerprint">{formatFingerprint(pairState.fingerprint)}</code>
                   </p>
                   <p>Check that this matches the certificate shown on the computer.</p>
+                  <p className="small muted">
+                    If the computer shows &quot;none: public certificate&quot;, there is nothing to compare:
+                    the app then checks the certificate against the public certificate authorities instead.
+                  </p>
                   <div className="actions">
                     <button
                       type="button"
@@ -554,6 +679,13 @@ export function Connection() {
                       onClick={() => void claim(pairState.origin, pairState.fingerprint, pairState.code)}
                     >
                       It matches, pair
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void claim(pairState.origin, "", pairState.code)}
+                    >
+                      The computer shows no certificate fingerprint
                     </button>
                     <button
                       type="button"
@@ -566,6 +698,15 @@ export function Connection() {
                     </button>
                   </div>
                 </div>
+              )}
+              {pairSource === "pair" && pairState.kind === "replace" && (
+                <ReplaceStep
+                  state={pairState}
+                  onReplace={() => void claim(pairState.origin, pairState.pin, pairState.code)}
+                  onCancel={() => {
+                    setPairState({ kind: "idle" });
+                  }}
+                />
               )}
               {pairSource === "pair" && <PairStatus state={pairState} />}
             </div>
@@ -595,7 +736,7 @@ export function Connection() {
                   pageHasNoGateway() ? "https://192.168.1.4:8443" : `${window.location.origin} (this page)`
                 }
                 value={origin}
-                aria-invalid={invalid}
+                aria-invalid={invalid || plainRefused}
                 aria-describedby="origin-help"
                 onChange={(e) => {
                   setOrigin(e.target.value);
@@ -605,11 +746,13 @@ export function Connection() {
               <small id="origin-help">
                 {invalid
                   ? "Enter an http:// or https:// URL, for example https://laptop.tailnet.ts.net:8443."
-                  : target !== ""
-                    ? `Requests go to ${target}/api/v1.`
-                    : pageHasNoGateway()
-                      ? "No gateway set yet: pair this device above, or enter the address that the computer shows."
-                      : `Empty: requests go to this page's own origin, ${window.location.origin}/api/v1.`}
+                  : plainRefused
+                    ? PLAIN_HTTP
+                    : target !== ""
+                      ? `Requests go to ${target}/api/v1.`
+                      : pageHasNoGateway()
+                        ? "No gateway set yet: pair this device above, or enter the address that the computer shows."
+                        : `Empty: requests go to this page's own origin, ${window.location.origin}/api/v1.`}
               </small>
               {pinned !== "" && (
                 <small>
@@ -701,13 +844,13 @@ export function Connection() {
               )}
             </div>
             <div className="actions">
-              <button type="submit" className="btn btn-primary" disabled={invalid}>
+              <button type="submit" className="btn btn-primary" disabled={invalid || plainRefused}>
                 {from === null ? "Save and open cases" : "Save and continue"}
               </button>
               <button
                 type="button"
                 className="btn"
-                disabled={invalid || testing}
+                disabled={invalid || plainRefused || testing}
                 onClick={() => void onTest()}
               >
                 {testing ? "Testing…" : "Test connection"}
@@ -756,7 +899,18 @@ export function Connection() {
                   Use pairing text
                 </button>
               </div>
-              <div aria-live="polite">{pairSource === "paste" && <PairStatus state={pairState} />}</div>
+              <div aria-live="polite">
+                {pairSource === "paste" && pairState.kind === "replace" && (
+                  <ReplaceStep
+                    state={pairState}
+                    onReplace={() => void claim(pairState.origin, pairState.pin, pairState.code)}
+                    onCancel={() => {
+                      setPairState({ kind: "idle" });
+                    }}
+                  />
+                )}
+                {pairSource === "paste" && <PairStatus state={pairState} />}
+              </div>
             </div>
           </section>
           {link !== null && <PhoneAlerts />}

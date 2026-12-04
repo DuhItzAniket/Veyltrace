@@ -18,7 +18,7 @@
 // `X-Veyltrace-Link-Error` and become `LinkError` (or `GatewayUnreachable` when the gateway is away).
 import type { ConfigLock } from "../../contracts/generated/ts";
 import type { ErrorBody, RunRequest, paths } from "../../contracts/generated/ts/api";
-import { type Connection, loadConnection } from "./connection";
+import { type Connection, loadConnection, saveConnection } from "./connection";
 
 /** Dispatched on `window` when the gateway answers 401, so the router can open the Connection screen. */
 export const UNAUTHORIZED_EVENT = "veyltrace:unauthorized";
@@ -437,6 +437,50 @@ export function linkWatch(body: LinkWatchRequest): Promise<LinkWatchStatus> {
     { method: "POST", body: JSON.stringify(body) },
     { "content-type": "application/json" },
   );
+}
+
+const WATCH_OFF: LinkWatchRequest = { enabled: false, background: false, target: "", pin: null, token: "" };
+
+/**
+ * Point the phone app's alert watcher at `next`: an enabled watcher follows a connection that has a
+ * token; otherwise it is turned off, and the app forgets its saved copy of the old target and token.
+ * A watcher whose state cannot be read is turned off too, so it never keeps old credentials.
+ */
+export async function syncWatch(next: Connection): Promise<LinkWatchStatus | null> {
+  try {
+    let status: LinkWatchStatus | null = null;
+    try {
+      status = await linkWatchStatus();
+    } catch {
+      status = null;
+    }
+    if (status?.enabled === true && next.origin !== "" && next.token !== "")
+      return await linkWatch({
+        enabled: true,
+        background: status.background,
+        target: next.origin,
+        pin: next.pin === "" ? null : next.pin,
+        token: next.token,
+      });
+    return await linkWatch(WATCH_OFF);
+  } catch {
+    // The link did not take it (its own failure is shown by the Phone alerts card on its next poll).
+    return null;
+  }
+}
+
+/**
+ * Save `next` on this device, use it for every later call, and, in the phone app, keep the alert
+ * watcher in step when the origin, token or pin changed. Every path that changes the saved
+ * connection (Save, Forget, a claimed pairing, revoking this device) goes through here.
+ */
+export function switchConnection(next: Connection): Promise<LinkWatchStatus | null> {
+  const before = current;
+  saveConnection(next);
+  current = next;
+  const same = before.origin === next.origin && before.token === next.token && before.pin === next.pin;
+  if (same || phoneLink() === null) return Promise.resolve(null);
+  return syncWatch(next);
 }
 
 /** One server-sent event: its `event:` name and its `data:` text (06 §3.2 run events). */

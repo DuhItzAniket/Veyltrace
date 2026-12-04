@@ -4,7 +4,9 @@
 // none of these leave the page.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { retryable } from "./App";
 import {
+  ApiError,
   GatewayUnreachable,
   LinkError,
   PIN_MISMATCH_EVENT,
@@ -15,7 +17,9 @@ import {
   pageHasNoGateway,
   setConnection,
   streamRunEvents,
+  switchConnection,
 } from "./api";
+import { loadConnection } from "./connection";
 import { CONFIRMED, Raw, sse, stubGateway } from "./test/gateway";
 
 const PIN = "ab12cd34ef560718293a4b5c6d7e8f90ab12cd34ef560718293a4b5c6d7e8f90";
@@ -132,5 +136,62 @@ describe("link failures", () => {
     expect(calls[0]?.url.href).toBe("http://127.0.0.1:47123/__veyltrace/peer");
     expect(calls[0]?.headers.get("x-veyltrace-link")).toBe("link-key");
     expect(calls[0]?.headers.get("x-veyltrace-target")).toBe(LAN);
+  });
+});
+
+describe("retries", () => {
+  it("never retry a refusal of the phone app's link, only no answer or a gateway 5xx", () => {
+    for (const code of ["pin_mismatch", "tls_failed", "plain_http_refused", "bad_target", "link_key"])
+      expect(retryable(new LinkError(502, code, code))).toBe(false);
+    expect(retryable(new GatewayUnreachable(LAN, "link: unreachable"))).toBe(true);
+    expect(retryable(new ApiError(503, "busy", "busy"))).toBe(true);
+    expect(retryable(new ApiError(404, "not_found", "no"))).toBe(false);
+  });
+});
+
+describe("the alert watcher follows the saved connection", () => {
+  const watching = (enabled: boolean) => ({
+    enabled,
+    background: true,
+    state: enabled ? "connected" : "off",
+    notifications: "granted",
+    background_supported: true,
+    last_alert: null,
+  });
+  const posts = (calls: ReturnType<typeof stubGateway>) =>
+    calls
+      .filter((c) => c.method === "POST" && c.url.pathname === "/__veyltrace/watch")
+      .map((c) => JSON.parse(c.body ?? "null") as unknown);
+
+  it("re-points an enabled watcher at a new connection that has a token", async () => {
+    setLink();
+    setConnection({ origin: LAN, token: "old", pin: PIN });
+    const calls = stubGateway({ "/__veyltrace/watch": watching(true) });
+    await switchConnection({ origin: "https://box.example.ts.net", token: "new", pin: "" });
+    expect(loadConnection()).toEqual({ origin: "https://box.example.ts.net", token: "new", pin: "" });
+    expect(posts(calls)).toEqual([
+      { enabled: true, background: true, target: "https://box.example.ts.net", pin: null, token: "new" },
+    ]);
+  });
+
+  it("turns the watcher off, forgetting its copy, when the new connection has no token", async () => {
+    setLink();
+    setConnection({ origin: LAN, token: "old", pin: PIN });
+    const calls = stubGateway({ "/__veyltrace/watch": watching(true) });
+    await switchConnection({ origin: LAN, token: "", pin: PIN });
+    expect(posts(calls)).toEqual([{ enabled: false, background: false, target: "", pin: null, token: "" }]);
+  });
+
+  it("turns a disabled watcher off again so the app drops old credentials, and does nothing without a change or a link", async () => {
+    setLink();
+    setConnection({ origin: LAN, token: "old", pin: PIN });
+    const calls = stubGateway({ "/__veyltrace/watch": watching(false) });
+    await switchConnection({ origin: LAN, token: "new", pin: PIN });
+    expect(posts(calls)).toEqual([{ enabled: false, background: false, target: "", pin: null, token: "" }]);
+    await switchConnection({ origin: LAN, token: "new", pin: PIN });
+    expect(posts(calls)).toHaveLength(1);
+    Reflect.deleteProperty(window, "__VEYLTRACE_LINK__");
+    await switchConnection({ origin: "", token: "", pin: "" });
+    expect(calls.filter((c) => c.url.pathname.startsWith("/__veyltrace/"))).toHaveLength(2);
   });
 });

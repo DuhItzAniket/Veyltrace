@@ -9,15 +9,18 @@ import type { DeviceList, PairingClaim, PairingCode } from "../../../contracts/g
 import { setConnection } from "../api";
 import { loadConnection, saveConnection } from "../connection";
 import { Raw, present, renderAt, stubGateway } from "../test/gateway";
+import { SCANNING_CLASS } from "./scanSession";
 
 const scanner = vi.hoisted(() => ({
   requestPermissions: vi.fn<() => Promise<string>>(),
   scan: vi.fn<() => Promise<{ content: string; format: string; bounds: unknown }>>(),
+  cancel: vi.fn<() => Promise<void>>(),
 }));
 vi.mock("@tauri-apps/plugin-barcode-scanner", () => ({
   Format: { QRCode: "QR_CODE" },
   requestPermissions: scanner.requestPermissions,
   scan: scanner.scan,
+  cancel: scanner.cancel,
 }));
 
 const PIN = "ab12cd34ef560718293a4b5c6d7e8f90ab12cd34ef560718293a4b5c6d7e8f90";
@@ -101,6 +104,8 @@ afterEach(() => {
   setConnection({ origin: "", token: "", pin: "" });
   scanner.requestPermissions.mockReset();
   scanner.scan.mockReset();
+  scanner.cancel.mockReset();
+  document.documentElement.classList.remove("qr-scanning");
 });
 
 describe("Devices page", () => {
@@ -338,7 +343,7 @@ describe("pairing on the Connection screen", () => {
     renderAt("/connection");
     fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
-    expect(scanner.scan).toHaveBeenCalledWith({ formats: ["QR_CODE"], windowed: false });
+    expect(scanner.scan).toHaveBeenCalledWith({ formats: ["QR_CODE"], windowed: true });
     const claim = present(calls.find((c) => c.url.pathname === "/api/v1/pairing/claim"));
     expect(claim.headers.get("x-veyltrace-pin")).toBe(PIN);
     expect(loadConnection()).toEqual({ origin: LAN, token: "new-device-token", pin: PIN });
@@ -421,5 +426,264 @@ describe("phone alerts", () => {
       token: "dev-token",
     });
     expect(card.getByRole("switch", { name: "Keep watching with the screen off" })).toBeTruthy();
+  });
+});
+
+describe("pairing review fixes", () => {
+  it("in the phone app pairs without a pin when the computer shows no fingerprint (public certificate)", async () => {
+    setLink();
+    const calls = stubGateway({
+      "/__veyltrace/peer": { fingerprint: PIN },
+      "/pairing/claim": answer(201, claimed),
+    });
+    renderAt("/connection");
+    await pairByHand("https://box.example.ts.net");
+    const confirm = within(
+      await screen.findByRole("group", { name: "Certificate of https://box.example.ts.net" }),
+    );
+    fireEvent.click(confirm.getByRole("button", { name: "The computer shows no certificate fingerprint" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    const claim = present(calls.find((c) => c.url.pathname === "/api/v1/pairing/claim"));
+    expect(claim.headers.get("x-veyltrace-target")).toBe("https://box.example.ts.net");
+    expect(claim.headers.has("x-veyltrace-pin")).toBe(false);
+    expect(loadConnection()).toEqual({
+      origin: "https://box.example.ts.net",
+      token: "new-device-token",
+      pin: "",
+    });
+  });
+
+  it("ignores a certificate read for an address the person has since changed", async () => {
+    setLink();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stubGateway({ "/__veyltrace/peer": { fingerprint: PIN } });
+    const gateway = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+      (input instanceof Request ? input.url : input.toString()).includes("/__veyltrace/peer")
+        ? held.then(() => gateway(input, init))
+        : gateway(input, init),
+    );
+    renderAt("/connection");
+    await pairByHand(LAN);
+    fireEvent.change(screen.getByLabelText("Server address"), {
+      target: { value: "https://other.example:8443" },
+    });
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("group", { name: `Certificate of ${LAN}` })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pair" })).toBeTruthy();
+  });
+
+  it("asks before a pasted code replaces another saved server, showing its fingerprint", async () => {
+    const saved = { origin: "https://old.example:8443", token: "old-token", pin: "" };
+    saveConnection(saved);
+    setConnection(saved);
+    const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
+    renderAt("/connection");
+    fireEvent.change(screen.getByLabelText("Pairing text"), { target: { value: pairingCode().payload } });
+    fireEvent.click(screen.getByRole("button", { name: "Use pairing text" }));
+    const ask = within(
+      await screen.findByRole("group", {
+        name: `Replace the connection to https://old.example:8443 with ${LAN}?`,
+      }),
+    );
+    expect(ask.getByText(/^AB12 CD34 EF56 0718 /)).toBeTruthy();
+    expect(calls.some((c) => c.url.pathname === "/api/v1/pairing/claim")).toBe(false);
+    fireEvent.click(ask.getByRole("button", { name: "Cancel" }));
+    expect(loadConnection()).toEqual(saved);
+
+    fireEvent.change(screen.getByLabelText("Pairing text"), { target: { value: pairingCode().payload } });
+    fireEvent.click(screen.getByRole("button", { name: "Use pairing text" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Replace and pair" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(loadConnection()).toEqual({ origin: LAN, token: "new-device-token", pin: PIN });
+  });
+
+  it("asks before a scanned code replaces another saved server", async () => {
+    setLink();
+    const saved = { origin: "https://old.example:8443", token: "old-token", pin: "" };
+    saveConnection(saved);
+    setConnection(saved);
+    scanner.requestPermissions.mockResolvedValue("granted");
+    scanner.scan.mockResolvedValue({ content: pairingCode().payload, format: "QR_CODE", bounds: null });
+    const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
+    renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+    expect(
+      await screen.findByRole("group", {
+        name: `Replace the connection to https://old.example:8443 with ${LAN}?`,
+      }),
+    ).toBeTruthy();
+    expect(calls.some((c) => c.url.pathname === "/api/v1/pairing/claim")).toBe(false);
+  });
+
+  it("refuses to send a token over plain HTTP to another machine, from the form or older pairing text", () => {
+    const calls = stubGateway();
+    renderAt("/connection");
+    fireEvent.change(screen.getByLabelText("Gateway URL"), { target: { value: "http://192.168.1.5:8000" } });
+    // No token: it may still be tested.
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Test connection" }).disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "t0k" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save and open cases" }).disabled).toBe(
+      true,
+    );
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Test connection" }).disabled).toBe(true);
+    expect(screen.getByText(/^Plain http:\/\/ works only for this device itself/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Pairing text"), {
+      target: { value: '{"token":"t0k","url":"http://192.168.1.6:8107","veyltrace_pair":1}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Use pairing text" }));
+    expect(screen.getAllByText(/^Plain http:\/\/ works only for this device itself/)).toHaveLength(2);
+    expect(screen.getByLabelText<HTMLInputElement>("Gateway URL").value).toBe("http://192.168.1.5:8000");
+    expect(calls.some((c) => c.url.hostname.startsWith("192.168.1."))).toBe(false);
+  });
+
+  it("keeps the saved pin when older pairing text names the saved server", async () => {
+    const saved = { origin: LAN, token: "old-token", pin: PIN };
+    saveConnection(saved);
+    setConnection(saved);
+    stubGateway();
+    renderAt("/connection");
+    fireEvent.change(screen.getByLabelText("Pairing text"), {
+      target: { value: `{"token":"t1","url":"${LAN}","veyltrace_pair":1}` },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Use pairing text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save and open cases" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(loadConnection()).toEqual({ origin: LAN, token: "t1", pin: PIN });
+  });
+
+  it("turns the phone's alert watcher off when the saved connection is forgotten", async () => {
+    setLink();
+    const saved = { origin: LAN, token: "dev-token", pin: PIN };
+    saveConnection(saved);
+    setConnection(saved);
+    const calls = stubGateway({
+      "/__veyltrace/watch": {
+        enabled: true,
+        background: false,
+        state: "connected",
+        notifications: "granted",
+        background_supported: true,
+        last_alert: null,
+      },
+    });
+    renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Forget saved connection" }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "POST" && c.url.pathname === "/__veyltrace/watch")).toBe(true);
+    });
+    const post = present(calls.find((c) => c.method === "POST" && c.url.pathname === "/__veyltrace/watch"));
+    expect(JSON.parse(present(post.body))).toEqual({
+      enabled: false,
+      background: false,
+      target: "",
+      pin: null,
+      token: "",
+    });
+  });
+});
+
+/** A scan that waits until the plugin's cancel() (or `finish`) ends it, as the real plugin does. */
+function pendingScan() {
+  let finish: (content: string) => void = () => undefined;
+  scanner.requestPermissions.mockResolvedValue("granted");
+  scanner.scan.mockImplementation(
+    () =>
+      new Promise((resolve, reject) => {
+        finish = (content) => {
+          resolve({ content, format: "QR_CODE", bounds: null });
+        };
+        scanner.cancel.mockImplementation(() => {
+          reject(new Error("cancelled")); // what the plugin's Kotlin side rejects with
+          return Promise.resolve();
+        });
+      }),
+  );
+  return {
+    finish: (content: string) => {
+      finish(content);
+    },
+  };
+}
+
+const isScanning = () => document.documentElement.classList.contains(SCANNING_CLASS);
+const scanEntry = () => {
+  const state: unknown = window.history.state;
+  return typeof state === "object" && state !== null && "veyltraceScan" in state;
+};
+
+describe("QR scan overlay (phone app)", () => {
+  it("makes the page see-through with its own viewfinder, and Cancel stops the scan and restores it", async () => {
+    setLink();
+    pendingScan();
+    stubGateway();
+    renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+    const overlay = within(await screen.findByRole("dialog", { name: "Scanning a QR code" }));
+    expect(overlay.getByText("Point the camera at the QR code on your computer")).toBeTruthy();
+    expect(isScanning()).toBe(true);
+    expect(scanEntry()).toBe(true); // Back now has an entry of its own to pop
+    expect(scanner.scan).toHaveBeenCalledWith({ formats: ["QR_CODE"], windowed: true });
+
+    fireEvent.click(overlay.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText(/^Scanning was cancelled\./)).toBeTruthy();
+    expect(scanner.cancel).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog", { name: "Scanning a QR code" })).toBeNull();
+    expect(isScanning()).toBe(false);
+    await waitFor(() => {
+      expect(scanEntry()).toBe(false);
+    });
+  });
+
+  it("cancels the scan on Android Back", async () => {
+    setLink();
+    pendingScan();
+    stubGateway();
+    renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+    await screen.findByRole("dialog", { name: "Scanning a QR code" });
+    act(() => {
+      window.history.back(); // what Android Back does in the webview
+    });
+    expect(await screen.findByText(/^Scanning was cancelled\./)).toBeTruthy();
+    expect(scanner.cancel).toHaveBeenCalledOnce();
+    expect(isScanning()).toBe(false);
+    expect(scanEntry()).toBe(false); // Back itself left the entry; nothing more is popped
+  });
+
+  it("restores the page and drops its history entry when a code is read", async () => {
+    setLink();
+    const scan = pendingScan();
+    stubGateway({ "/pairing/claim": answer(201, claimed) });
+    renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+    await screen.findByRole("dialog", { name: "Scanning a QR code" });
+    act(() => {
+      scan.finish(pairingCode().payload);
+    });
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(isScanning()).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "Scanning a QR code" })).toBeNull();
+    await waitFor(() => {
+      expect(scanEntry()).toBe(false);
+    });
+    expect(scanner.cancel).not.toHaveBeenCalled();
+  });
+
+  it("cancels the scan and restores the page when the screen goes away mid-scan", async () => {
+    setLink();
+    pendingScan();
+    stubGateway();
+    const { unmount } = renderAt("/connection");
+    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+    await screen.findByRole("dialog", { name: "Scanning a QR code" });
+    unmount();
+    expect(scanner.cancel).toHaveBeenCalledOnce();
+    expect(isScanning()).toBe(false);
   });
 });

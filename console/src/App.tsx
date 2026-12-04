@@ -19,6 +19,7 @@ import {
 
 import {
   ApiError,
+  LinkError,
   NO_GATEWAY_EVENT,
   PIN_MISMATCH_EVENT,
   UNAUTHORIZED_EVENT,
@@ -243,9 +244,14 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
 const RETRIES = 2; // a priori: one dropped request (1 s, then 2 s back-off) does not open the offline banner
 
 /** Worth another try: no answer came, or the gateway failed (5xx). A 4xx (404, 401, 409) will not
- * change on a retry, and a reply that could not be read would not either. */
+ * change on a retry, a reply that could not be read would not either, nor a refusal of the phone
+ * app's link. */
 export function retryable(error: unknown): boolean {
-  return isUnreachable(error) || (error instanceof ApiError && error.status >= 500);
+  if (isUnreachable(error)) return true;
+  // The phone app's link refused the request (a changed certificate, a failed TLS handshake, a bad
+  // target or key): asking again gives the same answer. Its "unreachable" is GatewayUnreachable.
+  if (error instanceof LinkError) return false;
+  return error instanceof ApiError && error.status >= 500;
 }
 
 /** The app's query client: its retry policy and when queries go out (tests build one the same way). */

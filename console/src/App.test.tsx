@@ -107,14 +107,14 @@ describe("connection", () => {
     const calls = stubGateway();
     renderAt("/connection");
     fireEvent.change(await screen.findByLabelText("Gateway URL"), {
-      target: { value: "http://192.0.2.10:8000/" },
+      target: { value: "https://192.0.2.10:8443/" },
     });
     fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "s3cret-token" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and open cases" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
-    expect(loadConnection()).toEqual({ origin: "http://192.0.2.10:8000", token: "s3cret-token", pin: "" });
+    expect(loadConnection()).toEqual({ origin: "https://192.0.2.10:8443", token: "s3cret-token", pin: "" });
     const later = calls.filter((c) => c.url.pathname === "/api/v1/datasets").at(-1);
-    expect(later?.url.origin).toBe("http://192.0.2.10:8000");
+    expect(later?.url.origin).toBe("https://192.0.2.10:8443");
     expect(later?.headers.get("authorization")).toBe("Bearer s3cret-token");
     expect(calls.every((c) => !c.url.search.includes("s3cret"))).toBe(true);
   });

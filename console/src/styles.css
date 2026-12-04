@@ -2396,3 +2396,58 @@ details.disclosure[open] > summary {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- QR scan (phone app) ---------- */
+
+/* The barcode plugin's windowed mode shows the camera behind the webview: while it scans, the page
+   is see-through and the app hidden; only the overlay (rendered into <body>) shows. */
+html.qr-scanning,
+html.qr-scanning body,
+html.qr-scanning #root {
+  background: transparent !important;
+}
+html.qr-scanning #root {
+  visibility: hidden;
+}
+.scan-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  padding: 1.5rem;
+  color: #fff;
+  background: transparent;
+  overflow: hidden;
+}
+/* The viewfinder: a clear square, the camera around it dimmed by the frame's own shadow. */
+.scan-frame {
+  width: min(70vw, 60vh, 320px);
+  aspect-ratio: 1;
+  border: 3px solid #fff;
+  border-radius: 16px;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 55%);
+}
+.scan-overlay p {
+  position: relative;
+  margin: 0;
+  max-width: 22rem;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.scan-cancel {
+  position: relative;
+  min-height: 48px;
+  min-width: 10rem;
+  font-size: 1.05rem;
+  background: #fff;
+  border-color: #fff;
+  color: #141918;
+}
+.scan-cancel:hover:not(:disabled) {
+  background: #edf1ef;
+}

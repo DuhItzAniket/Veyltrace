@@ -9,8 +9,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { DeviceInfo, PairingCode } from "../../../contracts/generated/ts/api";
-import { ApiError, api, connection, setConnection } from "../api";
-import { formatFingerprint, saveConnection } from "../connection";
+import { ApiError, api, connection, switchConnection } from "../api";
+import { formatFingerprint } from "../connection";
 import { Drawer, Failure, Skeleton, shownError } from "./ui";
 
 const ADMIN_ONLY = "Only the computer that runs Veyltrace, or an admin device, can manage devices.";
@@ -215,8 +215,7 @@ export function Devices() {
       if (device.current) {
         // This console's own token is gone: keep the address and pin, drop the token, pair again.
         const next = { ...connection(), token: "" };
-        saveConnection(next);
-        setConnection(next);
+        void switchConnection(next);
         client.clear();
         void navigate("/connection", { replace: true });
         return;
