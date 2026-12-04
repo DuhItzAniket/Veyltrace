@@ -319,6 +319,26 @@ def test_inputs_that_once_gave_500_are_named_problems(tmp_path: Path, data: Path
     assert not (data / "live").exists() and not (data / "index").exists()
 
 
+def test_names_lose_invisible_characters_and_far_future_times_are_a_problem(
+    tmp_path: Path, data: Path
+) -> None:
+    # #685 review: bidi and control characters must not reach the console or the record, and times
+    # near int64's end overflow the case windows (a 500 before).
+    app = _app(tmp_path)
+    rlo, bell = chr(0x202E), chr(7)
+    files = [{"name": f"C:\\exports\\evil{rlo}lmth.jsonl", "content": _good_files()[0]["content"]}]
+    status, body = _import(app, files + _good_files()[1:], name=f"Checkout{bell}  {rlo}outage")
+    assert status == 201, body
+    assert body["case"]["name"] == "Checkout outage"
+    assert body["case"]["files"][0]["name"] == "evil lmth.jsonl"
+    far = _jsonl([_spans(2**63 - 10**12, 3)])
+    status, body = _import(app, [{"name": "far.jsonl", "content": far}])
+    assert status == 422
+    assert _problems(body)["far.jsonl"] == [
+        (None, "the file has timestamps after the year 2262, which cannot be placed in time")
+    ]
+
+
 def test_an_import_reads_at_most_max_requests(tmp_path: Path, data: Path) -> None:
     limits = ImportSettings(max_mb=64, max_files=20, max_problems_per_file=20, max_requests=3)
     lines = _jsonl([_spans(T0 + i * MIN, 1) for i in range(5)])

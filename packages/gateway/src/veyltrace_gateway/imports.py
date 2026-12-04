@@ -62,6 +62,7 @@ from veyltrace_core.log import get_logger
 from veyltrace_gateway.api_models import (
     FILE_NAME_MAX,
     IMPORT_NAME_MAX,
+    INCIDENT_NS_MAX,
     ErrorBody,
     ErrorDetail,
     ImportDiagnoseRequest,
@@ -76,6 +77,7 @@ from veyltrace_gateway.api_models import (
     RunStatus,
 )
 from veyltrace_gateway.buffer import TIME_COLUMN
+from veyltrace_gateway.devices import visible_name
 from veyltrace_gateway.errors import ApiError
 from veyltrace_gateway.jobs import JobRunner
 from veyltrace_gateway.otlp import Converts, OtlpConverter
@@ -123,9 +125,11 @@ _UNUSABLE_HINT: Final = (
     "Veyltrace reads spans, log records, gauges and cumulative sums and histograms; delta "
     "metrics, exponential histograms and summaries are skipped"
 )
-_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
 _LOCK: Final = threading.Lock()
-#: One import at a time: each holds a worker thread and several times its size in RAM (#685 review).
+#: One conversion at a time: each holds a worker thread and several times its body's size in RAM
+#: while it converts (#685 review). FastAPI reads and parses the body (at most `imports.max_mb`,
+#: `auth.BodyLimit`) before the route runs, so a second upload is still read once before it gets
+#: 409 `import_busy`; refusing it earlier would need the lock in the ASGI middleware.
 _BUSY: Final = threading.Lock()
 _LOG: Final = get_logger(__name__)
 
@@ -431,6 +435,15 @@ def _judge(sheet: _File, cap: int) -> None:
                 )
     if not sheet.problems and not any(sheet.rows().values()):
         sheet.problem(None, f"none of the data in the file could be used; {_UNUSABLE_HINT}", cap)
+    if not sheet.problems:
+        # Times this close to int64's end overflow once the case's windows are added (a 500 before
+        # the #685 review); no real export has them.
+        found = [_bounds({source: table}) for source, tables in sheet.tables.items() for table in tables]
+        newest = max((b[1] for b in found if b is not None), default=None)
+        if newest is not None and newest > INCIDENT_NS_MAX:
+            sheet.problem(
+                None, "the file has timestamps after the year 2262, which cannot be placed in time", cap
+            )
 
 
 # --- checking the time and writing ---------------------------------------------------------------
@@ -529,9 +542,11 @@ def _incident(
 
 
 def _clean_name(raw: str, limit: int) -> str:
-    """A display name: the last path part, no control characters, at most `limit` characters."""
+    """A display name: the last path part, nothing invisible (control and bidi characters, as for a
+    device name, `devices.visible_name`), at most `limit` characters."""
     last = re.split(r"[\\/]", raw)[-1]
-    return _CONTROL.sub("", last).strip()[:limit] or "unnamed file"
+    printable = "".join(ch if ch.isprintable() else " " for ch in last)
+    return " ".join(printable.split())[:limit].strip() or "unnamed file"
 
 
 def _imported(name: str, content: str) -> ImportedFile:
@@ -673,7 +688,7 @@ def import_router(
                 files,
             )
         assert snap is not None  # kept is not None: the window holds rows
-        name = " ".join((request.name or "").split())[:IMPORT_NAME_MAX] or None
+        name = visible_name(request.name or "")[:IMPORT_NAME_MAX] or None
         record = ImportRecord(
             case_id=snap.case_id, dataset=LIVE_DATASET, snapshot_id=snap.snapshot_id, name=name,
             incident_ns=t, incident_given=request.incident_ns is not None, data_start_ns=kept[0],

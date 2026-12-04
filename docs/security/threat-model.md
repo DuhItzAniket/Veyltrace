@@ -6,7 +6,7 @@ This page lists what the gateway protects, from whom, and how. It names the code
 
 Scope: the gateway (`packages/gateway`), the console it serves, the desktop app's engine, the phone app's connection to the gateway, and the Docker server setup. Out of scope: the engines' analysis (they import no network code), the lab, and the benchmark.
 
-Veyltrace serves **one person on several devices**. Every paired device can read every run. There are no accounts, roles or tenants ([02 §11](../02-architecture.md#11-out-of-scope-for-v10-do-not-build)). Only two scopes exist: `device` and `admin` (may pair and revoke).
+Veyltrace serves **one person on several devices**. Every paired device can read every run. There are no accounts, roles or tenants ([02 §11](../02-architecture.md#11-out-of-scope-for-v10-do-not-build)). Only two scopes exist: `device` (read everything, and start work: runs, replays, live diagnoses, telemetry imports and their runs) and `admin` (also pair, rename and revoke devices).
 
 ## 1. Assets
 
@@ -170,7 +170,7 @@ Notes:
 
 ## 5. What is logged, and what never is
 
-- The audit log records: `pairing_code_created`, `pairing_claimed`, `pairing_refused`, `pairing_cancelled`, `device_revoked`, `device_renamed` (old and new name: an admin who renames a device to pass it off as another one leaves a line), `auth_failed`, `rate_limited`, `cross_site_refused`, `diagnose_requested` and `tls_certificate_created`.
+- The audit log records: `pairing_code_created`, `pairing_claimed`, `pairing_refused`, `pairing_cancelled`, `device_revoked`, `device_renamed` (old and new name: an admin who renames a device to pass it off as another one leaves a line), `auth_failed`, `rate_limited`, `cross_site_refused`, `diagnose_requested`, `import_requested` (a telemetry import; never a file's content) and `tls_certificate_created`.
 - Fields: `t` (UTC, seconds), `event`, `client` (peer address, or `cli`), `listener`, `device_id`, `device_name`, `old_name`, `route`, `outcome`, `reason`, `scope`, `count`, and `prev`. `AuditLog.write` refuses any other field.
 - Never: a token, a pairing code, a request body or a header value.
 - It lives under `gateway/`, never under `runs/`, so no receipt, replay or benchmark reads it.
