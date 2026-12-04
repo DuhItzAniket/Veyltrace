@@ -18,6 +18,8 @@ flowchart LR
 
 Read [§8 Limits](#8-limits-read-them-before-you-trust-a-live-verdict) before you act on a live verdict.
 
+No live connection, or the problem already happened? Export the telemetry to files with the Collector's `file` exporter and [import it](import-telemetry.md) instead.
+
 ## 1. What you need
 
 - **Veyltrace 1.0.1:** the desktop app, or a checkout with `uv sync --all-packages` and a built console (README, "From a checkout").
