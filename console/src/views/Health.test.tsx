@@ -47,9 +47,9 @@ const older = (mode: Health["ai"]["default_mode"]): Health => {
 };
 
 /** The panel's item under heading `title`, as text. */
-async function item(title: string): Promise<string> {
+async function item(title: string, server = "Gateway"): Promise<string> {
   const panel = within(
-    present((await screen.findByRole("heading", { name: "Gateway health" })).parentElement),
+    present((await screen.findByRole("heading", { name: `${server} health` })).parentElement),
   );
   return (await panel.findByRole("heading", { name: title })).closest("li")?.textContent ?? "";
 }
@@ -164,6 +164,28 @@ describe("health chip", () => {
     expect(screen.queryByRole("heading", { name: "AI model" })).toBeNull();
     const panel = present((await screen.findByRole("heading", { name: "Gateway health" })).parentElement);
     expect(within(panel).getByRole("link", { name: "Connection" }).getAttribute("href")).toBe("/connection");
+  });
+
+  it("calls its server the engine in the desktop app (audit W-13)", async () => {
+    Reflect.set(window, "__VEYLTRACE_SHELL__", {
+      version: "1.1.0",
+      updates: "off",
+      autoCheck: false,
+      dataDir: "D",
+      configDir: "C",
+      logsDir: "L",
+      lan: false,
+    });
+    try {
+      vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+      renderAt("/");
+      expect(await screen.findByText("Engine unreachable")).toBeTruthy();
+      expect(screen.queryByText("Gateway unreachable")).toBeNull();
+      expect(await screen.findByRole("heading", { name: "Engine health" })).toBeTruthy();
+      expect(await item("Engine", "Engine")).toContain("Check that Veyltrace is running there");
+    } finally {
+      Reflect.deleteProperty(window, "__VEYLTRACE_SHELL__");
+    }
   });
 
   it("says it is checking the AI model while the gateway's first check runs, with no ok-then-offline flip", async () => {

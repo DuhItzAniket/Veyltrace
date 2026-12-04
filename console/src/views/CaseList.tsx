@@ -188,7 +188,8 @@ function CaseRow(props: {
             <span className="shape" aria-hidden="true">
               ▲
             </span>{" "}
-            The gateway cannot reach the model, so an AI record run proposes nothing and Relentra fails.
+            Veyltrace cannot reach the model, so an AI record run would propose nothing and its AI step would
+            fail. Choose AI off, or start the model first.
           </p>
         )}
         {start.error !== null && <Failure error={start.error} action="start the run" />}

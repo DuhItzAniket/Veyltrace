@@ -17,6 +17,7 @@ import { Link, useLocation } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import { api, gatewayOrigin, isUnreachable, pageHasNoGateway, resolvedOrigin } from "../api";
+import { shellInfo } from "../shell";
 import { Chip, Skeleton, type Tone } from "./ui";
 
 const HEALTH_POLL_MS = 30_000; // a priori: notices a stopped gateway within half a minute when idle
@@ -301,6 +302,20 @@ function liveItem(h: Health): Item {
       };
 }
 
+/**
+ * What the desktop app calls its server: the engine it runs itself (audit W-13: "gateway" is a word
+ * of the docs, not of the app). Elsewhere it stays the gateway the device connects to.
+ */
+function serverName(): "Engine" | "Gateway" {
+  return shellInfo() === null ? "Gateway" : "Engine";
+}
+
+/** The chip's words with "Engine" for "Gateway" in the desktop app. */
+function inDesktopApp(chip: ChipState): ChipState {
+  if (serverName() === "Gateway") return chip;
+  return { ...chip, label: chip.label.replace(/^Gateway\b/, "Engine").replace(/\bgateway\b/, "engine") };
+}
+
 /** Gateway health from GET /health (06 §3.2): status as word and shape, the details in plain words. */
 export function HealthChip() {
   // Answers in a row with `ai.reachable` null; a failed check starts the count again, so a gateway
@@ -355,14 +370,14 @@ export function HealthChip() {
   const h = health.data;
   // The phone app's first start: nothing is set up yet, which is not a failure (no red ✖).
   const unset = gatewayOrigin() === "" && pageHasNoGateway();
-  const chip = healthChip(h, health.error, unset, aiChecking);
+  const chip = inDesktopApp(healthChip(h, health.error, unset, aiChecking));
   const address = resolvedOrigin() === "" ? "this page's origin" : resolvedOrigin();
   // A failed check hides the rest: the AI and live parts would be the last answer's, not now's.
-  const items = [gatewayItem(h, health.error, unset, address)];
+  const items: Item[] = [{ ...gatewayItem(h, health.error, unset, address), title: serverName() }];
   if (h !== undefined && health.error === null && !unset) items.push(aiItem(h, aiChecking), liveItem(h));
   return (
     <details className="health" ref={box}>
-      <summary aria-label={`Gateway health: ${chip.word}`}>
+      <summary aria-label={`${serverName()} health: ${chip.word}`}>
         <Chip tone={chip.tone} shape={chip.shape}>
           <span className="chip-label">{chip.label}</span>
           <span className="chip-label-short" aria-hidden="true">
@@ -371,7 +386,7 @@ export function HealthChip() {
         </Chip>
       </summary>
       <div className="health-panel">
-        <h2>Gateway health</h2>
+        <h2>{serverName()} health</h2>
         <ul className="plain health-items">
           {items.map((item) => (
             <li key={item.title} className="health-item">
