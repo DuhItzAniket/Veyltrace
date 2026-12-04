@@ -3,7 +3,8 @@
 // app's link pins (ADR 20261204-ak-connections-and-security). Same origin by default (the gateway
 // serves the console); a phone or a split demo saves another origin and its own device token, which
 // pairing fills in. This and the theme are the console's only runtime state, kept in this device's
-// localStorage and never sent anywhere else.
+// localStorage and never sent anywhere else. In the Android app the token alone is kept apart, in the
+// app's vault (vault.ts: encrypted with a key in the Android Keystore), never in localStorage.
 
 export interface Connection {
   /** `http(s)://host[:port]` without a trailing slash, or "" for the page's own origin. */
@@ -24,8 +25,31 @@ export function normalisePin(text: string): string | null {
   return FINGERPRINT.test(trimmed) ? trimmed.toLowerCase() : null;
 }
 
-/** Read once per call: storage can be blocked (private window), so every access is guarded. */
-export function loadConnection(): Connection {
+/**
+ * Where the token is kept instead of localStorage: the Android app's vault (vault.ts). While one is
+ * set, `loadConnection` takes the token from it, and `saveConnection` hands the token to it and writes
+ * only the origin and the pin to localStorage. Null everywhere else (browser, desktop app, iOS).
+ */
+export interface TokenStore {
+  /** The token in force ("" for none). */
+  token: () => string;
+  /** Keep `token` from now on ("" forgets it). */
+  keep: (token: string) => void;
+}
+
+let tokenStore: TokenStore | null = null;
+
+/** Set (or, with null, remove) the store that keeps the token instead of localStorage. */
+export function setTokenStore(store: TokenStore | null): void {
+  tokenStore = store;
+}
+
+/**
+ * The connection as localStorage holds it, with the token if one is there. In the Android app that is
+ * only a token saved before the vault existed, which vault.ts moves into the vault once. Read once per
+ * call: storage can be blocked (private window), so every access is guarded.
+ */
+export function readStoredConnection(): Connection {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (raw === null) return EMPTY;
@@ -41,14 +65,38 @@ export function loadConnection(): Connection {
   }
 }
 
-export function saveConnection(connection: Connection): void {
+/** Write the origin and the pin to localStorage without any token (the vault keeps it). */
+export function writeStoredConnectionWithoutToken(connection: Connection): void {
+  write(
+    connection.origin === "" && connection.pin === ""
+      ? null
+      : { origin: connection.origin, pin: connection.pin },
+  );
+}
+
+function write(value: object | null): void {
   try {
-    if (connection.origin === "" && connection.token === "" && connection.pin === "")
-      window.localStorage.removeItem(KEY);
-    else window.localStorage.setItem(KEY, JSON.stringify(connection));
+    if (value === null) window.localStorage.removeItem(KEY);
+    else window.localStorage.setItem(KEY, JSON.stringify(value));
   } catch {
     // Storage blocked: the connection then lasts until the page reloads (kept in memory by callers).
   }
+}
+
+/** The saved connection: localStorage, with the token from the token store when one is set. */
+export function loadConnection(): Connection {
+  const stored = readStoredConnection();
+  return tokenStore === null ? stored : { ...stored, token: tokenStore.token() };
+}
+
+export function saveConnection(connection: Connection): void {
+  if (tokenStore !== null) {
+    writeStoredConnectionWithoutToken(connection);
+    tokenStore.keep(connection.token);
+    return;
+  }
+  const empty = connection.origin === "" && connection.token === "" && connection.pin === "";
+  write(empty ? null : connection);
 }
 
 /**

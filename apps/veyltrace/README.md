@@ -122,7 +122,7 @@ target's own interpreter.
 | Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_<version>_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested at the release commit caf0727d: silent per-user install, splash, console, a synth run with AI off to a verdict, Engine > Pair a phone…, and `smoke_bundle.py` (see [Sizes](#sizes)). With the Linux engine-lifetime fix (#685), a debug build passed `smoke_app.py` as of 67bb5e94 (2026-12-04; not rerun on Windows since) |
 | Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_<version>_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_<version>_amd64.AppImage`, where `<version>` is the app's version, such as `1.0.1`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built at the release commit caf0727d in WSL2 Ubuntu 24.04 and `smoke_bundle.py` passes (see [Sizes](#sizes)), but the 1.0.0 .deb and AppImage lose their engine about 1 s after it is ready (#685). The fix, built in WSL2 Ubuntu 24.04 from a clean clone at fb0ebab3 (2026-12-04): `smoke_app.py` passes for the .deb's payload, the AppImage and the release binary under Xvfb, each with a synth case run to a verdict (engine ready in 1.8 to 3.3 s, 30 of 30 health checks in 15 s, the engine gone 0.2 s after the app was killed), and the app kept its engine through Restart engine and Try again. An earlier build of the same Rust code (8c6b5668), installed as a .deb, also kept it through the network toggle on and off and a new pairing, and ran two synth cases from the console. The 1.0.0 .deb and AppImage fail the same check within about a second of `engine ready` |
 | macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
-| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d, because no release keystore exists here |
+| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and release APK, signed with the upload key when one is set ([Signing](#signing)), else unsigned | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d. A signed release APK was built and verified with `apksigner` on 2026-12-05 (#685 Phase 3); it was not installed on a phone |
 | iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` and `.ipa` | not built here (no Mac); the `apps` workflow builds all three (first green run 47174037119, 2026-12-03); not installed or tested on a simulator or device |
 
 The installers are unsigned. Windows SmartScreen warns on first run, and macOS Gatekeeper blocks
@@ -203,9 +203,13 @@ a computer or a server through the app's own pinning forwarder (#685):
   Kit or Firebase code (lead decision, #685); it does have Google-maintained open-source
   libraries (AndroidX, CameraX, Material Components). A scan that is cancelled before the camera
   is ready never opens the camera (`ScanGate.kt`). On iOS it is
-  `tauri-plugin-barcode-scanner` (Apple's AVFoundation). These are the app's only IPC
-  permissions, one capabilities file per phone platform (`src-tauri/capabilities/android.json`,
-  `ios.json`); the desktop app grants none.
+  `tauri-plugin-barcode-scanner` (Apple's AVFoundation).
+- **Token vault (Android).** The device token is kept by the app's own plugin, `veyltrace-vault`
+  (`VaultPlugin.kt`, `TokenVault.kt`; #685 Phase 3), never in the webview's storage: see
+  [Where the token is kept](#where-the-token-is-kept).
+- The scanner and the vault are the app's only IPC permissions, one capabilities file per phone
+  platform (`src-tauri/capabilities/android.json`: the scanner's four commands and the vault's
+  `load`, `save`, `clear`; `ios.json`: the barcode plugin's four); the desktop app grants none.
 - **Alerts** (`src-tauri/src/link/watch.rs`, `src-tauri/src/mobile.rs`). With Connection > Phone
   alerts on, the app holds `GET /api/v1/live/events` open and posts a local notification
   (`tauri-plugin-notification`) when the alert watcher fires and when a live diagnosis ends. No
@@ -253,9 +257,42 @@ gateway with `adb reverse tcp:<port> tcp:<port>` and pair with `http://127.0.0.1
 plain-HTTP address the app accepts). Remove the forward afterwards with
 `adb reverse --remove tcp:<port>`.
 
-The console stores the address, pin and token under its connection key (`veyltrace.connection`)
-in the webview's storage, on that phone only; with alerts on, the shell keeps the same in the
-app's private `watch.json`. The token goes in an `Authorization` header, never in a URL.
+The token goes in an `Authorization` header, never in a URL.
+
+### Where the token is kept
+
+The console stores the address and the pin under its connection key (`veyltrace.connection`) in
+the webview's storage, on that phone only. The token depends on the platform:
+
+- **Android: the app's vault** (`veyltrace-vault`, #685 Phase 3, audit AND-16). `VaultPlugin.kt`
+  generates an AES-256-GCM key inside the Android Keystore under the alias `veyltrace-vault`. The
+  key is not exportable: the app can ask the Keystore to encrypt and decrypt with it, but neither
+  the app nor anyone else can read the key out, and it is never in a backup or a device-to-device
+  transfer. `TokenVault.kt` seals the token with it (a fresh 96-bit IV each time, associated data
+  that names the use) and writes only the IV and the ciphertext to the app's private
+  SharedPreferences file `veyltrace-vault` (`MODE_PRIVATE`). The console (`console/src/vault.ts`)
+  loads the token before its first render, waiting at most 3 s; if the vault fails or does not
+  answer, the app starts as not paired. A token that an older version left in the webview's
+  storage is moved into the vault once and then removed there. If the Keystore has lost or
+  invalidated the key (some phones do this when the lock screen changes), the vault forgets the
+  ciphertext and the key and the app asks to pair again.
+  - **Trade-off: no user authentication on the key.** The key works without a fingerprint or PIN
+    prompt, so the app can open its token at every start without asking, as it did before. The
+    price: anyone who can run code as the app on an unlocked phone (a rooted phone, or `adb
+    run-as` on a debuggable build) can still have the Keystore decrypt the token. Requiring
+    authentication would prompt at every launch, and a key bound to a recent unlock would fail
+    after the time limit.
+  - **Still outside the vault:** with Phone alerts on, the shell keeps the watch setting with its
+    token in the app's private `watch.json`, because the Rust watcher reconnects on its own after
+    a restart and with the screen off. App-private, never in a cloud backup (`allowBackup="false"`),
+    but not sealed. Follow-up: let the watcher take the token from the vault.
+- **iOS: still the webview's storage.** A Keychain plugin needs Swift code in a plugin crate of its
+  own (`gen/apple` is generated in CI and not committed), which cannot be built or tested here.
+  Follow-up ([threat model §6](../../docs/security/threat-model.md#6-remaining-risks), item 1).
+- **Browser and desktop app:** the browser's or webview's `localStorage`, as before.
+
+On every platform the Connection screen shows a saved token as "Token saved · Replace", never in
+a field, so the token is not in the page or its accessibility tree once saved (audit AND-16).
 
 ### Which web content is bundled
 
@@ -339,7 +376,7 @@ run on either), and the Rust targets `aarch64-linux-android` (phones) and `x86_6
 cd apps/veyltrace
 export ANDROID_HOME=~/Android/Sdk NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 JAVA_HOME=<jdk 21>
 pnpm android                        # debug APK, arm64
-pnpm android --release              # unsigned release APK, arm64
+pnpm android --release              # release APK, arm64: signed with the upload key if one is set (see Signing), else unsigned
 pnpm android --target aarch64,x86_64
 adb install -r src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk
 ```
@@ -368,15 +405,28 @@ with git afterwards and redo any that were lost:
 - `app/src/main/java/dev/veyltrace/console/`: `WatchPlugin.kt` and `WatchService.kt` (alerts),
   `ScannerPlugin.kt` (the QR scanner) and `ScanGate.kt` (which scan is current: a scan cancelled
   or replaced before CameraX is ready never binds the camera, and its late frame never answers a
-  newer scan), all #685.
-- `app/src/androidTest/java/dev/veyltrace/console/`: `ScannerDecodeTest.kt` (the decoder) and
-  `ScanGateTest.kt` (the scanner's races, through `ScanGate`), run with `./gradlew connectedArm64DebugAndroidTest` from
-  `gen/android`, with a phone on adb.
-- `app/build.gradle.kts`: Java 17, optional release signing, the scanner's dependencies
-  (zxing-cpp 3.0.2, CameraX 1.5.2), the test runner and the test-only Java ZXing.
+  newer scan), all #685; `VaultPlugin.kt` (the token vault's `load`, `save`, `clear`, its
+  Keystore key and its SharedPreferences file) and `TokenVault.kt` (the sealing, free of Android
+  types so a JVM test drives it), #685 Phase 3.
+- `app/src/androidTest/java/dev/veyltrace/console/`: `ScannerDecodeTest.kt` (the decoder),
+  `ScanGateTest.kt` (the scanner's races, through `ScanGate`) and `TokenVaultKeystoreTest.kt` (the
+  vault against the real Keystore, under its own alias and file), run with
+  `./gradlew connectedArm64DebugAndroidTest` from `gen/android`, with a phone on adb. This
+  installs the debug app over the one on the phone; to keep a phone's install, run them on an
+  emulator instead (`assembleX86_64DebugAndroidTest`, then `adb -s <emulator> install` both APKs
+  and `am instrument -w dev.veyltrace.console.test/androidx.test.runner.AndroidJUnitRunner`).
+  `TokenVaultKeystoreTest` passed 4 of 4 that way on an API 36.1 emulator (5 Dec 2026).
+- `app/src/test/java/dev/veyltrace/console/TokenVaultTest.kt`: the vault's sealing and failure
+  paths on the JVM (`./gradlew testArm64DebugUnitTest` from `gen/android`, no phone needed).
+- `app/build.gradle.kts`: Java 17, release signing from the environment or
+  `keystore.properties` ([Signing](#signing)), the scanner's dependencies (zxing-cpp 3.0.2,
+  CameraX 1.5.2), the test runner and the test-only Java ZXing.
+- `keystore.properties.example` (placeholders only) and the `.gitignore` entries for
+  `keystore.properties`, `*.jks` and `*.keystore`.
 
-`src-tauri/build.rs` gives the scanner plugin's four commands their permissions, and
-`src/mobile.rs` registers it; those live outside `gen/` and survive a regeneration.
+`src-tauri/build.rs` gives the scanner plugin's four commands and the vault plugin's three their
+permissions, and `src/mobile.rs` registers both; those live outside `gen/` and survive a
+regeneration.
 
 zxing-cpp is pinned at 3.0.2 (17 Feb 2026), a patch release of 3.0.0 with the same needs:
 `kotlin-stdlib` 2.2.21 and `camera-core` 1.5.2, which match the app's Kotlin Gradle plugin 2.2.10
@@ -406,19 +456,8 @@ The APK does not carry these licence texts yet, nor the Rust crates' notices: a 
 
 #### Signing the Android release
 
-The release APK is unsigned and does not install. To sign it, create an upload keystore outside the
-repository and describe it in `src-tauri/gen/android/keystore.properties`:
-
-```properties
-storeFile=/absolute/path/to/veyltrace-upload.jks
-storePassword=...
-keyAlias=upload
-keyPassword=...
-```
-
-`app/build.gradle.kts` signs the release build when that file exists. The file and any `*.jks` or
-`*.keystore` are gitignored (AGENTS Never 6). Keep the keystore safe: an update must be signed
-with the same key.
+See [Signing](#signing): the release APK is signed with the upload key when one is set, and
+unsigned (it does not install) otherwise.
 
 ### iOS
 
@@ -435,6 +474,81 @@ pnpm tauri ios build --no-sign --target aarch64-sim   # unsigned simulator .app,
 Installing on a device needs an Apple team. TestFlight and the App Store need the paid Apple
 Developer Program and App Review. The iOS project has not been built yet. To install a build,
 sign it in Xcode (Organizer).
+
+## Signing
+
+### Android release APK (upload key)
+
+`src-tauri/gen/android/app/build.gradle.kts` signs the release build with an upload keystore
+(#685 Phase 3). It takes each setting from the environment first, then from
+`src-tauri/gen/android/keystore.properties`:
+
+| Environment variable | `keystore.properties` | What |
+|---|---|---|
+| `VEYLTRACE_ANDROID_KEYSTORE` | `storeFile` | path of the keystore (`.jks` or PKCS12); relative paths are relative to `gen/android` |
+| `VEYLTRACE_ANDROID_KEYSTORE_PASSWORD` | `storePassword` | the store password |
+| `VEYLTRACE_ANDROID_KEY_ALIAS` | `keyAlias` | the key's alias |
+| `VEYLTRACE_ANDROID_KEY_PASSWORD` (optional) | `keyPassword` (optional) | the key's password; the store password when unset |
+
+With none of the first three set, the release APK is built unsigned, as before, and does not
+install. With only some of them, Gradle stops and names the missing ones (never their values). A
+trailing newline, as in a password file, is dropped. `keystore.properties.example` shows the file's
+shape with placeholders. `keystore.properties`, `*.jks` and `*.keystore` are git-ignored
+(`gen/android/.gitignore`, AGENTS Never 6); keep the keystore and its password outside the
+repository. On Windows, with the password in a file, set the variables in the same PowerShell
+session as the build, so the password never appears on screen or in the shell history:
+
+```powershell
+$env:VEYLTRACE_ANDROID_KEYSTORE = "C:\path\to\veyltrace-upload.jks"
+$env:VEYLTRACE_ANDROID_KEYSTORE_PASSWORD = Get-Content -Raw C:\path\to\veyltrace-upload.password
+$env:VEYLTRACE_ANDROID_KEY_ALIAS = "veyltrace-upload"
+pnpm -C apps/veyltrace android --release
+```
+
+`pnpm android` says before the build where the signing comes from (the environment,
+`keystore.properties`, or none) and after it whether each APK is signed, without printing a path,
+alias or password. Gradle's configuration cache (`gen/android/.gradle/`, git-ignored) stores the
+values it read, encrypted. Check a signed APK and compare its certificate with the project's:
+
+```sh
+apksigner verify --print-certs src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk
+```
+
+The project's upload certificate (public, safe to publish, so anyone can check an APK):
+`SHA-256 94:C7:3E:5C:9F:E8:D6:59:66:9F:1E:EC:5E:C9:07:13:D6:AD:50:FE:B8:33:0B:3B:BB:83:B9:78:70:A2:DD:5C`.
+
+> **Back up the upload keystore and its password now, in two places you control** (for example an
+> encrypted USB stick and a password manager's file vault). Android installs an update only if it is
+> signed with the same key as the installed app. If the key is lost, every sideloaded user must
+> uninstall the app (losing its data, including the pairing) and install the new build. On Google
+> Play, Play App Signing keeps the app's own signing key, and an upload key can be reset through
+> Play support (it takes days); outside Play there is no such reset. A leaked key lets someone else
+> publish an "update" that phones accept: rotate it (APK Signature Scheme v3 key rotation, or a
+> Play upload-key reset) and tell users.
+
+The debug APK is signed with the Android SDK's debug key (`~/.android/debug.keystore`) as before;
+it is not the upload key, and a debug build cannot update a release install or the other way round.
+
+### Apple and Windows (not set up)
+
+Code-signing certificates for macOS, iOS and Windows are paid and are not part of this project yet;
+the installers and the iOS archive are unsigned (see [Building](#building) and
+[Building in CI](#building-in-ci)). Where they plug in, when the lead adds them:
+
+- **macOS** (Developer ID Application certificate, then notarization): Tauri's
+  `bundle.macOS.signingIdentity` in `src-tauri/tauri.macos.conf.json`, or `APPLE_SIGNING_IDENTITY`;
+  in CI the certificate comes in as `APPLE_CERTIFICATE` (base64 `.p12`) and
+  `APPLE_CERTIFICATE_PASSWORD`, and notarization takes `APPLE_ID`, `APPLE_PASSWORD` (an app-specific
+  password) and `APPLE_TEAM_ID`, or an App Store Connect API key. `.github/workflows/apps.yml` would
+  read them as secrets.
+- **iOS**: an Apple development team (`bundle.iOS.developmentTeam` or `APPLE_DEVELOPMENT_TEAM`);
+  CI then drops `--no-sign` from `tauri ios build`.
+- **Windows** (Authenticode): `bundle.windows.certificateThumbprint`, `digestAlgorithm` and
+  `timestampUrl` in `src-tauri/tauri.windows.conf.json` for a certificate in the Windows store, or
+  `bundle.windows.signCommand` for a cloud signing service.
+
+The desktop app's update signing key (Tauri updater, ADR 20261205-ak-first-run-help-import-updates,
+decision 1) is a separate key and is not a code-signing certificate.
 
 ## Building in CI
 
@@ -495,5 +609,14 @@ Android arm64, version 1.0.0 (measured 2026-11-29 on Windows, Tauri CLI 2.12.6, 
 | Release APK (unsigned; LTO, `opt-level = "s"`, stripped) | 6.1 MiB, Rust library 4.7 MB (commit 7bfb7d4c; not rebuilt at caf0727d) |
 | Debug APK | 128.9 MiB (135,130,301 bytes; unstripped Rust library with debug info, 127.9 MB) |
 | Cold start to the first screen (Moto G35, Android 15, debug APK) | 0.9 s (`am start -W`); earlier build: 0.6 to 0.9 s over three starts |
+
+Android arm64, version 1.0.1 plus #685 Phases 2 and 3 (scanner, alerts, token vault), measured
+2026-12-05 on Windows from branch `reason/685-phase3-d2-android`:
+
+| Item | Size |
+|---|---|
+| Release APK, signed with the upload key (APK Signature Scheme v2; certificate SHA-256 `94:C7:…:DD:5C`, see [Signing](#signing)) | 9.4 MiB (9,828,444 bytes) |
+| Debug APK | 162.9 MiB (170,829,675 bytes) |
+| Permissions (`aapt2 dump permissions`, both APKs) | the eight in [Network policy](#network-policy), none added by the vault |
 
 macOS and iOS sizes are not measured yet.

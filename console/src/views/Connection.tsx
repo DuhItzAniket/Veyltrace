@@ -47,6 +47,7 @@ import {
   parsePairing,
 } from "../connection";
 import { cancelScan, requestCameraPermission, scanQr } from "../scanner";
+import { vaultActive } from "../vault";
 import { healthNote } from "./Health";
 import { PhoneAlerts } from "./PhoneAlerts";
 import { type ScanSession, startScanSession } from "./scanSession";
@@ -273,6 +274,14 @@ export function Connection() {
   const [origin, setOrigin] = useState(saved.origin);
   // Never shown again after a save: the field starts empty, and an empty field keeps the saved token.
   const [token, setToken] = useState("");
+  // A saved token is shown as "Token saved · Replace", not as an input: no field holds it, so nothing
+  // in the page or its accessibility tree does (audit AND-16). Replace opens an empty field.
+  const [replacing, setReplacing] = useState(false);
+  const tokenHidden = saved.token !== "" && !replacing && token === "";
+  const tokenInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (replacing) tokenInput.current?.focus();
+  }, [replacing]);
   const [pin, setPin] = useState({ origin: saved.origin, pin: saved.pin });
   const [show, setShow] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
@@ -550,6 +559,11 @@ export function Connection() {
   const target = gatewayOrigin(candidate());
   const pinned = candidate().pin;
   const plainRefused = !invalid && plainWithToken(candidate());
+  const tokenHelp = `Pairing fills this in. Needed when the gateway requires one (any non-loopback gateway). Sent as an Authorization header, never in a URL. ${
+    vaultActive()
+      ? "Kept on this phone only, encrypted with a key that never leaves the phone's Android Keystore"
+      : "Kept in this browser's storage on this device only"
+  }, and not shown again once saved.`;
   const pairBusy = pairState.kind === "busy";
   return (
     <section aria-labelledby="connection-heading">
@@ -789,41 +803,59 @@ export function Connection() {
             </div>
             <details className="disclosure advanced" open={advancedOpen}>
               <summary>Advanced: access token</summary>
-              <div className="field">
-                <label htmlFor="token">Access token</label>
-                <div className="token-row">
-                  <input
-                    id="token"
-                    type={show ? "text" : "password"}
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder={
-                      saved.token === "" ? "Filled in by pairing" : "Saved; type a new one to replace it"
-                    }
-                    value={token}
-                    aria-describedby="token-help"
-                    onChange={(e) => {
-                      setToken(e.target.value);
-                      setResult(null);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    aria-pressed={show}
-                    onClick={() => {
-                      setShow(!show);
-                    }}
-                  >
-                    {show ? "Hide" : "Show"}
-                  </button>
+              {tokenHidden ? (
+                <div className="field">
+                  <span>Access token</span>
+                  <div className="inline-field">
+                    <span>Token saved</span>
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-label="Replace token"
+                      aria-describedby="token-help"
+                      onClick={() => {
+                        setReplacing(true);
+                      }}
+                    >
+                      Replace
+                    </button>
+                  </div>
+                  <small id="token-help">{tokenHelp}</small>
                 </div>
-                <small id="token-help">
-                  Pairing fills this in. Needed when the gateway requires one (any non-loopback gateway). Sent
-                  as an Authorization header, never in a URL. Kept in this browser&apos;s storage on this
-                  device only, and not shown again once saved.
-                </small>
-              </div>
+              ) : (
+                <div className="field">
+                  <label htmlFor="token">Access token</label>
+                  <div className="token-row">
+                    <input
+                      ref={tokenInput}
+                      id="token"
+                      type={show ? "text" : "password"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={
+                        saved.token === "" ? "Filled in by pairing" : "Saved; type a new one to replace it"
+                      }
+                      value={token}
+                      aria-describedby="token-help"
+                      onChange={(e) => {
+                        setToken(e.target.value);
+                        setResult(null);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-pressed={show}
+                      onClick={() => {
+                        setShow(!show);
+                      }}
+                    >
+                      {show ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  <small id="token-help">{tokenHelp}</small>
+                </div>
+              )}
             </details>
             <div aria-live="polite">
               {result?.kind === "ok" && (

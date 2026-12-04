@@ -126,7 +126,7 @@ Tailscale fits b and c without changes: the phone uses the tailnet address of th
   - The APK ships third-party libraries (zxing-cpp, CameraX with libyuv, AndroidX, Material Components, Kotlin) without their licence texts yet ([NOTICE](../../NOTICE) §4).
   - Rate-limit buckets are per process and lost on restart.
   - A browser on another machine (mode c) shows a certificate warning; the person compares the fingerprint the browser shows with the one `pair` prints.
-- **Follow-ups:** keep the device token in the Android Keystore instead of webview storage (audit AND-16, Phase 3); ship the Android libraries' and the Rust crates' licence texts in the APK (for example `assets/THIRD_PARTY_NOTICES.txt`); iOS background alerts would need APNs (out of scope); per-device rate limits if multi-user ever happens (02 §11 still excludes it).
+- **Follow-ups:** keep the device token in the Android Keystore instead of webview storage (audit AND-16, Phase 3; done in Phase 3 for the console's token on Android, ADR 20261205-ak-first-run-help-import-updates, decision 2; iOS and the watcher's `watch.json` remain); ship the Android libraries' and the Rust crates' licence texts in the APK (for example `assets/THIRD_PARTY_NOTICES.txt`); iOS background alerts would need APNs (out of scope); per-device rate limits if multi-user ever happens (02 §11 still excludes it).
 
 ## Dependencies
 

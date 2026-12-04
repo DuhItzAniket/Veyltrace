@@ -13,6 +13,11 @@ fn main() {
         "check_permissions",
         "request_permissions",
     ]);
-    tauri_build::try_build(tauri_build::Attributes::new().plugin("veyltrace-scanner", scanner))
-        .expect("tauri build");
+    // The Android token vault (`VaultPlugin.kt`, #685 Phase 3): the console loads, saves and clears
+    // the device token there instead of in webview storage. Kotlin only, like the scanner.
+    let vault = tauri_build::InlinedPlugin::new().commands(&["load", "save", "clear"]);
+    tauri_build::try_build(
+        tauri_build::Attributes::new().plugin("veyltrace-scanner", scanner).plugin("veyltrace-vault", vault),
+    )
+    .expect("tauri build");
 }
