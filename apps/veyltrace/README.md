@@ -208,7 +208,7 @@ uv run --no-project python apps/veyltrace/scripts/rust_notices.py --check    # w
 
 The generator (`scripts/rust_notices.py`, standard library only) reads `cargo metadata --locked
 --filter-platform <triple>` and the crates' sources in the cargo registry. The file records the
-SHA-256 of `Cargo.lock`: `--check`, and `pnpm test` (`scripts/rust_notices.test.mjs`), fail when the
+SHA-256 of `Cargo.lock` with the app's own version left out (so a release's version bump keeps it valid): `--check` (also run by CI's `docs` job), and `pnpm test` (`scripts/rust_notices.test.mjs`), fail when the
 lock changed without a regeneration, with no cargo needed; `--check --full` regenerates in memory
 and compares the bytes. Its tests: `uv run pytest apps/veyltrace/scripts/test_rust_notices.py`.
 

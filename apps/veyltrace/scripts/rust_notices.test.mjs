@@ -12,10 +12,13 @@ const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("THIRD_PARTY_RUST.txt names the current Cargo.lock", () => {
   const lock = readFileSync(join(APP, "src-tauri", "Cargo.lock"));
-  // As rust_notices.py: CRLF read as LF, so a Windows checkout hashes like Linux.
-  const digest = createHash("sha256")
-    .update(Buffer.from(lock.toString("latin1").replaceAll("\r\n", "\n"), "latin1"))
-    .digest("hex");
+  // As rust_notices.py: CRLF read as LF, so a Windows checkout hashes like Linux, and the app's own
+  // version left out, so a release's version bump keeps the notices valid (#685 review).
+  const text = lock
+    .toString("latin1")
+    .replaceAll("\r\n", "\n")
+    .replace(/(\[\[package\]\]\nname = "veyltrace-app"\nversion = )"[^"\n]*"/, '$1"*"');
+  const digest = createHash("sha256").update(Buffer.from(text, "latin1")).digest("hex");
   const notices = readFileSync(join(APP, "THIRD_PARTY_RUST.txt"), "utf8");
   const line = notices.split(/\r?\n/, 20).find((l) => l.startsWith("Cargo.lock sha256: "));
   assert.ok(line, "no Cargo.lock line in THIRD_PARTY_RUST.txt");
