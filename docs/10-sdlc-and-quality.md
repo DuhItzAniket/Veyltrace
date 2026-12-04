@@ -1,6 +1,6 @@
 # 10 · SDLC and quality
 
-> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-11-29
+> **Status:** v1.0 · **Owner:** lead · **Last updated:** 2026-12-04
 > Goal: one way of moving work from an idea to a release, with quality gates a machine can check. Lanes, branching and PR rules are in [08](08-collaboration-and-git.md); tasks and dates in [07](07-roadmap.md); agent setup in [09](09-ai-agent-playbook.md). Where this doc and [02](02-architecture.md) disagree, 02 wins.
 > GitHub Free is enough for a team of three: issue forms, labels, milestones, one Projects board, a PR template with the Definition of Done, required CI checks, SemVer tags and towncrier release notes ([multi_agent_dev_and_sdlc §Q4][q4]).
 
@@ -203,6 +203,7 @@ Breaking changes before 1.0 are allowed but are named in the release notes under
 Weekly tags at the Sunday review; the full process (DOI, citation) at `v1.0.0` (L-05). Only the lead tags.
 
 1. **Freeze.** All PRs for the milestone merged or moved; `main` green; the Wednesday integration check done; milestone exit criteria checked.
+   - **Desktop apps**, for a release that ships them. No CI job builds or tests the Windows or Linux shell (Actions builds only the Mac and iOS apps, the user's decision in [apps/veyltrace/README.md](../apps/veyltrace/README.md#building-in-ci)), and the shell's tests catch the v1.0.0 engine-lifetime bug only on Linux. So on Linux (WSL2 works), at the release commit: `cargo clippy --all-targets -- -D warnings` and `cargo test` in `apps/veyltrace/src-tauri`, then `smoke_app.py` against the .deb and the AppImage built from that commit ([Checking a bundle](../apps/veyltrace/README.md#checking-a-bundle)); on Windows, the same cargo checks. v1.0.0 shipped a Linux app that lost its engine a second after it was ready, because nothing ran the shell on Linux (#685).
 2. **Release PR** on branch `lead/<issue>-release-v0.N.0`, title `chore(release): v0.N.0`:
 
    ```bash
