@@ -17,6 +17,7 @@ from veyltrace_contracts.models import (
     GraphNodesRow,
     GraphPathsRow,
     Sources,
+    Status,
     System,
 )
 from veyltrace_core.ids import AIMode
@@ -51,6 +52,9 @@ __all__ = [
     "ReplayReport",
     "RunRequest",
     "RunStatus",
+    "SearchCase",
+    "SearchResults",
+    "SearchRun",
 ]
 
 
@@ -162,6 +166,51 @@ class CasePage(_Envelope):
     total: int
     limit: int
     offset: int
+
+
+class SearchCase(_Envelope):
+    """One case `GET /search` found (06 §3.2): what the case list shows of it."""
+
+    case_id: str
+    dataset: str
+    #: From the newest finished run's case manifest, as in `case_summary`; null before a run.
+    system: System | None
+    #: How many finished runs the case has.
+    runs: int
+    #: The case's place in its dataset's case list (`GET /cases`, sorted by case id, from 0), so a
+    #: client can open the page that holds it.
+    index: int
+
+
+class SearchRun(_Envelope):
+    """One run `GET /search` found (06 §3.2): its job state and, once done, verdict values read
+    from its own `verdict.json` (never computed by the gateway)."""
+
+    run_id: str
+    dataset: str
+    case_id: str
+    ai_mode: AIMode
+    state: Literal["queued", "running", "done", "failed"]
+    #: `verdict.status`; null until the run is done.
+    status: Status | None
+    #: `verdict.root.service`: the root cause, or the leading candidate of an INCONCLUSIVE
+    #: verdict; null when the verdict names none or the run is not done.
+    root_service: str | None
+    #: UTC `YYYY-MM-DDThh:mm:ssZ` when the run's receipt was written (its file time, display
+    #: only); null until the run is done.
+    finished_at: str | None
+
+
+class SearchResults(_Envelope):
+    """`GET /search`: the best `limit` cases and runs for `query`, each list in a fixed order
+    (best match first, then by id), with how many matched in all."""
+
+    query: str
+    limit: int
+    cases: list[SearchCase]
+    runs: list[SearchRun]
+    cases_total: int
+    runs_total: int
 
 
 class RunRequest(_Envelope):
