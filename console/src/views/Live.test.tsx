@@ -266,6 +266,40 @@ describe("live view, receiver on", () => {
       );
     });
   });
+
+  it("says the AI record run will fail only when the gateway says live diagnoses need the model", async () => {
+    // v1.0.1 final review: a gateway degraded by jobs.default_ai_mode: record, with live.ai_modes
+    // [off], queues no record run, yet the panel said that run would fail.
+    const down = (reason: string) => ({
+      ...liveHealth,
+      status: "degraded",
+      reason,
+      ai: { ...liveHealth.ai, reachable: false },
+    });
+    const sure =
+      "The AI model does not answer, so the AI record run this queues will fail; the AI off run still works.";
+    const maybe =
+      "The AI model does not answer. If live.ai_modes includes record, the AI record run this queues will fail; the AI off run still works.";
+    stubLive({
+      "/health": down(
+        "Live diagnoses include an AI run (live.ai_modes: record), but its model runtime (ollama) does not answer; AI-off runs and replays still work.",
+      ),
+    });
+    renderAt("/live");
+    fireEvent.click(await screen.findByRole("button", { name: "Diagnose now…" }));
+    expect(screen.getByText(sure)).toBeTruthy();
+    cleanup();
+
+    stubLive({
+      "/health": down(
+        "AI is on by default (jobs.default_ai_mode: record), but its model runtime (ollama) does not answer; AI-off runs and replays still work.",
+      ),
+    });
+    renderAt("/live");
+    fireEvent.click(await screen.findByRole("button", { name: "Diagnose now…" }));
+    expect(screen.getByText(maybe)).toBeTruthy();
+    expect(screen.queryByText(sure)).toBeNull();
+  });
 });
 
 describe("live helpers", () => {

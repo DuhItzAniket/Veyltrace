@@ -632,6 +632,9 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
 // The baseline a snapshot reaches back by default (a priori: live.snapshot_before_min's default; the
 // console cannot read the gateway's value, so the text says "by default").
 const BASELINE_MIN = 20;
+// How the gateway's `reason` begins when live diagnoses are what needs the model (`_reason` in its
+// app.py, v1.0.1 on): only then does a diagnosis surely queue an AI record run.
+const LIVE_RECORD_REASON = "Live diagnoses include an AI run";
 
 /** Minutes of data time the buffer holds, or null before the first batch. */
 export function bufferMinutes(status: LiveStatus): number | null {
@@ -687,9 +690,13 @@ function DiagnosePanel(props: {
   const run = diagnose.data;
   const advice = bufferAdvice(status);
   const empty = advice?.empty === true;
-  // The gateway is degraded exactly when what it is set to do needs the model (06 §3.2): with live on
-  // and the model down, that is the AI record run a diagnosis queues.
+  // The gateway is degraded exactly when what it is set to do needs the model (06 §3.2): new runs in
+  // AI record by default (jobs.default_ai_mode), or live diagnoses that queue an AI record run
+  // (live.ai_modes). The console cannot read live.ai_modes; the gateway's `reason` names the live case
+  // when the default mode is not record. Otherwise the panel says it only as a condition (v1.0.1
+  // final review: a default of record with live.ai_modes [off] queues no record run at all).
   const aiDown = health?.ai.reachable === false && health.status === "degraded";
+  const liveRecord = aiDown && (health.reason ?? "").startsWith(LIVE_RECORD_REASON);
   return (
     <section aria-labelledby="diagnose-heading" className="card confirm">
       <h3 id="diagnose-heading">{run === undefined ? "Diagnose now?" : "Diagnosis queued"}</h3>
@@ -714,8 +721,9 @@ function DiagnosePanel(props: {
             ))}
           {aiDown && (
             <p className="muted">
-              The AI model does not answer, so the AI record run this queues will fail; the AI off run still
-              works.
+              {liveRecord
+                ? "The AI model does not answer, so the AI record run this queues will fail; the AI off run still works."
+                : "The AI model does not answer. If live.ai_modes includes record, the AI record run this queues will fail; the AI off run still works."}
             </p>
           )}
           <div className="field field-inline">
