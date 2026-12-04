@@ -1,0 +1,33 @@
+# Veyltrace gateway, server setup (mode c, #685). See README.md in this directory.
+#
+#   VEYLTRACE_CODE_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/docker/compose.yaml up -d --build
+#
+# Never forward port 8443 to the internet: reach it over the LAN, a VPN or a tailnet only.
+name: veyltrace
+
+services:
+  veyltrace:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        # The commit the image is built from (a clean tree); "unknown" makes every run dirty.
+        VEYLTRACE_CODE_COMMIT: ${VEYLTRACE_CODE_COMMIT:-unknown}
+    image: veyltrace:1.0.1
+    container_name: veyltrace
+    restart: unless-stopped
+    ports:
+      # HTTPS only; to limit it to one interface, write "<LAN address>:8443:8443".
+      - "8443:8443"
+    volumes:
+      # Datasets, runs, the TLS certificate and key, paired devices and the audit log.
+      - veyltrace-data:/data
+      # The pairing URL other devices use (gateway.yaml api.public_url) has no environment
+      # override: copy the repository's config/ next to this file, set api.public_url in
+      # config/gateway.yaml, and uncomment this line (README.md, "Pairing URL").
+      # - ./config:/opt/veyltrace/config:ro
+    # The gateway itself reads no other environment; VEYLTRACE_DATA, VEYLTRACE_CONFIG_DIR, the
+    # commit stamp and the BLAS thread pins are set in the image.
+
+volumes:
+  veyltrace-data:

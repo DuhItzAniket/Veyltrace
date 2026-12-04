@@ -11,8 +11,11 @@ used or has expired, so the long-lived device token never appears on a screen or
   holding its expiry and scope, never the code. So `python -m veyltrace_gateway pair` (another
   process) can create a code that a running gateway accepts. Claiming deletes the file: when two
   claims race, exactly one `unlink` succeeds.
-- After `security.pairing_max_failures` wrong codes, every pending code is cancelled: someone may be
-  guessing. The per-address rate limit (`guard.py`) bounds the guessing speed before that.
+- After `security.pairing_max_failures` wrong codes within `security.pairing_ttl_s` (the lifetime of
+  a code), every pending code is cancelled: someone may be guessing. Older failures no longer count,
+  so a few typos over months never add up. A flood of wrong codes can cancel a pending code on
+  purpose; the person then makes a new one. The per-address rate limit (`guard.py`) bounds the
+  guessing speed before that.
 
 A store with no root keeps codes in memory (tests and the in-process API without a data root).
 """
@@ -84,7 +87,7 @@ class PairingCodes:
         self._dir = None if root is None else root / "pairing"
         self._ttl, self._max_failures, self._clock = ttl_s, max_failures, clock
         self._memory: dict[str, tuple[float, Scope]] = {}
-        self._failures = 0
+        self._failures: list[float] = []
         self._lock = threading.Lock()
 
     def now(self) -> float:
@@ -117,9 +120,9 @@ class PairingCodes:
             now = self._clock()
             if entry is not None and entry[0] > now:
                 return ClaimResult("ok", entry[1])
-            self._failures += 1
-            if self._failures >= self._max_failures:
-                self._failures = 0
+            self._failures = [t for t in self._failures if t > now - self._ttl] + [now]
+            if len(self._failures) >= self._max_failures:
+                self._failures = []
                 self._cancel_all()
                 return ClaimResult("cancelled")
             return ClaimResult("refused")

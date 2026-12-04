@@ -331,6 +331,8 @@ When it fires:
 3. It writes a snapshot of [breach − 20 min, breach + 2 min].
 4. It queues the runs, one per `live.ai_modes`, AI off first.
 
+To get the alert, and the finished run, as a notification on your phone, see [Connect phones and other devices](connect-devices.md#9-phone-alerts).
+
 The next alert can fire 15 minutes later at the earliest (`watcher.cooldown_s`). Until then, the watcher skips the data that could not start a new alert, so `watcher.checks` stops growing for about 9.5 minutes after an alert (`cooldown_s` minus the 5.5 minutes it needs to judge a bucket), while `watcher.state` says `watching`. That is expected, not a hang.
 
 The watcher sees only the entry services. A failure on a path that carries a small share of the entry traffic may not move them. In the trial, a checkout path that failed every request moved the entry error rate by about 2%, and the watcher stayed silent.

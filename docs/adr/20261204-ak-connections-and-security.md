@@ -60,6 +60,8 @@ Tailscale fits b and c without changes: the phone uses the tailnet address of th
 - EC P-256 key and a self-signed X.509 certificate made with `cryptography`, valid 5 years (a priori; pinning ignores expiry), SANs for `localhost`, `127.0.0.1`, the host name and the LAN address. Written to `${VEYLTRACE_DATA}/gateway/tls/{cert.pem,key.pem}`, key owner-only, never in the repo or `runs/`.
 - The **fingerprint** is the SHA-256 of the certificate's DER bytes, 64 lower-case hex digits in the QR code, shown to people as 16 groups of 4.
 - Replacing the files changes the fingerprint; every device must pair again. That is the rotation procedure.
+- A certificate set with `api.tls_cert` on a LAN listener is pinned the same way, so renewing it (for example every 90 days) means pairing again. For a publicly trusted certificate that renews, keep the gateway on loopback behind `tailscale serve` or a proxy and set `api.public_url`: then there is no LAN listener, no `fp`, and the phone checks the CA chain.
+- `api.public_url` with a LAN listener must reach *that* listener (a Docker port mapping, a NAT rule), because the QR code pins the LAN listener's certificate.
 
 ### Devices and tokens (`veyltrace_gateway.devices`)
 
@@ -74,7 +76,7 @@ Tailscale fits b and c without changes: the phone uses the tailnet address of th
 
 1. An admin asks for a code: `POST /api/v1/pairing` (console Devices view or the desktop app's pairing window), or `python -m veyltrace_gateway pair` (CLI; Docker: `docker exec`). Code: 10 Crockford base32 characters (50 bits), shown as `XXXXX-XXXXX`, valid `security.pairing_ttl_s` (300 s, a priori: time to pick up a phone), single use. Stored as one file per code, `gateway/pairing/<sha256>.json` with its expiry and scope; the claim deletes the file, so exactly one claimant can win.
 2. The QR code holds `{"code","fp","url","veyltrace_pair":2}` (compact JSON, sorted keys; `fp` absent when the URL is plain loopback HTTP or uses a public CA). Never the token.
-3. The phone claims: `POST /api/v1/pairing/claim {code, name}` (no token needed, rate limited) answers `{token, device}` with `Cache-Control: no-store`. A wrong, expired or reused code is 401 `pairing_refused`, the same answer for all three. After `security.pairing_max_failures` (20) wrong codes all pending codes are cancelled.
+3. The phone claims: `POST /api/v1/pairing/claim {code, name}` (no token needed, rate limited) answers `{token, device}` with `Cache-Control: no-store`. A wrong, expired or reused code is 401 `pairing_refused`, the same answer for all three. After `security.pairing_max_failures` (20) wrong codes within one code lifetime all pending codes are cancelled (older failures stop counting).
 4. **Manual fallback:** type the URL and the code. The phone then fetches the certificate itself and shows its fingerprint in groups for the person to compare with the one on the computer, and pins it only after they confirm.
 5. v1 payloads (`{"token","url","veyltrace_pair":1}`) are still accepted by the console for gateways that have not been upgraded.
 
@@ -92,7 +94,7 @@ Tailscale fits b and c without changes: the phone uses the tailnet address of th
 
 ### Audit log (`veyltrace_gateway.audit`)
 
-`${VEYLTRACE_DATA}/gateway/audit.log`: JSON lines, opened for append only, rotated to `audit.1.log` at `security.audit_max_mb`. Events: `pairing_code_created`, `pairing_claimed`, `pairing_refused`, `pairing_cancelled`, `device_revoked`, `auth_failed`, `rate_limited`, `cross_site_refused`, `diagnose_requested` (POST runs, live diagnose, live snapshot, replay). Fields: time (UTC), event, client address, listener, device id and name, route, outcome. Never a token, code, fingerprint-less secret or request body. Each line carries `prev`, the SHA-256 of the previous line, so a removed or edited line shows (`python -m veyltrace_gateway audit verify`). It lives under `gateway/`, never under `runs/`, so no receipt or replay reads it.
+`${VEYLTRACE_DATA}/gateway/audit.log`: JSON lines, opened for append only, rotated to `audit.1.log` at `security.audit_max_mb`. Events: `pairing_code_created`, `pairing_claimed`, `pairing_refused`, `pairing_cancelled`, `device_revoked`, `auth_failed`, `rate_limited` (once per lockout), `cross_site_refused`, `diagnose_requested` (POST runs, live diagnose, live snapshot, replay), `tls_certificate_created`. Fields: time (UTC), event, client address, listener, device id and name, route, outcome. Never a token, code, fingerprint-less secret or request body. Each line carries `prev`, the SHA-256 of the previous line, so a removed or edited line shows (`python -m veyltrace_gateway audit verify`). It lives under `gateway/`, never under `runs/`, so no receipt or replay reads it.
 
 ### Phone alerts (`apps/veyltrace/src-tauri/src/mobile/watch.rs`)
 

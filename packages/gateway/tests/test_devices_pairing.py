@@ -221,6 +221,18 @@ def test_too_many_wrong_codes_cancel_every_pending_code(tmp_path: Path) -> None:
     assert codes.pending() == 0 and codes.claim(good).outcome == "refused"
 
 
+def test_old_wrong_codes_stop_counting_after_a_code_lifetime(tmp_path: Path) -> None:
+    """Review of #685: the failure count never reset, so typos over months cancelled codes."""
+    clock = Clock()
+    codes = PairingCodes(tmp_path / "gateway", ttl_s=300, max_failures=3, clock=clock)
+    codes.claim("AAAAA-AAAAA")
+    codes.claim("AAAAA-AAAAB")
+    clock.now += 301
+    later, _ = codes.create()
+    assert codes.claim("AAAAA-AAAAC").outcome == "refused"  # only 1 failure in the window
+    assert codes.claim(later).outcome == "ok"
+
+
 # --- the pairing and device routes -------------------------------------------------------------
 
 
@@ -311,7 +323,7 @@ def test_claim_attempts_are_rate_limited_per_address(tmp_path: Path, data: Path)
 
 
 def test_failed_tokens_trip_a_per_address_lockout(tmp_path: Path, data: Path) -> None:
-    app, _ = _lan_app(tmp_path, data)
+    app, security = _lan_app(tmp_path, data)
     lan = ListenerTag(app, "lan")
     token, _ = _pair(app)
     burst = load_settings(CONFIG).security.auth_failure_limit.burst
@@ -319,6 +331,9 @@ def test_failed_tokens_trip_a_per_address_lockout(tmp_path: Path, data: Path) ->
         assert _request(lan, "/api/v1/datasets", [_bearer("guess")], client="10.0.0.9")[0] == 401
     assert _request(lan, "/api/v1/datasets", [_bearer("guess")], client="10.0.0.9")[0] == 429
     assert _request(lan, "/api/v1/datasets", [_bearer(token)], client="10.0.0.8")[0] == 200
+    log = security.audit.path.read_text(encoding="utf-8")
+    lockouts = [line for line in log.splitlines() if '"rate_limited"' in line and "auth_failures" in line]
+    assert len(lockouts) == 1  # one line per lockout, not one per refused request
 
 
 def test_state_changing_requests_are_rate_limited(tmp_path: Path, data: Path) -> None:

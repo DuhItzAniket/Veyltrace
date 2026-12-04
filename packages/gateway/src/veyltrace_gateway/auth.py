@@ -290,6 +290,11 @@ class TokenGuard:
                         "auth_failed", client=address, listener=listener, route=str(scope.get("path", "")),
                         reason="no_token" if presented is None else "unknown_token",
                     )  # fmt: skip
+                    if sec.limiter.check("auth_failures", address, limits.auth_failure_limit) is not None:
+                        # This failure emptied the bucket: one line per lockout, not per refused request.
+                        sec.audit.write(
+                            "rate_limited", client=address, listener=listener, reason="auth_failures"
+                        )
                     await send_error(
                         send, 401, "unauthorized", "missing, wrong or revoked device token (06 §3.6)",
                         [(b"www-authenticate", b'Bearer realm="veyltrace"')],

@@ -6,29 +6,35 @@ Veyltrace is a local, single-user tool. The engine, the gateway and the console 
 
 | Version | Supported |
 |---|---|
-| 1.0.x (the latest release) | yes |
+| 1.1.x (the latest release) | yes |
+| 1.0.x | until 1.1.0 is released |
 | anything older | no |
 
 Fixes go into the next release. There are no backports.
 
-## The token model
+## Devices and tokens
 
-- **One token per install, for one user.** `python -m veyltrace_gateway pair` mints a random token (`secrets.token_urlsafe(32)`) and prints it once, as text and as a QR code. The desktop app's Engine > Pair a phone… does the same.
-- **Only a hash is stored.** The gateway keeps the token's SHA-256 in `${VEYLTRACE_DATA}/gateway/token.sha256`, never in the repository or `runs/`, and compares hashes with `hmac.compare_digest`.
-- **Pairing rotates.** Each `pair` replaces the token, and every device paired before must pair again. To revoke all devices, pair once more and do not share the new token.
-- **Where the token goes.** Clients send it only in the `Authorization: Bearer` header. It never goes in a URL, and the gateway never logs it. The console keeps it in that device's browser or webview storage (localStorage).
-- **What it is not.** There are no accounts, roles or tenants. Anyone who holds the token has full access to the API: they can read every run and start runs and replays.
-- **Exempt routes.** `GET /api/v1/health` and the console's static files need no token, so a client can check a gateway before pairing. They hold no run data. Everything else, `/openapi.json` included, needs the token while auth is on.
+- **One token per device, for one user.** Each phone, browser or computer that connects from another device gets its own random token (`secrets.token_urlsafe(32)`) when it pairs. Revoking one device leaves every other device paired.
+- **Pairing uses a one-time code, never the token.** `python -m veyltrace_gateway pair`, the desktop app's Engine > Pair a phone… or the console's Devices page shows a code such as `ABCDE-FGHJK` and a QR code. The code works once and for 5 minutes (`security.pairing_ttl_s`). The device sends it to `POST /api/v1/pairing/claim` and receives its token in the answer, once. The token is never shown on a screen, printed or put in a QR code.
+- **What the QR code holds.** `{"code", "fp", "url", "veyltrace_pair": 2}`: the code, the SHA-256 fingerprint of the gateway's certificate, and the URL. Nothing in it stays useful after the code is used or expires.
+- **Only hashes are stored.** The gateway keeps each token's SHA-256 in `${VEYLTRACE_DATA}/gateway/devices/<device_id>.json` and each pending code's SHA-256 in `gateway/pairing/`. Never in the repository or `runs/`.
+- **Revoking.** The console's Devices page lists each device with its name and when it was last seen, with a Revoke button. On the gateway machine, `python -m veyltrace_gateway devices` lists them and `devices revoke <device_id>` revokes one. The token stops working on its next request, also in a gateway that is running.
+- **Scopes.** A `device` token may use every API route except pairing and device management. An `admin` token (`pair --admin`) may also pair and revoke. The local user on an open loopback listener is admin, as in v1.0.
+- **Where the token goes.** Clients send it only in the `Authorization: Bearer` header. It never goes in a URL or a cookie, and the gateway never logs it. The phone app and the console keep it in that device's webview or browser storage (localStorage). Moving it to the Android Keystore is planned.
+- **What it is not.** There are no accounts, roles or tenants. Every token can read every run and start runs and replays.
+- **Exempt routes.** `GET /api/v1/health`, `POST /api/v1/pairing/claim` (the code is the credential there) and the console's static files need no token. Everything else, `/openapi.json` included, needs the token while auth is on.
+- **Tokens from v1.0.** A token paired with v1.0 keeps working. It is listed in Devices as "Token paired before v1.1", as an admin device. Revoke it once every device has paired again.
 
 ## When the token is required
 
-| Setup | Token |
+| Listener | Token |
 |---|---|
-| Loopback bind (`127.0.0.1`, the default), no forwarded names | optional; turn it on with `api.auth_required: true` |
-| Loopback bind with a non-loopback name in `api.allowed_hosts` (`tailscale serve`, a reverse proxy on the same machine) | required |
-| Non-loopback bind (`--host 0.0.0.0 --allow-lan`) | required |
+| Loopback (`127.0.0.1`, plain HTTP; the default, and the desktop app's own window) | optional; turn it on with `api.auth_required: true` |
+| Loopback with a non-loopback name in `api.allowed_hosts` (`tailscale serve`, a reverse proxy on the same machine) | required |
+| The LAN listener (`--allow-lan --lan-port 8443`, or Engine > Listen on the local network) | always required |
+| A non-loopback main listener (`--host 0.0.0.0 --allow-lan`, the Docker server) | always required |
 
-When the token is required and no token is paired, the gateway refuses to start (exit 4). A non-loopback bind without `--allow-lan` is refused before any socket opens.
+A gateway that needs a token now starts even when no device is paired. Until one pairs, it refuses everything except `/api/v1/health` and the pairing claim. A non-loopback listener without `--allow-lan` is refused before any socket opens (exit 4).
 
 ## Loopback by default
 
@@ -42,14 +48,20 @@ When the token is required and no token is paired, the gateway refuses to start 
 
 ## Using the gateway from another device
 
-Over plain HTTP, anyone on the same network can read the token and the data. Choose one of these, best first:
+Plain HTTP binds loopback only. Every listener that other devices can reach speaks HTTPS.
 
-1. **Tailscale.** Keep the gateway on loopback, run `tailscale serve` to give it HTTPS on your MagicDNS name, and add that name to `api.allowed_hosts`. This turns the token on. Pair with `--url https://<name>.ts.net`.
-2. **A reverse proxy with a real certificate** (for example Caddy) on the same machine. Keep the gateway on loopback and add the proxy's name to `api.allowed_hosts`.
-3. **The gateway's own TLS.** Set `api.tls_cert` and `api.tls_key` (PEM files; relative paths are under `${VEYLTRACE_DATA}`, so keys never sit in the repository). A phone must trust the certificate's CA. Fingerprint pinning of self-signed certificates is not supported.
-4. **Plain HTTP with `--allow-lan`**, on a network you trust only, such as your home LAN. The gateway prints a warning at start-up. The app's Connection screen does not warn about `http://`, so the choice of network is yours.
+- **The gateway's own certificate (the default).** Without `api.tls_cert`, the gateway makes a self-signed certificate on first use (`api.tls_auto: true`) and keeps it in `${VEYLTRACE_DATA}/gateway/tls/`. The pairing QR code carries its SHA-256 fingerprint, and the phone app accepts exactly that certificate (pinning). With `api.tls_auto: false` and no certificate, a non-loopback listener exits 4.
+- **Pinning happens in the phone app, not in the webview.** A small forwarder inside the app, on the phone's own `127.0.0.1` with a key made at each launch, speaks TLS to the gateway and checks the fingerprint. The webview never speaks TLS to the gateway.
+- **Typing instead of scanning.** The phone shows the certificate's fingerprint in groups of 4. Compare it with the one on the computer before you confirm. If they differ, do not connect.
+- **A new certificate means pairing again.** Deleting the files in `gateway/tls/` makes a new certificate at the next start, and every device must pair again. That is how you rotate it.
+- **Tailscale.** Use the LAN listener on the computer's tailnet address (pinned as above), or keep the gateway on loopback behind `tailscale serve`, add that name to `api.allowed_hosts`, and set `api.public_url` to `https://<name>.ts.net`. Then Tailscale's public certificate is checked instead of a pin.
+- **A browser on another computer** shows a certificate warning for the self-signed certificate. Compare the fingerprint the browser shows with the one `pair` prints.
+- **Rate limits.** Pairing claims, failed token checks and state-changing requests are limited per client address (`security.rate_limits`). Over the limit the answer is 429 with `Retry-After`. Behind a proxy or `tailscale serve`, all clients share the proxy's address.
+- **Audit log.** Pairings, refusals, revokes, rate limits, cross-site refusals and analysis requests are written to `${VEYLTRACE_DATA}/gateway/audit.log`, hash-chained. `python -m veyltrace_gateway audit verify` shows whether a line was edited or removed. It never holds a token or a code.
 
 Never forward the gateway's port to the internet. It is built for one person's own devices, not as a public service.
+
+Step-by-step setups are in [Connect phones and other devices](docs/guide/connect-devices.md). What each protection is for, and what is still not protected, is in the [threat model](docs/security/threat-model.md).
 
 ## Other protections
 

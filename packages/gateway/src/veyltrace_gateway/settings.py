@@ -1,7 +1,8 @@
 """Gateway settings from `config/gateway.yaml` and the bind rule (06 §3.6, §6).
 
 Why: the gateway listens on loopback unless the operator asks for a LAN bind on purpose
-(`--allow-lan`), and a LAN bind always needs the per-install bearer token (`veyltrace_gateway.auth`).
+(`--allow-lan`), and a LAN listener always speaks TLS and needs a device token
+(`veyltrace_gateway.listeners`, `veyltrace_gateway.auth`).
 Every value is checked here, before a socket is opened, and a bad value is a ConfigError (exit 4),
 never a silent default.
 """
