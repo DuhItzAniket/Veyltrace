@@ -1,7 +1,7 @@
 // Settings (#685 Phase 3) and renaming a device (decision 8): each section per platform (a browser,
 // the desktop app through `window.__VEYLTRACE_SHELL__`, the phone app through its link), the shell
 // actions, forgetting the connection after a confirmation, and Rename on the Devices page and here.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeviceInfo, DeviceList } from "../../../contracts/generated/ts/api";
@@ -163,6 +163,27 @@ describe("Settings in the desktop app", () => {
     expect(updates.queryByRole("button")).toBeNull();
     expect(updates.queryByText(/Automatic check/)).toBeNull();
     expect(card("Privacy").getByText(/This build never looks for updates\./)).toBeTruthy();
+  });
+
+  it("shows the automatic check as the shell last said, after its event or a return to the window", () => {
+    // Before: Settings read the shell's facts once, so turning the automatic check on in the
+    // Updates window left "Off" on screen until the page was reloaded.
+    Reflect.set(window, "__VEYLTRACE_SHELL__", SHELL);
+    stubGateway({ "/devices": devices });
+    renderAt("/settings");
+    expect(card("Updates").getByText("Off: the app checks only when you ask")).toBeTruthy();
+    // The shell's refresh script (pages.rs bridge_refresh_script): new facts, then its event.
+    Reflect.set(window, "__VEYLTRACE_SHELL__", Object.freeze({ ...SHELL, autoCheck: true }));
+    act(() => {
+      window.dispatchEvent(new Event("veyltrace-shell"));
+    });
+    expect(card("Updates").getByText("On: the app checks once at each start")).toBeTruthy();
+    // A change the page heard no event for shows when the window gets the focus back.
+    Reflect.set(window, "__VEYLTRACE_SHELL__", Object.freeze({ ...SHELL, autoCheck: false }));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(card("Updates").getByText("Off: the app checks only when you ask")).toBeTruthy();
   });
 });
 

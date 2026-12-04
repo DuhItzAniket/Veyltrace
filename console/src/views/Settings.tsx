@@ -7,7 +7,7 @@
 // privacy (what is stored where, what is sent where, the desktop app's folders, forgetting the
 // connection) and about (version, licence, links).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import {
@@ -382,9 +382,36 @@ function AboutSection({ shell }: { shell: ShellInfo | null }) {
   );
 }
 
+/** The event the desktop shell sends after it refreshed `window.__VEYLTRACE_SHELL__` in an open page
+ * (apps/veyltrace/src-tauri/src/desktop/pages.rs BRIDGE_EVENT). */
+const SHELL_EVENT = "veyltrace-shell";
+
+/**
+ * The desktop shell's facts, read again whenever the shell says they changed (its Updates window
+ * turned the automatic check on or off) and when the window gets the focus back, so Settings never
+ * shows a value the shell has since replaced. Null in a browser and in the phone apps.
+ */
+export function useShellInfo(): ShellInfo | null {
+  const [shell, setShell] = useState(shellInfo);
+  useEffect(() => {
+    const read = () => {
+      setShell(shellInfo());
+    };
+    // Facts that changed between the first render and this effect are not missed either.
+    read();
+    window.addEventListener(SHELL_EVENT, read);
+    window.addEventListener("focus", read);
+    return () => {
+      window.removeEventListener(SHELL_EVENT, read);
+      window.removeEventListener("focus", read);
+    };
+  }, []);
+  return shell;
+}
+
 export function Settings() {
   useDocumentTitle("Settings");
-  const shell = shellInfo();
+  const shell = useShellInfo();
   return (
     <section aria-labelledby="settings-heading">
       <div className="page-head">
