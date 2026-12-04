@@ -197,9 +197,13 @@ a computer or a server through the app's own pinning forwarder (#685):
   publicly trusted certificate). The webview never speaks TLS to the gateway, which is why a
   self-signed certificate can be pinned at all. Requests without the key are refused, plain
   `http://` goes only to the phone's own loopback, and responses stream (the event streams work).
-- **QR scanning** (`tauri-plugin-barcode-scanner`). The camera permission is asked only when the
-  person taps Scan QR code. This is the app's only IPC permission, in the mobile-only
-  `src-tauri/capabilities/mobile.json`; the desktop app grants none.
+- **QR scanning.** The camera permission is asked only when the person taps Scan QR code. On
+  Android the scanner is the app's own plugin, `veyltrace-scanner` (`ScannerPlugin.kt`): CameraX
+  frames decoded on the phone by zxing-cpp (Apache-2.0), with no Google ML Kit or Play services
+  code in the APK, so nothing is sent to Google (lead decision, #685). On iOS it is
+  `tauri-plugin-barcode-scanner` (Apple's AVFoundation). These are the app's only IPC
+  permissions, one capabilities file per phone platform (`src-tauri/capabilities/android.json`,
+  `ios.json`); the desktop app grants none.
 - **Alerts** (`src-tauri/src/link/watch.rs`, `src-tauri/src/mobile.rs`). With Connection > Phone
   alerts on, the app holds `GET /api/v1/live/events` open and posts a local notification
   (`tauri-plugin-notification`) when the alert watcher fires and when a live diagnosis ends. No
@@ -209,8 +213,11 @@ a computer or a server through the app's own pinning forwarder (#685):
   watching and says so once; the shell then also stops the foreground service and saves the
   setting as off without its token, so the next launch does not try again. On Android the alert
   and verdict notifications are posted by `WatchPlugin.kt` on their own channel ("Alerts and
-  diagnoses") with a lock-screen public version that reads only "Veyltrace alert": the full text
-  names services and root causes, so a locked phone does not show it. The notification permission
+  diagnoses") marked private, with a lock-screen public version that reads only "Veyltrace
+  alert": the full text names services and root causes. A phone whose lock screen is set to hide
+  sensitive content shows only that title; a phone set to show all notification content still
+  shows the full text on the lock screen. Each notification's id comes from its alert or run, so a
+  new alert never replaces an older unread one. The notification permission
   is still asked through `tauri-plugin-notification`; iOS posts through that plugin.
 
 ### Connecting
@@ -261,7 +268,7 @@ forbids it everywhere else. The forwarder is Rust and does not use the Android t
 user-installed CA (an MDM, a corporate proxy, malware) cannot intercept a pinned connection.
 Backups are off (`allowBackup="false"`), so the token is not copied into a cloud backup.
 
-Permissions of the APK. The app's own manifest declares only the first three; the plugins and
+Permissions of the APK. The app's own manifest declares the first four; the notification plugin and
 AndroidX add the rest when Gradle merges the manifests, so check the built APK
 (`aapt dump permissions`), not `AndroidManifest.xml`. The full table, with versions and how each
 was traced, is in [docs/security/threat-model.md §4.4.1](../../docs/security/threat-model.md).
@@ -271,15 +278,13 @@ was traced, is in [docs/security/threat-model.md §4.4.1](../../docs/security/th
 | `INTERNET` | the app's manifest | install time | the forwarder's HTTPS to the paired gateway; the webview reaches only the forwarder on `127.0.0.1` |
 | `FOREGROUND_SERVICE` | the app's manifest | install time | `WatchService`, only while "Keep watching with the screen off" is on |
 | `FOREGROUND_SERVICE_SPECIAL_USE` | the app's manifest | install time | Android 14+ needs a type permission per foreground service; `WatchService` is `specialUse` |
-| `CAMERA` | `tauri-plugin-barcode-scanner` | runtime, asked when the person taps Scan QR code | the in-app QR scanner; refusing leaves typing the URL and code |
-| `VIBRATE` | `tauri-plugin-barcode-scanner` | install time | the plugin's `vibrate` command; **unused**: `capabilities/mobile.json` does not grant it |
+| `CAMERA` | the app's manifest (its scanner plugin) | runtime, asked when the person taps Scan QR code | the in-app QR scanner; refusing leaves typing the URL and code. The camera is declared optional, so phones without one can install |
 | `RECEIVE_BOOT_COMPLETED` | `tauri-plugin-notification` | install time | the plugin re-arms scheduled notifications after a reboot; **unused**: the app schedules none and does not start at boot |
 | `WAKE_LOCK` | `tauri-plugin-notification` | install time | the plugin's timed notifications; **unused** |
 | `POST_NOTIFICATIONS` | `tauri-plugin-notification` | runtime on Android 13+, asked when the person turns alerts on | the alert and verdict notifications and the foreground service's silent notification |
-| ~~`ACCESS_NETWORK_STATE`~~ | removed: it came with ML Kit's log uploader, which the app's manifest removes (`tools:node="remove"`) | — | the APK sends nothing to Google: ML Kit's model is bundled (`build.gradle.kts`) and its uploader is gone (docs/security/threat-model.md §4.4.1) |
 | `dev.veyltrace.console.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | `androidx.core` (the app defines it, `protectionLevel="signature"`) | install time, only to apps signed with the app's key | keeps receivers registered at run time private below Android 13; AndroidX internals |
 
-There is no storage, location, contacts or phone-state permission. The three unused ones could be
+There is no storage, location, contacts, network-state or phone-state permission. The two unused ones could be
 removed with `tools:node="remove"`; that is left for a later change with a check that the plugins
 still work without them.
 
@@ -316,11 +321,24 @@ Windows. The Tauri CLI symlinks the Rust library into `jniLibs/`, and Windows al
 in Developer Mode. Without it, the script copies the library and runs the same Gradle task.
 
 The Android project is committed (`src-tauri/gen/android/`, generated by `tauri android init`
-with Tauri CLI 2.12.6 and then edited). The edits are the manifest (INTERNET and the
-foreground-service pair, no backup, network security config), the network security config, the
-palette colours and theme, `MainActivity.kt` (insets), `WatchPlugin.kt` and `WatchService.kt`
-(alerts, #685), Java 17 and optional release signing in `app/build.gradle.kts`.
-Regenerating the project overwrites these edits, so compare with git afterwards.
+with Tauri CLI 2.12.6 and then edited). Regenerating it overwrites these hand edits, so compare
+with git afterwards and redo any that were lost:
+
+- `app/src/main/AndroidManifest.xml`: `INTERNET`, the foreground-service pair and `CAMERA`; the
+  camera features declared optional; `allowBackup="false"`; the network security config; the
+  `WatchService` declaration.
+- `app/src/main/res/xml/network_security_config.xml`: cleartext only to `127.0.0.1` and
+  `localhost`.
+- `app/src/main/res/values*/` (palette colours and theme) and `MainActivity.kt` (insets).
+- `app/src/main/java/dev/veyltrace/console/`: `WatchPlugin.kt` and `WatchService.kt` (alerts) and
+  `ScannerPlugin.kt` (the QR scanner), all #685.
+- `app/src/androidTest/java/dev/veyltrace/console/ScannerDecodeTest.kt`: the decoder test
+  (`./gradlew connectedArm64DebugAndroidTest` from `gen/android`, with a phone on adb).
+- `app/build.gradle.kts`: Java 17, optional release signing, the scanner's dependencies
+  (zxing-cpp, CameraX), the test runner and the test-only Java ZXing.
+
+`src-tauri/build.rs` gives the scanner plugin's four commands their permissions, and
+`src/mobile.rs` registers it; those live outside `gen/` and survive a regeneration.
 
 #### Signing the Android release
 

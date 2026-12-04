@@ -4,7 +4,7 @@
      The webview never talks to the gateway directly. Every gateway request goes to the app's own
      pinning forwarder on 127.0.0.1 (src-tauri/src/link/), which opens the TLS connection itself
      and accepts only the certificate whose SHA-256 the pairing QR code carried (or, without a pin,
-     a publicly trusted one). So the webview needs cleartext to 127.0.0.1 only, and nothing else:
+     a publicly trusted one). So the webview needs cleartext to 127.0.0.1 and localhost only:
      plain http:// to the network is refused here and in the forwarder (plain HTTP is loopback
      only, ADR 20261204-ak-connections-and-security). The forwarder is Rust, outside this config;
      it does not use the Android trust store, so a user-installed CA (an MDM, a corporate proxy,

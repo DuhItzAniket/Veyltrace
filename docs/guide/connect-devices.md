@@ -105,6 +105,8 @@ The phone pins the certificate, exactly as on Wi-Fi.
 
 This computer keeps working without a token. With the HTTPS port on, `public_url` names that port, which always needs a token, and the desktop app's own window on `127.0.0.1` stays open, as in [§3](#3-setup-b-desktop-plus-phone). Only a `public_url` that is not loopback **with no HTTPS port** (a proxy or forwarder in front of `127.0.0.1`, as in [§5.2](#52-way-2-tailscale-serve-for-a-checkout-or-a-server)) turns the token on for this computer too.
 
+> **Warning:** while the HTTPS port is on, never point a reverse proxy or other forwarder at the gateway's plain port on `127.0.0.1` (8000 from a checkout; the desktop app picks its own). That port is this computer's open window, and `public_url` does not turn its token on when the HTTPS port exists. A forwarder that sends `Host: 127.0.0.1` (nginx's default `proxy_pass`, a raw TCP or SSH forward) therefore gives everyone who reaches it full control of the gateway without pairing. (`tailscale serve` sends its `ts.net` name instead, which the gateway refuses until you add it to `allowed_hosts`, and that turns the token on.) Point the proxy at the HTTPS port (8443 here) instead, or add the proxy's name to `allowed_hosts` as in [§5.2](#52-way-2-tailscale-serve-for-a-checkout-or-a-server), which turns the token on for this computer too.
+
 From a checkout you can skip the config: `uv run python -m veyltrace_gateway pair --lan-port 8443 --url https://100.x.y.z:8443`.
 
 ### 5.2 Way 2: `tailscale serve` (for a checkout or a server)

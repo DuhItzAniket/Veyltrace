@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android-qr-scanner",
+  "description": "Android only (#685): the bundled console may open the app's own zxing-cpp QR scanner (ScannerPlugin.kt) and ask for the camera permission. Nothing else; the desktop app grants no capability, and no remote page gets any.",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": [
+    "veyltrace-scanner:allow-scan",
+    "veyltrace-scanner:allow-cancel",
+    "veyltrace-scanner:allow-check-permissions",
+    "veyltrace-scanner:allow-request-permissions"
+  ]
+}

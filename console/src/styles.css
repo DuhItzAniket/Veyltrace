@@ -2400,7 +2400,7 @@ details.disclosure[open] > summary {
 
 /* ---------- QR scan (phone app) ---------- */
 
-/* The barcode plugin's windowed mode shows the camera behind the webview: while it scans, the page
+/* The scanner's windowed mode (src/scanner.ts) shows the camera behind the webview: while it scans, the page
    is see-through and the app hidden; only the overlay (rendered into <body>) shows. */
 html.qr-scanning,
 html.qr-scanning body,

@@ -45,6 +45,7 @@ import {
   normalisePin,
   parsePairing,
 } from "../connection";
+import { cancelScan, requestCameraPermission, scanQr } from "../scanner";
 import { healthNote } from "./Health";
 import { PhoneAlerts } from "./PhoneAlerts";
 import { type ScanSession, startScanSession } from "./scanSession";
@@ -401,9 +402,8 @@ export function Connection() {
     setPairState({ kind: "busy", text: "Opening the camera…" });
     let content: string;
     try {
-      // Loaded only in the phone app: the web build never runs the plugin.
-      const scanner = await import("@tauri-apps/plugin-barcode-scanner");
-      const permission = await scanner.requestPermissions();
+      // Only the phone app shows this button: the scanner module loads its plugin lazily.
+      const permission = await requestCameraPermission();
       if (permission !== "granted") {
         if (!mounted.current) return;
         setPairState({
@@ -414,11 +414,11 @@ export function Connection() {
         return;
       }
       // Windowed: the camera shows behind the page, under this screen's own overlay and Cancel.
-      const session = startScanSession(() => scanner.cancel());
+      const session = startScanSession(cancelScan);
       scanSession.current = session;
       setScanning(true);
       try {
-        content = (await scanner.scan({ formats: [scanner.Format.QRCode], windowed: true })).content;
+        content = await scanQr();
       } finally {
         if (scanSession.current === session) scanSession.current = null;
         await session.end();

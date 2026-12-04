@@ -842,13 +842,21 @@ def test_a_streamed_claim_over_the_cap_is_413_and_not_read_further(tmp_path: Pat
     cap = load_settings(CONFIG).security.claim_body_max_bytes
     assert cap == 4096  # the committed default (a priori: a claim is two short strings)
     piece = b"x" * 1024
+    margin = 2  # chunks past the first one over the cap before the test gives up
 
-    def endless() -> Any:
-        while True:
+    def bounded() -> Any:
+        # Bounded so that a missing or bypassed cap fails fast instead of reading forever
+        # (review of c9dc12ce: with ClaimLimit removed, the old endless generator hung the run,
+        # which has no pytest-timeout).
+        for _ in range(cap // len(piece) + 1 + margin):
             yield piece, True
+        raise AssertionError("the claim body was read past the cap")
 
     status, body, reads = asyncio.run(
-        _stream_call(ListenerTag(app, "lan"), "/api/v1/pairing/claim", [JSON], endless())
+        asyncio.wait_for(
+            _stream_call(ListenerTag(app, "lan"), "/api/v1/pairing/claim", [JSON], bounded()),
+            timeout=10,
+        )
     )
     assert status == 413 and json.loads(body)["error"]["code"] == "payload_too_large"
     assert reads == cap // len(piece) + 1  # stopped at the first chunk past the cap

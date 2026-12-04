@@ -46,6 +46,7 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
         getByName("debug") {
@@ -97,12 +98,15 @@ rust {
 }
 
 dependencies {
-    // #685: the scanner plugin uses ML Kit's *unbundled* barcode model, which Google Play services
-    // downloads at first use. The bundled artifact puts the model and its native decoder in the APK
-    // instead, so scanning never asks Google for anything; it also lifts the API library to 18.3.1.
-    // ML Kit's usage-log uploader is removed in AndroidManifest.xml. Lead decision: the APK sends
-    // nothing to Google by default (docs/01 NFR-6; ADR 20261204-ak-connections-and-security).
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // #685: the Android QR scanner (ScannerPlugin.kt) decodes CameraX frames with zxing-cpp
+    // (Apache-2.0). Google ML Kit, which tauri-plugin-barcode-scanner uses on Android, reported
+    // telemetry through Google Play services, so that plugin is iOS-only (Cargo.toml) and no Google
+    // code is in the APK. Lead decision; ADR 20261204-ak-connections-and-security.
+    implementation("io.github.zxing-cpp:android:3.0.0")
+    implementation("androidx.camera:camera-core:1.5.2")
+    implementation("androidx.camera:camera-camera2:1.5.2")
+    implementation("androidx.camera:camera-lifecycle:1.5.2")
+    implementation("androidx.camera:camera-view:1.5.2")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
@@ -110,7 +114,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
+    androidTestImplementation("androidx.test:runner:1.5.2")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
+    // Test only, never in the APK: Java ZXing draws the QR code that ScannerDecodeTest decodes.
+    androidTestImplementation("com.google.zxing:core:3.5.4")
 }
 
 apply(from = file("tauri.build.gradle.kts"))

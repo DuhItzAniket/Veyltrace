@@ -4,9 +4,12 @@
 //!
 //! - The forwarder (`link`) starts before the window, and the window gets `{port, key, platform}`
 //!   through an initialization script, so the console's first request already goes through it.
-//! - The QR scanner is `tauri-plugin-barcode-scanner`, which the console calls; the mobile-only
-//!   capability `capabilities/mobile.json` allows its scan, cancel and permission commands and
-//!   nothing else. The desktop app grants no capability.
+//! - The QR scanner on Android is the app's own `veyltrace-scanner` plugin (`ScannerPlugin.kt`:
+//!   zxing-cpp on CameraX frames, decoded on the phone; no Google code, nothing sent anywhere). On
+//!   iOS it is `tauri-plugin-barcode-scanner` (Apple's AVFoundation). The mobile-only capabilities
+//!   `capabilities/android.json` and `capabilities/ios.json` allow only the scan, cancel and camera
+//!   permission commands. The desktop app grants no capability. Lead decision for #685: ML Kit
+//!   reported telemetry through Google Play services, so it is gone from the APK.
 //! - The watch setting (target, pin, token, background) is kept in the app's private storage, so
 //!   watching resumes after the app restarts; Android keeps app storage out of backups
 //!   (`allowBackup="false"`), as it does the console's own webview storage that holds the token.
@@ -43,14 +46,30 @@ struct Runtime0(#[allow(dead_code)] tokio::runtime::Runtime); // reason: only he
 struct Background<R: Runtime>(Option<PluginHandle<R>>);
 
 pub fn configure(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     builder
-        .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(scanner_plugin())
         .plugin(background_plugin())
         .setup(|app| {
             setup(app.handle()).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             Ok(())
         })
+}
+
+/// The Android QR scanner (`ScannerPlugin.kt`). It has no Rust commands: the console's calls go
+/// straight to the Kotlin plugin, as far as `capabilities/android.json` allows.
+fn scanner_plugin<R: Runtime>() -> TauriPlugin<R> {
+    PluginBuilder::new("veyltrace-scanner")
+        .setup(|_app, api| {
+            #[cfg(target_os = "android")]
+            api.register_android_plugin("dev.veyltrace.console", "ScannerPlugin")?;
+            #[cfg(not(target_os = "android"))]
+            let _ = api;
+            Ok(())
+        })
+        .build()
 }
 
 fn background_plugin<R: Runtime>() -> TauriPlugin<R> {
@@ -84,9 +103,9 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         apply: Mutex::new(()),
     });
     let weak = Arc::downgrade(&control);
-    control.watcher.on_refused(move || {
+    control.watcher.on_refused(move |generation| {
         if let Some(control) = weak.upgrade() {
-            control.refused();
+            control.refused(generation);
         }
     });
     let link =
@@ -103,15 +122,15 @@ fn setup(app: &AppHandle) -> Result<(), String> {
 struct AppNotifier(AppHandle);
 
 impl Notifier for AppNotifier {
-    fn notify(&self, title: &str, body: &str) {
+    fn notify(&self, id: i32, title: &str, body: &str) {
         #[cfg(target_os = "android")]
         if let Some(handle) = self.0.try_state::<Background<Wry>>().and_then(|b| b.0.clone()) {
-            let args = serde_json::json!({ "title": title, "body": body });
+            let args = serde_json::json!({ "id": id, "title": title, "body": body });
             if handle.run_mobile_plugin::<serde_json::Value>("notify", args).is_ok() {
                 return;
             }
         }
-        let _ = self.0.notification().builder().title(title).body(body).show();
+        let _ = self.0.notification().builder().id(id).title(title).body(body).show();
     }
 }
 
@@ -153,9 +172,14 @@ impl MobileControl {
 
     /// The gateway refused the token: stop the foreground service and save the setting as off
     /// (without its token), so the next launch does not resume a watch that cannot work. The
-    /// watcher keeps its `refused` state for the status.
-    fn refused(&self) {
+    /// watcher keeps its `refused` state for the status. `generation` is the refused watch's: if
+    /// `set_watch` started a newer one before this got the `apply` lock, that watch owns the
+    /// service and the setting, and this does nothing (#685 review).
+    fn refused(&self, generation: u64) {
         let _apply = self.apply.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.watcher.generation() != generation {
+            return;
+        }
         self.background(false, "");
         let previous = self.current.lock().ok().and_then(|mut current| current.take());
         let disabled =

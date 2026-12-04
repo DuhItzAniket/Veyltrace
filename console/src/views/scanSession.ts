@@ -1,5 +1,5 @@
-// One QR scan in the phone app, around the barcode plugin's windowed mode. In that mode the camera
-// shows *behind* the webview, so the page must be see-through: a class on <html> clears the
+// One QR scan in the phone app, around the scanner's windowed mode (src/scanner.ts). In that mode
+// the camera shows *behind* the webview, so the page must be see-through: a class on <html> clears the
 // backgrounds and hides the app, and the Connection screen draws its own viewfinder and Cancel
 // button above it. (The full-screen mode put the camera on top of the webview with no way out:
 // Android Back only moved the webview's history underneath.) A history entry is pushed while the

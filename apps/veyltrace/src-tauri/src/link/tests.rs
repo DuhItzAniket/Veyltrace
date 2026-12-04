@@ -14,7 +14,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 
 use super::tls::{self, LinkError, Scheme};
-use super::watch::{Notifier, SseParser, WatchRequest, WatchStatus, Watcher};
+use super::watch::{notification_id, Notifier, SseParser, WatchRequest, WatchStatus, Watcher};
 use super::{start, Control, Link};
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -268,11 +268,18 @@ fn sse_parser_keeps_split_line_ends_and_characters_whole() {
     assert_eq!(split.push(b"\n\r\n").len(), 1);
 }
 
-struct Recorder(Mutex<Vec<(String, String)>>);
+struct Recorder(Mutex<Vec<(String, String)>>, Mutex<Vec<i32>>);
+
+impl Recorder {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Vec::new()), Mutex::new(Vec::new())))
+    }
+}
 
 impl Notifier for Recorder {
-    fn notify(&self, title: &str, body: &str) {
+    fn notify(&self, id: i32, title: &str, body: &str) {
         self.0.lock().unwrap().push((title.to_owned(), body.to_owned()));
+        self.1.lock().unwrap().push(id);
     }
 }
 
@@ -280,7 +287,7 @@ impl Notifier for Recorder {
 fn the_watcher_notifies_an_alert_and_stops_when_refused() {
     let rt = runtime();
     let (port, pin) = rt.block_on(tls_server());
-    let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+    let recorder = Recorder::new();
     let watcher = Watcher::new(rt.handle().clone(), recorder.clone());
     let mut req = WatchRequest {
         enabled: true,
@@ -312,11 +319,14 @@ fn the_refused_hook_runs_once_on_a_401() {
     // running and watch.json still said enabled. The shell now stops both from this hook.
     let rt = runtime();
     let (port, pin) = rt.block_on(tls_server());
-    let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+    let recorder = Recorder::new();
     let watcher = Watcher::new(rt.handle().clone(), recorder.clone());
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen = calls.clone();
-    watcher.on_refused(move || {
+    let refused_generation = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen_generation = refused_generation.clone();
+    watcher.on_refused(move |generation| {
+        seen_generation.store(generation, std::sync::atomic::Ordering::SeqCst);
         seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     });
     let mut req = WatchRequest {
@@ -339,12 +349,53 @@ fn the_refused_hook_runs_once_on_a_401() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     let stopped = recorder.0.lock().unwrap().iter().filter(|(t, _)| t == "Veyltrace alerts stopped").count();
     assert_eq!(stopped, 1);
+    // The hook names the refused watch's generation, which the shell compares with the current
+    // one under its lock: once a newer watch starts, that refusal no longer matches.
+    let refused = refused_generation.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(refused, watcher.generation());
+    req.token = "good".to_owned();
+    watcher.start(&req).unwrap();
+    assert_ne!(refused, watcher.generation());
+    req.token = "revoked".to_owned();
     // A watch that was stopped before its refusal arrived does not run the hook.
     watcher.start(&req).unwrap();
     watcher.stop();
     std::thread::sleep(BACKOFF_GRACE);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(watcher.state(), "off");
+}
+
+#[test]
+fn notification_ids_come_from_the_event_key() {
+    // Review of #685: ids from a counter restarted at 10000 in every process, so after the app
+    // was killed a new alert replaced an older unread one. Ids now come from the event's key.
+    assert_eq!(notification_id("alert:1764806400000000000"), notification_id("alert:1764806400000000000"));
+    assert_ne!(notification_id("alert:1764806400000000000"), notification_id("alert:1764806460000000000"));
+    assert_ne!(notification_id("run:0123456789abcdef"), notification_id("alert:1764806400000000000"));
+    for key in ["", "refused", "alert", "run:0123456789abcdef", "alert:-1"] {
+        let id = notification_id(key);
+        assert!(id >= 10_000, "{key}: {id} is in the foreground service's range");
+    }
+}
+
+#[test]
+fn an_alert_and_its_verdict_use_their_own_ids() {
+    let rt = runtime();
+    let (port, pin) = rt.block_on(tls_server());
+    let recorder = Recorder::new();
+    let watcher = Watcher::new(rt.handle().clone(), recorder.clone());
+    let req = WatchRequest {
+        enabled: true,
+        background: false,
+        target: format!("https://127.0.0.1:{port}"),
+        pin: Some(pin),
+        token: "good".to_owned(),
+    };
+    watcher.start(&req).unwrap();
+    assert!(wait_for(|| !recorder.1.lock().unwrap().is_empty()), "no notification");
+    watcher.stop();
+    let first = recorder.1.lock().unwrap()[0];
+    assert_eq!(first, notification_id("alert:1764806400000000000"));
 }
 
 /// Longer than the first reconnect back-off (2 s), so a retry after a refusal would be seen.

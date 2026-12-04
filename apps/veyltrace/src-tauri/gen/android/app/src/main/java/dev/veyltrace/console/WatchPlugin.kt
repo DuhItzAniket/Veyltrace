@@ -17,7 +17,6 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
-import java.util.concurrent.atomic.AtomicInteger
 
 @InvokeArg
 class WatchArgs {
@@ -26,6 +25,8 @@ class WatchArgs {
 
 @InvokeArg
 class NotifyArgs {
+  /** From the event's key in Rust (`notification_id`), so it is stable across processes. */
+  var id: Int = 0
   var title: String = ""
   var body: String = ""
 }
@@ -46,8 +47,8 @@ class WatchPlugin(private val activity: Activity) : Plugin(activity) {
     private const val ALERT_CHANNEL = "veyltrace-alerts"
     private const val PUBLIC_TITLE = "Veyltrace alert"
 
-    /** Ids for alert notifications; the foreground service's own id (7317) is below this range. */
-    private val nextId = AtomicInteger(10_000)
+    /** Alert ids are at least this; the foreground service's own id (7317) is below it. */
+    private const val MIN_ALERT_ID = 10_000
 
     @Volatile private var channelReady = false
   }
@@ -101,7 +102,9 @@ class WatchPlugin(private val activity: Activity) : Plugin(activity) {
       .setContentIntent(open)
       .setAutoCancel(true)
       .build()
-    manager.notify(nextId.getAndIncrement(), notification)
+    // The id comes from the alert's or run's key, so a repeat replaces its own notification and a
+    // restarted process never reuses an id of an older unread alert (#685 review).
+    manager.notify(maxOf(args.id, MIN_ALERT_ID), notification)
     invoke.resolve(JSObject())
   }
 

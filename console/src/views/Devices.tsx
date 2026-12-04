@@ -46,7 +46,9 @@ function clock(seconds: number): string {
 /**
  * What the pairing panel shows. The code (and so its QR code) lives only in the `shown` stage, in this
  * component's state: leaving that stage, because a device claimed it or it ran out, drops it.
- * `before` holds the device ids listed when the code was made (null until the list has loaded).
+ * `before` holds the device ids listed after the code was made but before it was shown, so no device
+ * in it can have used the code (null when that list could not be read: the first list fetched after the
+ * code was shown then sets it, never the cached one, which may predate a device paired elsewhere).
  */
 type Stage =
   | { kind: "idle" }
@@ -77,14 +79,18 @@ function useRemaining(code: PairingCode | null, shownAt: number): number {
 
 function PairingPanel({
   devices,
+  listedAt,
   onShown,
 }: {
   /** The paired devices as last listed (polled while a code is shown); undefined until loaded. */
   devices: readonly DeviceInfo[] | undefined;
+  /** When `devices` was fetched (ms, the query's `dataUpdatedAt`). */
+  listedAt: number;
   /** Told whether a code is on screen, so the page polls the device list only then. */
   onShown: (shown: boolean) => void;
 }) {
   const [params, setParams] = useSearchParams();
+  const client = useQueryClient();
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -107,7 +113,10 @@ function PairingPanel({
   // documents, so the code is never painted again after either.
   if (shown !== null && devices !== undefined) {
     if (shown.before === null) {
-      setStage({ ...shown, before: idsOf(devices) });
+      // Only a list fetched after the code was shown may stand in for the one that could not be
+      // read: the cached list can predate a device paired meanwhile elsewhere (#685 review).
+      if (listedAt > shown.shownAt) setStage({ ...shown, before: idsOf(devices) });
+      else if (remaining === 0) setStage({ kind: "expired" });
     } else {
       const before = shown.before;
       const fresh = devices.filter((d) => !before.has(d.device_id));
@@ -119,12 +128,28 @@ function PairingPanel({
     setStage({ kind: "expired" });
   }
 
+  /**
+   * The device ids listed right now, read after the code is made and before it is shown, so none of
+   * them can have used it. The cached list is not enough: it is polled only while a code is shown, so
+   * a device paired meanwhile elsewhere (CLI `pair`, another admin browser, the last seconds of the
+   * previous code) would otherwise look like this code's claimant. Null if the list cannot be read.
+   */
+  const listedNow = async (): Promise<ReadonlySet<string> | null> => {
+    try {
+      const list = await api.devices();
+      client.setQueryData(["devices"], list);
+      return idsOf(list.items);
+    } catch {
+      return null; // the first list fetched after the code is shown takes the place of this one
+    }
+  };
+
   const make = async (scope: "device" | "admin") => {
-    const before = devices === undefined ? null : idsOf(devices);
     setBusy(true);
     setError(null);
     try {
       const made = await api.createPairing(scope);
+      const before = await listedNow();
       if (!mounted.current) return;
       setStage({ kind: "shown", code: made, shownAt: Date.now(), before });
     } catch (e) {
@@ -390,7 +415,7 @@ export function Devices() {
               </div>
             )}
           </section>
-          <PairingPanel devices={devices.data?.items} onShown={setPolling} />
+          <PairingPanel devices={devices.data?.items} listedAt={devices.dataUpdatedAt} onShown={setPolling} />
         </div>
       )}
       {revoking !== null && (

@@ -63,13 +63,29 @@ pub struct WatchStatus {
     pub last_alert: Option<String>,
 }
 
-/// Posts a notification (the shell's notification plugin; a recorder in tests).
+/// Posts a notification (the shell's notification plugin; a recorder in tests). `id` comes from
+/// [`notification_id`] of the event's key, so a repeat of one event replaces its own notification
+/// and never another unread alert.
 pub trait Notifier: Send + Sync + 'static {
-    fn notify(&self, title: &str, body: &str);
+    fn notify(&self, id: i32, title: &str, body: &str);
 }
 
-/// Run once when the gateway refuses the token (401), after the state is `refused`.
-pub type RefusedHook = Arc<dyn Fn() + Send + Sync + 'static>;
+/// Run once when the gateway refuses the token (401), after the state is `refused`, with the
+/// generation of the watch that was refused: the shell acts only if no newer watch replaced it.
+pub type RefusedHook = Arc<dyn Fn(u64) + Send + Sync + 'static>;
+
+/// Alert notification ids start here; the Android foreground service's own id (7317) is below.
+const NOTIFICATION_ID_BASE: u32 = 10_000;
+/// Ids span `NOTIFICATION_ID_BASE .. NOTIFICATION_ID_BASE + NOTIFICATION_ID_SPAN`, within i32.
+const NOTIFICATION_ID_SPAN: u32 = 1_000_000_000;
+
+/// A stable notification id for an event key (`alert:<t_alert_ns>`, `run:<run_id>`, `refused`):
+/// FNV-1a, so it is the same in every process. Ids from a per-process counter restarted at the
+/// same number after the app was killed and replaced older unread alerts (#685 review).
+pub fn notification_id(key: &str) -> i32 {
+    let hash = key.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    i32::try_from(NOTIFICATION_ID_BASE + hash % NOTIFICATION_ID_SPAN).unwrap_or(i32::MAX)
+}
 
 #[derive(Default)]
 struct State {
@@ -102,7 +118,7 @@ impl Watcher {
 
     /// Set the hook run once when the gateway refuses the token; it applies to watches started
     /// after this call.
-    pub fn on_refused(&self, hook: impl Fn() + Send + Sync + 'static) {
+    pub fn on_refused(&self, hook: impl Fn(u64) + Send + Sync + 'static) {
         if let Ok(mut slot) = self.on_refused.lock() {
             *slot = Some(Arc::new(hook));
         }
@@ -111,6 +127,11 @@ impl Watcher {
     /// `off`, `connecting`, `connected`, `retrying` or `refused`.
     pub fn state(&self) -> &'static str {
         self.state.lock().map(|s| s.state).unwrap_or("off")
+    }
+
+    /// The generation of the current watch: bumped by every start and stop.
+    pub fn generation(&self) -> u64 {
+        self.state.lock().map(|s| s.generation).unwrap_or(0)
     }
 
     pub fn last_alert(&self) -> Option<String> {
@@ -186,11 +207,12 @@ async fn run(
                 };
                 if current {
                     notifier.notify(
+                        notification_id("refused"),
                         "Veyltrace alerts stopped",
                         "The server no longer accepts this phone. Pair it again to get alerts.",
                     );
                     if let Some(hook) = on_refused {
-                        hook();
+                        hook(generation);
                     }
                 }
                 return;
@@ -280,25 +302,37 @@ async fn handle_event(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "an entry service".to_owned());
             let signal = data.get("signal").and_then(|v| v.as_str()).unwrap_or("its SLO");
+            let t_alert = data.get("t_alert_ns").and_then(|v| v.as_i64());
             if let Ok(mut s) = state.lock() {
-                s.last_alert = data.get("t_alert_ns").and_then(|v| v.as_i64()).map(iso_from_ns);
+                s.last_alert = t_alert.map(iso_from_ns);
             }
+            let key = match (t_alert, &event.id) {
+                (Some(t), _) => format!("alert:{t}"),
+                (None, Some(id)) => format!("alert-event:{id}"),
+                (None, None) => "alert".to_owned(),
+            };
             notifier.notify(
+                notification_id(&key),
                 "Veyltrace alert",
                 &format!("{services} breached {signal}. Diagnosing now; you'll get the verdict here."),
             );
         }
-        "run_progress" => match data.get("event").and_then(|v| v.as_str()) {
-            Some("done") => {
-                let run_id = data.get("run_id").and_then(|v| v.as_str()).unwrap_or("");
-                let text = verdict_text(target, pin, token, run_id).await;
-                notifier.notify("Veyltrace diagnosis ready", &text);
+        "run_progress" => {
+            let run_id = data.get("run_id").and_then(|v| v.as_str()).unwrap_or("");
+            let id = notification_id(&format!("run:{run_id}"));
+            match data.get("event").and_then(|v| v.as_str()) {
+                Some("done") => {
+                    let text = verdict_text(target, pin, token, run_id).await;
+                    notifier.notify(id, "Veyltrace diagnosis ready", &text);
+                }
+                Some("failed") => notifier.notify(
+                    id,
+                    "Veyltrace diagnosis failed",
+                    "Open Veyltrace to see why the run failed.",
+                ),
+                _ => {}
             }
-            Some("failed") => {
-                notifier.notify("Veyltrace diagnosis failed", "Open Veyltrace to see why the run failed.")
-            }
-            _ => {}
-        },
+        }
         _ => {}
     }
 }

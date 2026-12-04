@@ -22,6 +22,95 @@ vi.mock("@tauri-apps/plugin-barcode-scanner", () => ({
   scan: scanner.scan,
   cancel: scanner.cancel,
 }));
+// Android's own scanner plugin ("veyltrace-scanner"), reached through Tauri's core IPC.
+const core = vi.hoisted(() => ({
+  requestPermissions: vi.fn<(plugin: string) => Promise<unknown>>(),
+  invoke: vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  requestPermissions: core.requestPermissions,
+  invoke: core.invoke,
+}));
+
+type Platform = "android" | "ios";
+const SCAN = "plugin:veyltrace-scanner|scan";
+const CANCEL = "plugin:veyltrace-scanner|cancel";
+
+/**
+ * The phone's camera as the console sees it on `platform`: Android's veyltrace-scanner plugin or the
+ * iOS barcode plugin, driven the same way by the tests and checked for the platform's own calls.
+ */
+function camera(platform: Platform) {
+  const android = platform === "android";
+  let scanImpl: () => Promise<string> = () => Promise.reject(new Error("no scan set up"));
+  let cancelImpl: () => Promise<void> = () => Promise.resolve();
+  if (android) {
+    core.invoke.mockImplementation(async (cmd) => {
+      if (cmd === SCAN) return { content: await scanImpl() };
+      if (cmd === CANCEL) return cancelImpl();
+      throw new Error(`unexpected command ${cmd}`);
+    });
+  } else {
+    scanner.scan.mockImplementation(async () => ({
+      content: await scanImpl(),
+      format: "QR_CODE",
+      bounds: null,
+    }));
+    scanner.cancel.mockImplementation(() => cancelImpl());
+  }
+  const calls = (cmd: string) => core.invoke.mock.calls.filter(([c]) => c === cmd);
+  return {
+    permission(state: string) {
+      if (android) core.requestPermissions.mockResolvedValue({ camera: state });
+      else scanner.requestPermissions.mockResolvedValue(state);
+    },
+    permissionAsks(): number {
+      return (android ? core.requestPermissions : scanner.requestPermissions).mock.calls.length;
+    },
+    scanGives(content: string) {
+      scanImpl = () => Promise.resolve(content);
+    },
+    scanFails(error: Error) {
+      scanImpl = () => Promise.reject(error);
+    },
+    /** A scan that waits until cancel (or `finish`) ends it, as the real plugins do. */
+    pending() {
+      let finish: (content: string) => void = () => undefined;
+      scanImpl = () =>
+        new Promise((resolve, reject) => {
+          finish = resolve;
+          cancelImpl = () => {
+            reject(new Error("cancelled")); // what both plugins reject a cancelled scan with
+            return Promise.resolve();
+          };
+        });
+      return {
+        finish: (content: string) => {
+          finish(content);
+        },
+      };
+    },
+    scans(): number {
+      if (!android) {
+        for (const args of scanner.scan.mock.calls)
+          expect(args).toEqual([{ formats: ["QR_CODE"], windowed: true }]);
+        expect(core.invoke).not.toHaveBeenCalled();
+        return scanner.scan.mock.calls.length;
+      }
+      for (const args of calls(SCAN)) expect(args).toEqual([SCAN, { windowed: true }]);
+      for (const [plugin] of core.requestPermissions.mock.calls) expect(plugin).toBe("veyltrace-scanner");
+      expect(scanner.scan).not.toHaveBeenCalled(); // the barcode plugin is not in the Android build
+      expect(scanner.requestPermissions).not.toHaveBeenCalled();
+      return calls(SCAN).length;
+    },
+    cancels(): number {
+      if (!android) return scanner.cancel.mock.calls.length;
+      expect(scanner.cancel).not.toHaveBeenCalled();
+      for (const args of calls(CANCEL)) expect(args).toEqual([CANCEL]);
+      return calls(CANCEL).length;
+    },
+  };
+}
 
 const PIN = "ab12cd34ef560718293a4b5c6d7e8f90ab12cd34ef560718293a4b5c6d7e8f90";
 const LAN = "https://192.168.1.4:8443";
@@ -105,6 +194,8 @@ afterEach(() => {
   scanner.requestPermissions.mockReset();
   scanner.scan.mockReset();
   scanner.cancel.mockReset();
+  core.requestPermissions.mockReset();
+  core.invoke.mockReset();
   document.documentElement.classList.remove("qr-scanning");
 });
 
@@ -358,6 +449,110 @@ describe("pairing code as a secret on screen", () => {
     );
     expect(stored.some((entry) => entry.includes("ABCDE"))).toBe(false);
   });
+
+  it("does not name a device paired elsewhere while idle as the code's claimant", async () => {
+    // Review of #691 at c9dc12ce (Devices.tsx ~657): `before` came from the cached list, which is not
+    // polled while no code is shown, so a device paired meanwhile (CLI `pair`, another admin browser)
+    // showed up as "Paired: …" on the first poll and took the fresh code off the screen.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const viaCli = { ...present(deviceList.items[0]), device_id: "4a5b6c7d8e9f0012", name: "CLI laptop" };
+    const kitchen = {
+      ...present(deviceList.items[0]),
+      device_id: "3a4b5c6d7e8f9001",
+      name: "Kitchen tablet",
+    };
+    let listed = deviceList;
+    stubGateway({ "/devices": () => listed, "/pairing": answer(201, pairingCode()) });
+    renderAt("/devices");
+    expect(await screen.findByRole("rowheader", { name: /Pixel 8/ })).toBeTruthy();
+    listed = { ...deviceList, items: [...deviceList.items, viaCli] }; // paired elsewhere; no refetch here
+    fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.queryByText("Paired: CLI laptop")).toBeNull();
+    expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
+    expect(screen.getByRole("rowheader", { name: /CLI laptop/ })).toBeTruthy();
+
+    // The device that does use this code is still named.
+    listed = { ...listed, items: [...listed.items, kitchen] };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    expectNoCode();
+  });
+
+  it("falls back to the first poll for the devices listed before the code when the list cannot be read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const kitchen = {
+      ...present(deviceList.items[0]),
+      device_id: "3a4b5c6d7e8f9001",
+      name: "Kitchen tablet",
+    };
+    let listed = deviceList;
+    let failNext = false;
+    stubGateway({
+      "/devices": () => {
+        if (!failNext) return listed;
+        failNext = false;
+        return error(503, "unavailable");
+      },
+      "/pairing": answer(201, pairingCode()),
+    });
+    renderAt("/devices");
+    expect(await screen.findByRole("rowheader", { name: /Pixel 8/ })).toBeTruthy();
+    failNext = true; // the read right after the code is made fails
+    fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    expect(failNext).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
+    listed = { ...deviceList, items: [...deviceList.items, kitchen] };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    expectNoCode();
+  });
+
+  it("does not name a device paired elsewhere while idle when the list cannot be read", async () => {
+    // Review of #685: with the read after the code failing, the stale cached list stood in for it,
+    // so a device paired meanwhile from the CLI was shown as this code's claimant.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const elsewhere = {
+      ...present(deviceList.items[0]),
+      device_id: "3a4b5c6d7e8f9002",
+      name: "CLI laptop",
+    };
+    let listed = deviceList;
+    let failNext = false;
+    stubGateway({
+      "/devices": () => {
+        if (!failNext) return listed;
+        failNext = false;
+        return error(503, "unavailable");
+      },
+      "/pairing": answer(201, pairingCode()),
+    });
+    renderAt("/devices");
+    expect(await screen.findByRole("rowheader", { name: /Pixel 8/ })).toBeTruthy();
+    listed = { ...deviceList, items: [...deviceList.items, elsewhere] }; // paired from the CLI, unseen
+    failNext = true;
+    fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.queryByText("Paired: CLI laptop")).toBeNull();
+    expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
+  });
 });
 
 /** Fill the manual pairing form and press Pair. */
@@ -452,33 +647,52 @@ describe("pairing on the Connection screen", () => {
     expect(calls.some((c) => c.url.pathname === "/api/v1/pairing/claim")).toBe(false);
   });
 
-  it("scans a v2 QR code in the phone app and pairs with the pin it carries", async () => {
-    setLink();
-    scanner.requestPermissions.mockResolvedValue("granted");
-    scanner.scan.mockResolvedValue({ content: pairingCode().payload, format: "QR_CODE", bounds: null });
-    const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
-    renderAt("/connection");
-    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
-    expect(scanner.scan).toHaveBeenCalledWith({ formats: ["QR_CODE"], windowed: true });
-    const claim = present(calls.find((c) => c.url.pathname === "/api/v1/pairing/claim"));
-    expect(claim.headers.get("x-veyltrace-pin")).toBe(PIN);
-    expect(loadConnection()).toEqual({ origin: LAN, token: "new-device-token", pin: PIN });
-  });
+  it.each<Platform>(["android", "ios"])(
+    "scans a v2 QR code in the %s app and pairs with the pin it carries",
+    async (platform) => {
+      setLink(platform);
+      const cam = camera(platform);
+      cam.permission("granted");
+      cam.scanGives(pairingCode().payload);
+      const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
+      renderAt("/connection");
+      fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+      expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+      expect(cam.scans()).toBe(1);
+      const claim = present(calls.find((c) => c.url.pathname === "/api/v1/pairing/claim"));
+      expect(claim.headers.get("x-veyltrace-pin")).toBe(PIN);
+      expect(loadConnection()).toEqual({ origin: LAN, token: "new-device-token", pin: PIN });
+    },
+  );
 
-  it("says so when the camera is not allowed or the scan is cancelled", async () => {
-    setLink();
-    scanner.requestPermissions.mockResolvedValue("denied");
-    stubGateway();
-    renderAt("/connection");
-    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
-    expect(await screen.findByText(/^Veyltrace may not use the camera\./)).toBeTruthy();
-    expect(scanner.scan).not.toHaveBeenCalled();
-    scanner.requestPermissions.mockResolvedValue("granted");
-    scanner.scan.mockRejectedValue(new Error("Cancelled"));
-    fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
-    expect(await screen.findByText(/^Scanning was cancelled\./)).toBeTruthy();
-  });
+  it.each<Platform>(["android", "ios"])(
+    "on %s says so when the camera is not allowed or the scan is cancelled",
+    async (platform) => {
+      setLink(platform);
+      const cam = camera(platform);
+      cam.permission("denied");
+      stubGateway();
+      renderAt("/connection");
+      fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+      expect(await screen.findByText(/^Veyltrace may not use the camera\./)).toBeTruthy();
+      expect(cam.scans()).toBe(0);
+      cam.permission("prompt-with-rationale"); // still not an answer: never scan without a grant
+      fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+      await waitFor(() => {
+        expect(cam.permissionAsks()).toBe(2);
+      });
+      expect(await screen.findByText(/^Veyltrace may not use the camera\./)).toBeTruthy();
+      expect(cam.scans()).toBe(0);
+      cam.permission("granted");
+      cam.scanFails(new Error("Cancelled"));
+      fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+      expect(await screen.findByText(/^Scanning was cancelled\./)).toBeTruthy();
+      cam.scanFails(new Error("camera busy"));
+      fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
+      expect(await screen.findByText(/^The camera could not scan a code\./)).toBeTruthy();
+      expect(cam.scans()).toBe(2);
+    },
+  );
 
   it("claims pasted v2 pairing text, and fills in the form from v1 text", async () => {
     const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
@@ -701,8 +915,9 @@ describe("pairing review fixes", () => {
     const saved = { origin: "https://old.example:8443", token: "old-token", pin: "" };
     saveConnection(saved);
     setConnection(saved);
-    scanner.requestPermissions.mockResolvedValue("granted");
-    scanner.scan.mockResolvedValue({ content: pairingCode().payload, format: "QR_CODE", bounds: null });
+    const cam = camera("android");
+    cam.permission("granted");
+    cam.scanGives(pairingCode().payload);
     const calls = stubGateway({ "/pairing/claim": answer(201, claimed) });
     renderAt("/connection");
     fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
@@ -782,39 +997,18 @@ describe("pairing review fixes", () => {
   });
 });
 
-/** A scan that waits until the plugin's cancel() (or `finish`) ends it, as the real plugin does. */
-function pendingScan() {
-  let finish: (content: string) => void = () => undefined;
-  scanner.requestPermissions.mockResolvedValue("granted");
-  scanner.scan.mockImplementation(
-    () =>
-      new Promise((resolve, reject) => {
-        finish = (content) => {
-          resolve({ content, format: "QR_CODE", bounds: null });
-        };
-        scanner.cancel.mockImplementation(() => {
-          reject(new Error("cancelled")); // what the plugin's Kotlin side rejects with
-          return Promise.resolve();
-        });
-      }),
-  );
-  return {
-    finish: (content: string) => {
-      finish(content);
-    },
-  };
-}
-
 const isScanning = () => document.documentElement.classList.contains(SCANNING_CLASS);
 const scanEntry = () => {
   const state: unknown = window.history.state;
   return typeof state === "object" && state !== null && "veyltraceScan" in state;
 };
 
-describe("QR scan overlay (phone app)", () => {
+describe.each<Platform>(["android", "ios"])("QR scan overlay (%s app)", (platform) => {
   it("makes the page see-through with its own viewfinder, and Cancel stops the scan and restores it", async () => {
-    setLink();
-    pendingScan();
+    setLink(platform);
+    const cam = camera(platform);
+    cam.permission("granted");
+    cam.pending();
     stubGateway();
     renderAt("/connection");
     fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
@@ -822,11 +1016,11 @@ describe("QR scan overlay (phone app)", () => {
     expect(overlay.getByText("Point the camera at the QR code on your computer")).toBeTruthy();
     expect(isScanning()).toBe(true);
     expect(scanEntry()).toBe(true); // Back now has an entry of its own to pop
-    expect(scanner.scan).toHaveBeenCalledWith({ formats: ["QR_CODE"], windowed: true });
+    expect(cam.scans()).toBe(1);
 
     fireEvent.click(overlay.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByText(/^Scanning was cancelled\./)).toBeTruthy();
-    expect(scanner.cancel).toHaveBeenCalledOnce();
+    expect(cam.cancels()).toBe(1);
     expect(screen.queryByRole("dialog", { name: "Scanning a QR code" })).toBeNull();
     expect(isScanning()).toBe(false);
     await waitFor(() => {
@@ -834,9 +1028,11 @@ describe("QR scan overlay (phone app)", () => {
     });
   });
 
-  it("cancels the scan on Android Back", async () => {
-    setLink();
-    pendingScan();
+  it("cancels the scan on Back", async () => {
+    setLink(platform);
+    const cam = camera(platform);
+    cam.permission("granted");
+    cam.pending();
     stubGateway();
     renderAt("/connection");
     fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
@@ -845,14 +1041,16 @@ describe("QR scan overlay (phone app)", () => {
       window.history.back(); // what Android Back does in the webview
     });
     expect(await screen.findByText(/^Scanning was cancelled\./)).toBeTruthy();
-    expect(scanner.cancel).toHaveBeenCalledOnce();
+    expect(cam.cancels()).toBe(1);
     expect(isScanning()).toBe(false);
     expect(scanEntry()).toBe(false); // Back itself left the entry; nothing more is popped
   });
 
   it("restores the page and drops its history entry when a code is read", async () => {
-    setLink();
-    const scan = pendingScan();
+    setLink(platform);
+    const cam = camera(platform);
+    cam.permission("granted");
+    const scan = cam.pending();
     stubGateway({ "/pairing/claim": answer(201, claimed) });
     renderAt("/connection");
     fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
@@ -866,18 +1064,23 @@ describe("QR scan overlay (phone app)", () => {
     await waitFor(() => {
       expect(scanEntry()).toBe(false);
     });
-    expect(scanner.cancel).not.toHaveBeenCalled();
+    expect(cam.cancels()).toBe(0);
   });
 
   it("cancels the scan and restores the page when the screen goes away mid-scan", async () => {
-    setLink();
-    pendingScan();
+    setLink(platform);
+    const cam = camera(platform);
+    cam.permission("granted");
+    cam.pending();
     stubGateway();
     const { unmount } = renderAt("/connection");
     fireEvent.click(screen.getByRole("button", { name: "Scan QR code" }));
     await screen.findByRole("dialog", { name: "Scanning a QR code" });
     unmount();
-    expect(scanner.cancel).toHaveBeenCalledOnce();
+    expect(cam.cancels()).toBe(1);
     expect(isScanning()).toBe(false);
+    await waitFor(() => {
+      expect(scanEntry()).toBe(false); // and the scan's history entry goes with it
+    });
   });
 });
