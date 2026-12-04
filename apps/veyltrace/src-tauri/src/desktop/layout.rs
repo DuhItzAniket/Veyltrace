@@ -238,9 +238,12 @@ pub struct ShellSettings {
     /// localStorage (theme, saved views) from one launch to the next.
     #[serde(default)]
     pub port: Option<u16>,
-    /// Listen on the local network (`--allow-lan`) so a paired phone can connect.
+    /// Listen on the local network (`--allow-lan --lan-port`) so a paired phone can connect.
     #[serde(default)]
     pub lan: bool,
+    /// The HTTPS port phones use while `lan` is on. Kept once chosen: a paired phone saved it.
+    #[serde(default)]
+    pub lan_port: Option<u16>,
 }
 
 impl ShellSettings {
@@ -341,7 +344,7 @@ mod tests {
         let dir = scratch("settings");
         let file = dir.join("shell.json");
         assert_eq!(ShellSettings::load(&file), ShellSettings::default());
-        let settings = ShellSettings { port: Some(51234), lan: true };
+        let settings = ShellSettings { port: Some(51234), lan: true, lan_port: Some(52345) };
         settings.save(&file).unwrap();
         assert_eq!(ShellSettings::load(&file), settings);
         fs::write(&file, b"{not json").unwrap();

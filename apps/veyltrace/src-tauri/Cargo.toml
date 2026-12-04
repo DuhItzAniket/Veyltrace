@@ -21,13 +21,35 @@ tauri = { version = "~2.12", features = [] }
 tauri-plugin-opener = "~2.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The phone app's pinning forwarder (src/link/, #685): the webview cannot pin a self-signed
+# certificate, so it talks plain HTTP to 127.0.0.1 inside the app and this forwards over TLS,
+# accepting only the certificate whose SHA-256 the pairing QR code carried. Compiled on every
+# target so `cargo test` checks it on the desktop; only the phone apps start it. ring provides
+# the TLS crypto (no aws-lc build tools needed for Android), the SHA-256 and the random key.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+ring = "0.17"
 
 # Desktop only: the engine sidecar, one instance per user, remembered window size.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "~2.5"
 tauri-plugin-window-state = "~2.5"
-# The phone-pairing QR code, drawn as SVG from the gateway's `pair --json` payload.
-qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+
+# Phone only (#685): in-app QR scanning (camera permission asked only while scanning) and the
+# local notifications of the alert watcher. No push service.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "=2.5.3"
+tauri-plugin-notification = "=2.8.1"
+
+[dev-dependencies]
+# Tests of the pinning forwarder: a local TLS server with a throw-away self-signed certificate.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

@@ -1,0 +1,199 @@
+//! Phone shell (Android, iOS; #685): the pinning forwarder, in-app QR scanning, alert
+//! notifications and, on Android, the opt-in foreground service that keeps watching with the
+//! screen off. The UI is still the bundled console.
+//!
+//! - The forwarder (`link`) starts before the window, and the window gets `{port, key, platform}`
+//!   through an initialization script, so the console's first request already goes through it.
+//! - The QR scanner is `tauri-plugin-barcode-scanner`, which the console calls; the mobile-only
+//!   capability `capabilities/mobile.json` allows its scan, cancel and permission commands and
+//!   nothing else. The desktop app grants no capability.
+//! - The watch setting (target, pin, token, background) is kept in the app's private storage, so
+//!   watching resumes after the app restarts; Android keeps app storage out of backups
+//!   (`allowBackup="false"`), as it does the console's own webview storage that holds the token.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri_plugin_notification::{NotificationExt, PermissionState};
+
+use crate::link::watch::{Notifier, WatchRequest, WatchStatus, Watcher};
+use crate::link::{self, Control};
+
+const WATCH_FILE: &str = "watch.json";
+#[cfg(target_os = "android")]
+const PLATFORM: &str = "android";
+#[cfg(not(target_os = "android"))]
+const PLATFORM: &str = "ios";
+
+/// The runtime the forwarder and the watcher run on, kept for the app's lifetime.
+struct Runtime0(#[allow(dead_code)] tokio::runtime::Runtime); // reason: only held, never read
+
+/// The Android foreground-service plugin (`WatchPlugin.kt`); none on iOS.
+struct Background<R: Runtime>(Option<PluginHandle<R>>);
+
+pub fn configure(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    builder
+        .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(background_plugin())
+        .setup(|app| {
+            setup(app.handle()).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            Ok(())
+        })
+}
+
+fn background_plugin<R: Runtime>() -> TauriPlugin<R> {
+    PluginBuilder::new("veyltrace-background")
+        .setup(|app, api| {
+            #[cfg(target_os = "android")]
+            let handle = Some(api.register_android_plugin("dev.veyltrace.console", "WatchPlugin")?);
+            #[cfg(not(target_os = "android"))]
+            let handle = {
+                let _ = api;
+                None
+            };
+            app.manage(Background::<R>(handle));
+            Ok(())
+        })
+        .build()
+}
+
+fn setup(app: &AppHandle) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("veyltrace-link")
+        .enable_all()
+        .build()
+        .map_err(|e| format!("cannot start the network runtime: {e}"))?;
+    let notifier: Arc<dyn Notifier> = Arc::new(AppNotifier(app.clone()));
+    let control = Arc::new(MobileControl {
+        app: app.clone(),
+        watcher: Watcher::new(runtime.handle().clone(), notifier),
+        current: Mutex::new(None),
+    });
+    let link = link::start(runtime.handle(), control.clone()).map_err(|e| format!("cannot start the link: {e}"))?;
+    app.manage(Runtime0(runtime));
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .initialization_script(link.script(PLATFORM))
+        .build()
+        .map_err(|e| format!("cannot open the window: {e}"))?;
+    control.resume();
+    Ok(())
+}
+
+struct AppNotifier(AppHandle);
+
+impl Notifier for AppNotifier {
+    fn notify(&self, title: &str, body: &str) {
+        let _ = self.0.notification().builder().title(title).body(body).show();
+    }
+}
+
+struct MobileControl {
+    app: AppHandle,
+    watcher: Watcher,
+    /// The request in force (with its token), or None when off.
+    current: Mutex<Option<WatchRequest>>,
+}
+
+impl MobileControl {
+    fn file(&self) -> Option<PathBuf> {
+        self.app.path().app_data_dir().ok().map(|dir| dir.join(WATCH_FILE))
+    }
+
+    fn save(&self, request: Option<&WatchRequest>) {
+        let Some(path) = self.file() else { return };
+        match request {
+            Some(request) => {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if let Ok(json) = serde_json::to_vec(request) {
+                    let _ = std::fs::write(&path, json);
+                }
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+
+    /// Start watching again after an app restart, if it was on.
+    fn resume(&self) {
+        let saved = self
+            .file()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<WatchRequest>(&bytes).ok());
+        if let Some(request) = saved.filter(|r| r.enabled) {
+            let _ = self.set_watch(request);
+        }
+    }
+
+    fn permission(&self, ask: bool) -> String {
+        let notification = self.app.notification();
+        let state = if ask {
+            match notification.permission_state() {
+                Ok(PermissionState::Granted) => Ok(PermissionState::Granted),
+                _ => notification.request_permission(),
+            }
+        } else {
+            notification.permission_state()
+        };
+        match state {
+            Ok(PermissionState::Granted) => "granted",
+            Ok(PermissionState::Denied) => "denied",
+            Ok(_) => "prompt",
+            Err(_) => "unknown",
+        }
+        .to_owned()
+    }
+
+    fn background(&self, on: bool, host: &str) {
+        let Some(handle) = self.app.try_state::<Background<Wry>>().and_then(|b| b.0.clone()) else {
+            return;
+        };
+        let command = if on { "start" } else { "stop" };
+        let _ = handle.run_mobile_plugin::<serde_json::Value>(command, serde_json::json!({ "host": host }));
+    }
+
+    fn status(&self, notifications: String) -> WatchStatus {
+        let current = self.current.lock().ok().and_then(|c| c.clone());
+        WatchStatus {
+            enabled: current.as_ref().is_some_and(|c| c.enabled),
+            background: current.as_ref().is_some_and(|c| c.background),
+            state: self.watcher.state(),
+            notifications,
+            background_supported: cfg!(target_os = "android"),
+            last_alert: self.watcher.last_alert(),
+        }
+    }
+}
+
+impl Control for MobileControl {
+    fn watch_status(&self) -> WatchStatus {
+        self.status(self.permission(false))
+    }
+
+    fn set_watch(&self, request: WatchRequest) -> Result<WatchStatus, String> {
+        if !request.enabled {
+            self.watcher.stop();
+            self.background(false, "");
+            if let Ok(mut current) = self.current.lock() {
+                *current = None;
+            }
+            self.save(None);
+            return Ok(self.watch_status());
+        }
+        let notifications = self.permission(true);
+        self.watcher.start(&request).map_err(|e| e.to_string())?;
+        let host = link::tls::parse_target(&request.target).map(|t| t.authority()).unwrap_or_default();
+        self.background(request.background && cfg!(target_os = "android"), &host);
+        self.save(Some(&request));
+        if let Ok(mut current) = self.current.lock() {
+            *current = Some(request);
+        }
+        Ok(self.status(notifications))
+    }
+}
