@@ -76,6 +76,25 @@ describe("health chip", () => {
     expect(ai).toContain("or choose AI off when you start a run.");
   });
 
+  it("does not call the model optional while live diagnoses may need it", async () => {
+    // Customer trial D5: with live on, live.ai_modes (off and record by default; not in /health)
+    // also queues AI record runs, so "New runs use AI off ..., so they do not need it" was wrong.
+    const live = { ...aiOffline("off"), live: { enabled: true, receiving: true } };
+    expect(healthChip(live, null, false)).toMatchObject({ tone: "neutral", label: "AI model offline" });
+    expect(healthNote(live)).toBe(
+      "The AI model is offline: runs with AI off work, and live diagnoses with AI record (live.ai_modes) need it.",
+    );
+    stubGateway({ "/health": live });
+    renderAt("/");
+    expect(await screen.findByText("AI model offline")).toBeTruthy();
+    expect(screen.queryByText("AI model offline (optional)")).toBeNull();
+    const ai = await item("AI model");
+    expect(ai).toContain("Runs you start use AI off by default, so they do not need it.");
+    expect(ai).toContain("A live diagnosis also queues an AI record run when the gateway's live.ai_modes");
+    expect(ai).toContain("set live.ai_modes to [off] in the gateway's gateway.yaml.");
+    expect(ai).not.toContain("optional");
+  });
+
   it("says when it cannot reach the gateway and where to change it, hiding the stale parts", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
     renderAt("/");

@@ -21,7 +21,7 @@ import { Provenance } from "./Provenance";
 import { ReceiptPanel } from "./Receipt";
 import { SectionNav } from "./SectionNav";
 import { Timeline } from "./Timeline";
-import { AiModeChip, Failure, RunStateChip, Skeleton, shownError } from "./ui";
+import { AiModeChip, Failure, RefreshFailure, RunStateChip, Skeleton, refreshError, shownError } from "./ui";
 import { CandidateSet, Glossary, RankedTable, StatusBanner, TrialPanel } from "./Verdict";
 
 const POLL_MS = 2000; // run status refresh while queued or running (06 §5.1 polling fallback)
@@ -264,6 +264,8 @@ export function RunView() {
   });
   const s = status.data;
   const statusError = shownError(status);
+  // Progress polled every 2 s while the stream is down: a poll the gateway refused says so.
+  const statusStale = refreshError(status);
   useRunEvents(runId, s !== undefined && s.state !== "done" && s.state !== "failed", setStreaming);
   return (
     <section aria-labelledby="run-heading">
@@ -295,6 +297,7 @@ export function RunView() {
         )}
       </div>
       {statusError !== null && <Failure error={statusError} />}
+      {statusStale !== null && <RefreshFailure error={statusStale} />}
       {s === undefined && statusError === null && <VerdictSkeleton />}
       {s !== undefined && s.state !== "done" && <Progress status={s} />}
       {s?.state === "done" && <FinishedRun status={s} />}

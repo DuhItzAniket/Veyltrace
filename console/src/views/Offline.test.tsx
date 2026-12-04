@@ -4,9 +4,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { retryable } from "../App";
+import { newQueryClient, retryable } from "../App";
 import { ApiError, GatewayUnreachable, api, isUnreachable } from "../api";
-import { CONFIRMED, present, renderAt, stubGateway, stubGatewayAway } from "../test/gateway";
+import casesSynth from "../fixtures/cases-synth.json";
+import { CONFIRMED, Raw, present, renderAt, stubGateway, stubGatewayAway } from "../test/gateway";
 import { dataTime } from "./Offline";
 import { Failure } from "./ui";
 
@@ -89,6 +90,42 @@ describe("offline banner", () => {
     expect(banner.textContent).not.toMatch(/python/);
   });
 
+  it("closes open Details, which hangs over the page on a phone, on a tap elsewhere or Escape", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    renderAt("/live");
+    await waitFor(() => {
+      expect(bannerText()).not.toBeNull();
+    });
+    const details = present(document.querySelector<HTMLDetailsElement>(".offline details"));
+    details.open = true;
+    fireEvent.click(within(details).getByText(/^If Veyltrace runs on this computer/)); // inside: stays
+    expect(details.open).toBe(true);
+    fireEvent.click(document.body);
+    expect(details.open).toBe(false);
+    details.open = true;
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(details.open).toBe(false);
+    expect(document.activeElement).toBe(details.querySelector("summary"));
+  });
+
+  it("names CORS only when no answer came: a proxy's 502 is an answer", async () => {
+    // Before: the note that a browser reports a blocked cross-origin request "with this same error"
+    // also stood under a proxy's HTTP 502, which is no such error.
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response("Bad Gateway", { status: 502, headers: { "content-type": "text/plain" } }),
+      ),
+    );
+    renderAt("/live");
+    await waitFor(() => {
+      expect(bannerText()).not.toBeNull();
+    });
+    const details = present(document.querySelector<HTMLElement>(".offline details"));
+    expect(details.textContent).toContain("HTTP 502, error code http_error.");
+    expect(details.textContent).not.toContain("CORS");
+    expect(within(details).getByRole("link", { name: "Connection" })).toBeTruthy();
+  });
+
   it("asks again at once when the device is back online", async () => {
     const { away } = stubGatewayAway();
     away.down = true;
@@ -164,6 +201,38 @@ describe("offline banner", () => {
     });
   });
 
+  it("says when a refresh was refused, over the data it keeps, without the offline banner", async () => {
+    // Before: a gateway error on a refetch left the old data on screen with no sign at all.
+    let fail = false;
+    const refused = new Raw(
+      () =>
+        new Response(JSON.stringify({ error: { code: "internal", message: "the gateway failed." } }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    stubGateway({ "/cases": () => (fail ? refused : casesSynth) });
+    renderAt("/");
+    expect(await screen.findByText("067c1ba0c360")).toBeTruthy();
+    expect(screen.queryByText(/^Could not refresh/)).toBeNull();
+    fail = true;
+    focusWindow(); // the case list refetches, and the gateway answers 500
+    const line = await screen.findByText(
+      "Could not refresh: the gateway failed. This is the last data that loaded.",
+    );
+    expect(line.closest("[role=status]")?.querySelector("details")?.textContent).toContain(
+      "HTTP 500, error code internal.",
+    );
+    expect(screen.getByText("067c1ba0c360")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(bannerText()).toBeNull();
+    fail = false;
+    focusWindow();
+    await waitFor(() => {
+      expect(screen.queryByText(/^Could not refresh/)).toBeNull();
+    });
+  });
+
   it("does not open for an answer that is an error: that is the gateway's own reply", async () => {
     stubGateway();
     renderAt("/?dataset=nope"); // 404 from the gateway
@@ -185,6 +254,13 @@ describe("errors in plain words", () => {
     const abort = new DOMException("The operation was aborted.", "AbortError");
     vi.stubGlobal("fetch", () => Promise.reject(abort));
     await expect(api.health()).rejects.toBe(abort);
+  });
+
+  it("refetches stale data when the device is back online, though requests always go out", () => {
+    // networkMode "always" turns refetchOnReconnect off unless it is set (06 §5.1).
+    const options = newQueryClient().defaultQueryOptions({ queryKey: ["x"] });
+    expect(options.networkMode).toBe("always");
+    expect(options.refetchOnReconnect).toBe(true);
   });
 
   it("retries no answer and 5xx, never a 4xx", () => {

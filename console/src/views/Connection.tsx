@@ -7,12 +7,13 @@
 // history entry with the page to continue on, so Back never returns to a stale notice. Pairing
 // (paste the QR code's text) and the theme choice sit beside the form, so this is the one settings page.
 import { useQueryClient } from "@tanstack/react-query";
-import { type SyntheticEvent, useState } from "react";
+import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import {
   ApiError,
+  GatewayUnreachable,
   api,
   connection,
   gatewayOrigin,
@@ -79,16 +80,34 @@ export function Connection() {
   const [pairingBad, setPairingBad] = useState(false);
   const normalised = normaliseOrigin(origin);
   const invalid = normalised === null;
+  // A test is a request that can outlive this screen: these say, when it ends, whether the screen
+  // is still there and which history entry is on screen.
+  const mounted = useRef(false);
+  const shown = useRef(location.key);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    shown.current = location.key;
+  }, [location.key]);
 
   const candidate = (): Saved => ({ origin: normalised ?? "", token: token.trim() });
 
   const onTest = async () => {
+    const entry = location.key;
     setTesting(true);
     const outcome = await test(candidate());
+    // The person left this screen while the test ran (another page, or Back): its result is no
+    // longer theirs to see, and the page now on screen is not this one to rewrite.
+    if (!mounted.current) return;
     setResult(outcome);
     setTesting(false);
-    // A test that connects makes the 401 or no-gateway notice stale: drop it from this entry.
-    if (outcome.kind === "ok" && params.get("reason") !== null)
+    // A test that connects makes the 401 or no-gateway notice stale: drop it from this entry, if
+    // this entry is still the one on screen.
+    if (outcome.kind === "ok" && params.get("reason") !== null && shown.current === entry)
       void navigate({ search: "" }, { replace: true, state: location.state as unknown });
   };
 
@@ -274,7 +293,8 @@ export function Connection() {
                 <div className="notice-body">
                   <p>{result.text}</p>
                   <ErrorDetails error={result.error}>
-                    {isUnreachable(result.error) && (
+                    {/* Only a request that got no answer at all: a proxy's 502 to 504 is an answer. */}
+                    {result.error instanceof GatewayUnreachable && (
                       <p className="small muted">
                         A browser reports a stopped server, a wrong address, a missing network and a request
                         that its cross-origin (CORS) rules block, such as a console origin missing from the

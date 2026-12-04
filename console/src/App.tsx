@@ -1,7 +1,8 @@
 // Console app shell (docs/06 §5.2, §5.6): header with the Veyltrace mark, main navigation, the
 // gateway health chip, the theme switch and the offline banner; routes for the case list, run view,
 // live view and the Connection screen. Server state lives in TanStack Query, UI selection in the URL.
-// The app remembers the page it shows and reopens it after a restart (prefs.ts).
+// The console remembers the page it shows, and the desktop and phone apps reopen it after a restart
+// (prefs.ts); a browser opened on "/" shows the case list.
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import { type RefObject, useEffect, useRef } from "react";
 import {
@@ -15,7 +16,7 @@ import {
   useNavigate,
 } from "react-router";
 
-import { ApiError, NO_GATEWAY_EVENT, UNAUTHORIZED_EVENT, isUnreachable, resolvedOrigin } from "./api";
+import { ApiError, NO_GATEWAY_EVENT, UNAUTHORIZED_EVENT, inApp, isUnreachable, resolvedOrigin } from "./api";
 import { loadRoute, routeToRemember, saveRoute } from "./prefs";
 import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
@@ -93,6 +94,7 @@ function AuthWatcher() {
  * Remembers the page on screen (without notices or open sheets) for the gateway in use, and with
  * `restore`, reopens it once when the app starts on the bare start page: the desktop and phone apps
  * always start on "/", so after a restart (or an engine restart) the person is back where they were.
+ * Only the apps restore: in a browser, an address typed as "/" means the case list.
  */
 function RouteMemory({ restore }: { restore: boolean }) {
   const navigate = useNavigate();
@@ -156,7 +158,18 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
   useHeaderHeight(header);
   return (
     <>
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          // Focus the content without touching the URL, like the run view's in-page links: in the
+          // phone app's hash router "#main" reads as a page that does not exist.
+          const main = document.getElementById("main");
+          if (main === null) return;
+          e.preventDefault();
+          main.focus();
+        }}
+      >
         Skip to content
       </a>
       <AuthWatcher />
@@ -215,17 +228,25 @@ export function retryable(error: unknown): boolean {
   return isUnreachable(error) || (error instanceof ApiError && error.status >= 500);
 }
 
-const client = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: (count, error) => count < RETRIES && retryable(error),
-      // The gateway is often this machine (127.0.0.1), which the browser's "offline" flag says nothing
-      // about: always send the request, and let its answer or failure tell (views/Offline.tsx).
-      networkMode: "always",
+/** The app's query client: its retry policy and when queries go out (tests build one the same way). */
+export function newQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: (count, error) => count < RETRIES && retryable(error),
+        // The gateway is often this machine (127.0.0.1), which the browser's "offline" flag says
+        // nothing about: always send the request, and let its answer or failure tell (Offline.tsx).
+        networkMode: "always",
+        // networkMode "always" turns this off by default; stale data still refetches when the
+        // device comes back online (06 §5.1).
+        refetchOnReconnect: true,
+      },
+      mutations: { networkMode: "always" },
     },
-    mutations: { networkMode: "always" },
-  },
-});
+  });
+}
+
+const client = newQueryClient();
 
 // Refetch stale data when the app comes back to the foreground (visibilitychange, the default) and
 // also when its window gets the focus: a desktop window that was only behind another one is never
@@ -251,7 +272,7 @@ export function App() {
   return (
     <QueryClientProvider client={client}>
       <Router>
-        <AppRoutes restoreRoute />
+        <AppRoutes restoreRoute={inApp()} />
       </Router>
     </QueryClientProvider>
   );

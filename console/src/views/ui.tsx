@@ -1,4 +1,4 @@
-// Small shared pieces: error line, loading skeleton, pager, chips, the drawer, and the links every
+// Small shared pieces: error lines, loading skeleton, pager, chips, the drawer, and the links every
 // number needs (docs/06 §5.3 rule 2: atoms link to their row, verdict fields to their definition).
 // Status is always a word plus a shape; the colour only repeats it (rule 6).
 import { type ReactNode, useEffect, useRef } from "react";
@@ -53,12 +53,39 @@ export function Failure({ error, action = "load this" }: { error: Error; action?
 
 /**
  * The error to show in place of a query's content. None while there is data: a failed refetch keeps
- * the last data on screen. None when the server is only unreachable: the offline banner says so
- * once for the page, and the content loads by itself when the server answers again.
+ * the last data on screen (`refreshError` says so). None when the server is only unreachable: the
+ * offline banner says so once for the page, and the content loads by itself when the server answers.
  */
 export function shownError(query: { data: unknown; error: Error | null }): Error | null {
   if (query.data !== undefined || query.error === null || isUnreachable(query.error)) return null;
   return query.error;
+}
+
+/**
+ * The error of a refresh that failed while the last data stays on screen, when the gateway itself
+ * answered (a 5xx, a 4xx). The offline banner speaks only for "no answer", so without this the old
+ * data (a run's progress, the live tiles) would stay with no sign that it stopped updating.
+ */
+export function refreshError(query: { data: unknown; error: Error | null }): Error | null {
+  if (query.data === undefined || query.error === null || isUnreachable(query.error)) return null;
+  return query.error;
+}
+
+/** One small line over data that a refresh could not update: the reason, the code under Details. */
+export function RefreshFailure({ error }: { error: Error }) {
+  const reason =
+    error instanceof ApiError ? error.message.replace(/\.$/, "") : "something unexpected went wrong";
+  return (
+    <div role="status" className="refresh-failed">
+      <span className="shape" aria-hidden="true">
+        ▲
+      </span>
+      <div className="notice-body">
+        <p>Could not refresh: {reason}. This is the last data that loaded.</p>
+        <ErrorDetails error={error} />
+      </div>
+    </div>
+  );
 }
 
 /**

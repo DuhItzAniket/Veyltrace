@@ -748,6 +748,29 @@ details.error-details p {
 details.error-details code {
   overflow-wrap: anywhere;
 }
+/* A refresh that failed over data still on screen (views/ui.tsx RefreshFailure): one small amber
+   line, lighter than a notice, because what is shown is real data, only no longer the newest. */
+.refresh-failed {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  margin: 0.5rem 0;
+  padding: 0.35rem 0.75rem;
+  border-left: 3px solid var(--warn);
+  background: var(--warn-weak);
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+}
+.refresh-failed > .shape {
+  color: var(--warn);
+  font-weight: 700;
+}
+.refresh-failed p {
+  margin: 0;
+}
+.refresh-failed details.error-details {
+  margin-top: 0.1rem;
+}
 
 /* ---------- loading skeletons ---------- */
 
@@ -2181,10 +2204,25 @@ details.disclosure[open] > summary {
   .offline-actions {
     align-self: start;
   }
-  /* The banner sits in the sticky header: open Details must not cover the whole phone screen. */
-  .offline-details[open] {
-    max-height: 40vh;
+  /* The banner sits in the sticky header. On a phone, open Details drops down over the page instead
+     of growing the header (the header grew to 514 px of an 844 px screen, the section bar under it),
+     and scrolls when it is long. */
+  .offline {
+    position: relative;
+  }
+  .offline-details-body {
+    position: absolute;
+    top: 100%;
+    left: var(--gutter);
+    right: var(--gutter);
+    max-height: 50vh;
     overflow-y: auto;
+    padding: 0.2rem 0.8rem 0.6rem;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--warn);
+    border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+    box-shadow: var(--shadow-lg);
   }
 }
 

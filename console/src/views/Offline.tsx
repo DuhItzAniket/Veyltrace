@@ -11,8 +11,8 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
-import { api, isUnreachable } from "../api";
-import { ErrorDetails } from "./ui";
+import { GatewayUnreachable, api, isUnreachable } from "../api";
+import { errorDetail } from "./ui";
 
 const PROBE_FIRST_MS = 2_000; // a priori: the first new try soon after a failure
 const PROBE_MAX_MS = 30_000; // a priori: then at most twice a minute while the gateway is away
@@ -48,6 +48,28 @@ export function OfflineBanner() {
   const [error, setError] = useState<Error | null>(null);
   const [checking, setChecking] = useState(false);
   const retry = useRef<() => void>(() => undefined);
+  const details = useRef<HTMLDetailsElement>(null);
+
+  // Open Details hangs over the page on a phone: a tap elsewhere or Escape closes it, as it does the
+  // health panel.
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const box = details.current;
+      if (box?.open === true && e.target instanceof Node && !box.contains(e.target)) box.open = false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const box = details.current;
+      if (e.key !== "Escape" || box?.open !== true) return;
+      box.open = false;
+      box.querySelector("summary")?.focus();
+    };
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
 
   useEffect(() => {
     let down = false;
@@ -158,18 +180,29 @@ export function OfflineBanner() {
               <strong>Can&apos;t reach your Veyltrace server.</strong>{" "}
               {last === null ? "" : `Showing the last data from ${dataTime(last)}. `}Retrying…
             </p>
-            <ErrorDetails error={error} className="error-details offline-details">
-              <p className="small">
-                If Veyltrace runs on this computer, check that the app or the gateway is still running. If it
-                runs on another computer, check that it is on and that this device can reach it (the same
-                Wi-Fi, or Tailscale). To change the address or the token, open{" "}
-                <Link to="/connection">Connection</Link>.
-              </p>
-              <p className="small muted">
-                A browser reports a stopped server, a wrong address, no network and a request that its
-                cross-origin (CORS) rules block all with this same error.
-              </p>
-            </ErrorDetails>
+            {/* On a phone the body drops down over the page (styles.css), so the sticky header
+                does not grow to cover the screen. */}
+            <details className="error-details offline-details" ref={details}>
+              <summary>Details</summary>
+              <div className="offline-details-body">
+                <p className="small">
+                  <code>{errorDetail(error)}</code>
+                </p>
+                <p className="small">
+                  If Veyltrace runs on this computer, check that the app or the gateway is still running. If
+                  it runs on another computer, check that it is on and that this device can reach it (the same
+                  Wi-Fi, or Tailscale). To change the address or the token, open{" "}
+                  <Link to="/connection">Connection</Link>.
+                </p>
+                {/* Only a request that got no answer at all: a proxy's 502 to 504 is an answer. */}
+                {error instanceof GatewayUnreachable && (
+                  <p className="small muted">
+                    A browser reports a stopped server, a wrong address, no network and a request that its
+                    cross-origin (CORS) rules block all with this same error.
+                  </p>
+                )}
+              </div>
+            </details>
             <div className="offline-actions">
               {/* Visual only: the live region does not repeat "Checking…" on every try. */}
               <span className="offline-checking" aria-hidden="true">

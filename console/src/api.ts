@@ -47,6 +47,15 @@ export function pageHasNoGateway(loc: Pick<Location, "protocol" | "hostname"> = 
   return loc.protocol === "tauri:" || loc.hostname === "tauri.localhost";
 }
 
+/**
+ * True in the desktop and phone apps, false in a browser: Tauri marks every page its webviews show
+ * with `window.isTauri` (the desktop app shows the console from the engine's own address, as a
+ * browser would), and the phone apps' bundled console also has an origin of its own.
+ */
+export function inApp(): boolean {
+  return Reflect.get(window, "isTauri") === true || pageHasNoGateway();
+}
+
 /** The origin requests really go to, for display; "" when none is set and the page has no gateway. */
 export function resolvedOrigin(c: Connection = current): string {
   const origin = gatewayOrigin(c);

@@ -187,6 +187,32 @@ describe("connection", () => {
     }
   });
 
+  it("names CORS under a failed test only when no answer came at all", async () => {
+    stubGateway();
+    const gateway = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (url.origin === "http://192.0.2.21:8000")
+        return Promise.resolve(
+          new Response("Bad Gateway", { status: 502, headers: { "content-type": "text/plain" } }),
+        );
+      if (url.origin === "http://192.0.2.22:8000") return Promise.reject(new TypeError("Failed to fetch"));
+      return gateway(input, init);
+    });
+    renderAt("/connection");
+    const test = async (origin: string) => {
+      fireEvent.change(await screen.findByLabelText("Gateway URL"), { target: { value: origin } });
+      fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+      const text = await screen.findByText((content) => content.startsWith(`Can't reach ${origin}.`));
+      return present(text.parentElement?.querySelector("details")).textContent;
+    };
+    // A proxy's 502 is an answer: its status, and no word about CORS.
+    const proxy = await test("http://192.0.2.21:8000");
+    expect(proxy).toContain("HTTP 502, error code http_error.");
+    expect(proxy).not.toContain("CORS");
+    expect(await test("http://192.0.2.22:8000")).toContain("CORS");
+  });
+
   it("reads the pairing QR text and refuses anything else", () => {
     const text = '{"token":"t0k","url":"http://192.168.1.5:8107/","veyltrace_pair":1}';
     expect(parsePairing(text)).toEqual({ origin: "http://192.168.1.5:8107", token: "t0k" });

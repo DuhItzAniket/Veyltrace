@@ -18,7 +18,7 @@ import { useReducedMotion, useTokens } from "../tokens";
 import { RunEntry } from "./CaseList";
 import { type LiveSignal, SIGNAL_LABEL, formatValue, linesFor, liveOption } from "./liveOption";
 import { iso } from "./timelineModel";
-import { Chip, Failure, Skeleton, num, shownError, useSearchWith } from "./ui";
+import { Chip, Failure, RefreshFailure, Skeleton, num, refreshError, shownError, useSearchWith } from "./ui";
 
 const LiveChart = lazy(() => import("./LiveChart"));
 
@@ -508,6 +508,7 @@ function RedCharts() {
   });
   const data = series.data;
   const seriesError = shownError(series);
+  const seriesStale = refreshError(series);
   return (
     <section aria-labelledby="red-heading" className="card">
       <div className="card-head">
@@ -541,6 +542,7 @@ function RedCharts() {
         </div>
       </div>
       {seriesError !== null && <Failure error={seriesError} />}
+      {seriesStale !== null && <RefreshFailure error={seriesStale} />}
       {data === undefined ? (
         seriesError === null && <Skeleton label="Loading the series…" block className="skeleton-live" />
       ) : view === "table" ? (
@@ -583,6 +585,7 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
   });
   const byId = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
   const runsError = shownError(runs);
+  const runsStale = refreshError(runs);
   // This session's runs newest first (live status `run_ids` are in queue order), then earlier runs
   // by id. Run ids are hashes and `run_status` has no time, so that part is not newest first.
   const ids = [...new Set([...[...order].reverse(), ...[...byId.keys()].sort().reverse()])];
@@ -595,6 +598,7 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
         </Link>
       </div>
       {runsError !== null && <Failure error={runsError} />}
+      {runsStale !== null && <RefreshFailure error={runsStale} />}
       {runs.data === undefined ? (
         runsError === null && <Skeleton label="Loading the live runs…" lines={3} />
       ) : ids.length === 0 ? (
@@ -757,6 +761,8 @@ export function Live() {
   const [asking, setAsking] = useState(false);
   const healthError = shownError(health);
   const statusError = shownError(status);
+  // A refused refresh over data still on screen (a 503 `live_disabled` turns the page off instead).
+  const statusStale = off ? null : refreshError(status);
   return (
     <section aria-labelledby="live-heading" className="live">
       <div className="page-head">
@@ -800,6 +806,7 @@ export function Live() {
       {on && (
         <>
           {statusError !== null && <Failure error={statusError} />}
+          {statusStale !== null && <RefreshFailure error={statusStale} />}
           {status.data === undefined && statusError === null && <TilesSkeleton />}
           {status.data !== undefined && <StatusTiles status={status.data} />}
           <RedCharts />

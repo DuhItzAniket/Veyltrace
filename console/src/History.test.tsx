@@ -15,7 +15,7 @@ import {
 } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AppRoutes } from "./App";
+import { App, AppRoutes } from "./App";
 import { resolvedOrigin, setConnection } from "./api";
 import { loadRoute, routeToRemember, saveRoute } from "./prefs";
 import { CONFIRMED, Raw, present, stubGateway } from "./test/gateway";
@@ -25,6 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Reflect.deleteProperty(window.navigator, "clipboard");
+  Reflect.deleteProperty(window, "isTauri");
   setConnection({ origin: "", token: "" });
 });
 
@@ -214,6 +215,28 @@ describe("history on a page: choices replace, sheets push", () => {
     window.location.hash = "";
   });
 
+  it("skips to the content without a history entry, also in the phone's hash router", async () => {
+    // Before: under HashRouter the skip link's "#main" opened "No such page".
+    stubGateway();
+    window.location.hash = "#/live";
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <HashRouter>
+          <AppRoutes />
+        </HashRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("heading", { level: 2, name: "Live" })).toBeTruthy();
+    const skip = screen.getByRole("link", { name: "Skip to content" });
+    expect(skip.getAttribute("href")).toBe("#main");
+    fireEvent.click(skip);
+    expect(window.location.hash).toBe("#/live");
+    expect(screen.queryByText("No such page.")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+    window.location.hash = "";
+  });
+
   it("never touches the history for a theme change", async () => {
     stubGateway();
     const h = renderHistory(["/"]);
@@ -286,6 +309,64 @@ describe("history around the Connection screen", () => {
     expect(h.last()).toEqual({ action: "REPLACE", path: "/?dataset=synth" });
   });
 
+  it("leaves the page the person went to alone when a test connects after they left", async () => {
+    // Before: the test's late "drop the notice" resolved against /connection and replaced the page
+    // the person had gone to (Cases, or the page Back led to) with the Connection screen.
+    stubGateway();
+    const gateway = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const answer = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let hold = false;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+      return hold && path === "/api/v1/datasets"
+        ? answer.then(() => gateway(input, init))
+        : gateway(input, init);
+    });
+    const h = renderHistory(["/live", "/connection?reason=unauthorized"]);
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    hold = true; // the test's second request (/datasets) answers only after the person left
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Cases" }),
+    );
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(h.last()).toEqual({ action: "PUSH", path: "/" });
+    release();
+    expect(await screen.findByText("067c1ba0c360")).toBeTruthy(); // the held answers came
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.last()).toEqual({ action: "PUSH", path: "/" });
+    expect(screen.queryByRole("heading", { level: 2, name: "Connection" })).toBeNull();
+  });
+
+  it("leaves the page Back led to alone when a test connects afterwards", async () => {
+    stubGateway();
+    const gateway = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const answer = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let hold = false;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+      return hold && path === "/api/v1/datasets"
+        ? answer.then(() => gateway(input, init))
+        : gateway(input, init);
+    });
+    const h = renderHistory(["/live", "/connection?reason=unauthorized"]);
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    hold = true;
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    h.back();
+    expect(await screen.findByRole("heading", { level: 2, name: "Live" })).toBeTruthy();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.last()).toEqual({ action: "POP", path: "/live" });
+    expect(screen.getByRole("heading", { level: 2, name: "Live" })).toBeTruthy();
+  });
+
   it("replaces the Connection screen with the cases on Save", async () => {
     stubGateway();
     const h = renderHistory(["/live", "/connection"]);
@@ -325,8 +406,40 @@ describe("the last page and dataset across restarts", () => {
     expect(screen.queryByRole("heading", { name: `Run ${CONFIRMED}` })).toBeNull();
   });
 
+  it("reopens the last page in the desktop and phone apps only, not in a browser", async () => {
+    // Before: a browser opened on the bare address jumped to the page remembered there.
+    stubGateway();
+    saveRoute(resolvedOrigin(), `/runs/${CONFIRMED}`);
+    try {
+      render(<App />); // a browser tab on "/"
+      expect(await screen.findByText("067c1ba0c360")).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      cleanup();
+      saveRoute(resolvedOrigin(), `/runs/${CONFIRMED}`);
+      Reflect.set(window, "isTauri", true); // what Tauri sets on every page of the apps' webviews
+      render(<App />);
+      expect(await screen.findByRole("heading", { level: 2, name: `Run ${CONFIRMED}` })).toBeTruthy();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("does not remember the Connection screen: the app reopens the page before it", async () => {
+    stubGateway();
+    renderHistory([`/runs/${CONFIRMED}`]);
+    expect(await screen.findByRole("heading", { level: 2, name: `Run ${CONFIRMED}` })).toBeTruthy();
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Connection" }),
+    );
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    expect(loadRoute(resolvedOrigin())).toBe(`/runs/${CONFIRMED}`);
+  });
+
   it("keeps only pages, and of them only what outlives the moment", () => {
-    expect(routeToRemember("/connection", "?reason=unauthorized")).toBe("/connection");
+    // Not Connection: reopened by itself it would show none of the notices that explain it.
+    expect(routeToRemember("/connection", "?reason=unauthorized")).toBeNull();
+    expect(routeToRemember("/connection", "")).toBeNull();
+    expect(routeToRemember("/live", "?charts=table")).toBe("/live?charts=table");
     expect(routeToRemember(`/runs/${CONFIRMED}`, "?atom=Ed5c1d9ce83&ev_kind=spectrum")).toBe(
       `/runs/${CONFIRMED}?ev_kind=spectrum`,
     );

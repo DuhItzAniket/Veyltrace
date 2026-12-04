@@ -12,7 +12,17 @@ import type { CaseSummary, RunRequest, RunStatus } from "../../../contracts/gene
 import { api } from "../api";
 import { loadDataset, saveDataset } from "../prefs";
 import { SourceChips } from "./Provenance";
-import { AiModeChip, Chip, Failure, Pager, RunStateChip, StatusChip, shownError } from "./ui";
+import {
+  AiModeChip,
+  Chip,
+  Failure,
+  Pager,
+  RefreshFailure,
+  RunStateChip,
+  StatusChip,
+  refreshError,
+  shownError,
+} from "./ui";
 
 const PAGE = 50; // cases per page (a priori: one screen of rows)
 const AI_MODES: RunRequest["ai_mode"][] = ["off", "record", "replay"];
@@ -219,6 +229,8 @@ export function CaseList() {
   const defaultMode = health.data?.ai.default_mode ?? "off";
   const datasetsError = shownError(datasets);
   const casesError = shownError(cases);
+  // The job states poll every 2 s while a run is queued or running; any refresh can be refused.
+  const stale = refreshError(datasets) ?? refreshError(cases) ?? refreshError(runs);
   const page = cases.data;
   return (
     <section aria-labelledby="cases-heading">
@@ -250,6 +262,7 @@ export function CaseList() {
         )}
       </div>
       {datasetsError !== null && <Failure error={datasetsError} />}
+      {stale !== null && <RefreshFailure error={stale} />}
       {list === undefined ? (
         datasetsError === null && <CasesSkeleton label="Loading datasets…" />
       ) : dataset === undefined ? (

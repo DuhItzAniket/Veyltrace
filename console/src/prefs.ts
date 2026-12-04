@@ -1,6 +1,7 @@
 // What the console remembers between launches besides the connection and the theme (docs/06 §5.6):
 // the dataset last chosen on the case list, and the last page, so the desktop and phone apps reopen
-// where the person was. Both are kept in this device's localStorage and never sent anywhere.
+// where the person was (a browser does not: App.tsx). Both are kept in this device's localStorage
+// and never sent anywhere.
 
 const DATASET_KEY = "veyltrace.dataset";
 const ROUTE_KEY = "veyltrace.route";
@@ -30,8 +31,13 @@ export function saveDataset(dataset: string): void {
   write(DATASET_KEY, dataset);
 }
 
-/** The pages worth reopening: the case list, a run, Live and Connection (not the 404 page). */
-const PAGE = /^\/(?:runs\/[^/]+|live|connection)?$/;
+/**
+ * The pages worth reopening: the case list, a run and Live. Not Connection: reopened by itself it
+ * would show no notice, since the 401 and no-gateway notices come from a page the gateway refused
+ * (a phone app with no gateway saved would not say "No Veyltrace gateway answers here yet"), and it
+ * is one tap away. Not the 404 page.
+ */
+const PAGE = /^\/(?:runs\/[^/]+|live)?$/;
 /** Search keys that belong to one moment, not to the page: notices and open sheets. */
 const MOMENTARY = ["reason", "trial", "rank", "atom", "card"];
 

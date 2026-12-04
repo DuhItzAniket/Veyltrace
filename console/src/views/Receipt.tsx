@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ReplayHash, ReplayReport, RunManifest, RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, api } from "../api";
-import { Chip, Failure, HashText, type Tone, shownError } from "./ui";
+import { Chip, Failure, HashText, RefreshFailure, type Tone, refreshError, shownError } from "./ui";
 
 const REPLAY_POLL_MS = 2000; // replay status refresh while queued or running (as run status, 06 §5.1)
 
@@ -182,6 +182,8 @@ export function ReceiptPanel(props: {
   const busy = start.isPending || report?.state === "queued" || report?.state === "running";
   const none = replay.error instanceof ApiError && replay.error.status === 404;
   const replayError = none ? null : shownError(replay);
+  // Polled every 2 s while the replay runs: a poll the gateway refused says so over the last report.
+  const replayStale = none ? null : refreshError(replay);
   const receiptError = shownError(receipt);
   const p = receipt.data?.predicate;
   const ai = manifest?.ai;
@@ -214,6 +216,7 @@ export function ReceiptPanel(props: {
           <p className="muted">Not replayed since the gateway started.</p>
         )}
         {replayError !== null && <Failure error={replayError} />}
+        {replayStale !== null && <RefreshFailure error={replayStale} />}
       </div>
       {receiptError !== null && <Failure error={receiptError} />}
       <dl className="rows hashes">
