@@ -839,7 +839,15 @@ describe("pairing on the Connection screen", () => {
     stubGateway();
     renderAt("/connection");
     expect(await screen.findByText(/token saved/)).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Access token").value).toBe("");
+    // No field holds it (audit AND-16): "Token saved · Replace", and Replace opens an empty field.
+    expect(screen.queryByLabelText("Access token")).toBeNull();
+    expect(screen.getByText("Token saved")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("secret-saved-token");
+    expect([...document.querySelectorAll("input")].some((i) => i.value.includes("secret"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    const field = screen.getByLabelText<HTMLInputElement>("Access token");
+    expect(field.value).toBe("");
+    expect(document.activeElement).toBe(field);
     expect(document.body.textContent).not.toContain("secret-saved-token");
   });
 });
