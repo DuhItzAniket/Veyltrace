@@ -1,11 +1,14 @@
 // First-run guide (#685 Phase 3, decision 3): the gate opens it once on a first start and never over
 // a deep link or the Connection screen; Skip and Finish remember it; a computer gets the setup,
 // engine check, setup step and sample run; the phone app gets what it does, pairing, alerts, done.
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NO_GATEWAY_EVENT, setConnection } from "../api";
-import { loadOnboarded } from "../prefs";
+import { AppRoutes } from "../App";
+import { NO_GATEWAY_EVENT, resolvedOrigin, setConnection } from "../api";
+import { loadOnboarded, saveRoute } from "../prefs";
 import { navigation } from "../shell";
 import { CONFIRMED, health, present, renderAt, stubGateway } from "../test/gateway";
 
@@ -79,6 +82,48 @@ describe("first-run gate", () => {
     firstStart();
     window.localStorage.setItem("veyltrace.route", JSON.stringify({ origin: "x", route: "/live" }));
     stubGateway();
+    renderAt("/");
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Welcome to Veyltrace" })).toBeNull();
+  });
+
+  it("opens the guide again on the next start when it was neither finished nor skipped", async () => {
+    // Before: the first start remembered "/" at once, so after an engine restart (the desktop shell
+    // reloads the console on "/") or closing the app during the guide it never came back.
+    firstStart();
+    stubGateway();
+    renderAt("/");
+    expect(await welcome()).toBeTruthy();
+    cleanup();
+    expect(window.localStorage.getItem("veyltrace.route")).not.toBeNull(); // the device counts as used
+    expect(loadOnboarded()).toBe(false);
+    renderAt("/");
+    expect(await welcome()).toBeTruthy();
+    cleanup();
+    // The apps reopen the remembered page on "/": the unfinished guide wins over it.
+    saveRoute(resolvedOrigin(), `/runs/${CONFIRMED}`);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/"]}>
+          <AppRoutes restoreRoute />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await welcome()).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("heading", { name: `Run ${CONFIRMED}` })).toBeNull();
+  });
+
+  it("does not open the guide again on the next start once it was skipped", async () => {
+    firstStart();
+    stubGateway();
+    renderAt("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Skip setup" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
+    cleanup();
     renderAt("/");
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Welcome to Veyltrace" })).toBeNull();

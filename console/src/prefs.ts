@@ -1,7 +1,7 @@
 // What the console remembers between launches besides the connection and the theme (docs/06 §5.6):
 // the dataset last chosen on the case list, the last page, so the desktop and phone apps reopen
 // where the person was (a browser does not: App.tsx), and whether the first-run guide was finished
-// or skipped. All are kept in this device's localStorage and never sent anywhere.
+// or skipped (or opened and still pending). All are kept in this device's localStorage and never sent anywhere.
 
 const DATASET_KEY = "veyltrace.dataset";
 const ROUTE_KEY = "veyltrace.route";
@@ -31,13 +31,37 @@ function remove(key: string): void {
   }
 }
 
+/** `veyltrace.onboarded`: finished or skipped (the sample run and pairing count as finished). */
+const ONBOARDED_DONE = "1";
+/** `veyltrace.onboarded`: the guide opened by itself and was neither finished nor skipped yet. */
+const ONBOARDED_PENDING = "pending";
+
 /** True once the first-run guide was finished or skipped on this device (#685, Phase 3). */
 export function loadOnboarded(): boolean {
-  return read(ONBOARDED_KEY) === "1";
+  return read(ONBOARDED_KEY) === ONBOARDED_DONE;
 }
 
 export function saveOnboarded(): void {
-  write(ONBOARDED_KEY, "1");
+  write(ONBOARDED_KEY, ONBOARDED_DONE);
+}
+
+/**
+ * The first-run gate opened the guide: until Finish, Skip or the sample run, a start on the bare start
+ * page opens it again, also after a restart partway through (an engine restart reloads the console
+ * on "/", and by then the page memory says the device was used).
+ */
+export function markOnboardingPending(): void {
+  if (read(ONBOARDED_KEY) !== ONBOARDED_DONE) write(ONBOARDED_KEY, ONBOARDED_PENDING);
+}
+
+/**
+ * Whether a start on the bare start page opens the first-run guide: it was neither finished nor
+ * skipped, and either the gate opened it before (pending) or the device never used the console.
+ */
+export function guideDue(): boolean {
+  const state = read(ONBOARDED_KEY);
+  if (state === ONBOARDED_DONE) return false;
+  return state === ONBOARDED_PENDING || !usedBefore();
 }
 
 /** Settings > "Open the setup guide again". */

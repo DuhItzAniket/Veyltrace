@@ -6,9 +6,11 @@
 //
 // `FirstRunGate` opens the guide once per start until it is finished or skipped (`veyltrace.onboarded`,
 // prefs.ts), only when the console starts on the bare start page "/" of a device that never used the
-// console before: never over a link to a run or any other page, and never over the Connection screen
-// that a 401 or a missing gateway opened. While the guide is on screen those events leave it in place
-// (App.tsx AuthWatcher): its own steps say what to do, and its pairing step leads to that screen.
+// console before, or whose guide the gate opened and that was not finished (a restart partway through:
+// the gate marks it pending): never over a link to a run or any other page, and never over the
+// Connection screen that a 401 or a missing gateway opened. While the guide is on screen the 401 and
+// no-gateway events leave it in place (App.tsx AuthWatcher): its own steps say what to do, and its
+// pairing step leads to that screen.
 // The step and the chosen setup live in the URL (`?step=2&setup=phone`), replaced, not pushed.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -16,7 +18,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import { ApiError, api, connection, isUnreachable, phoneLink, resolvedOrigin } from "../api";
-import { loadOnboarded, saveOnboarded, usedBefore } from "../prefs";
+import { guideDue, markOnboardingPending, saveOnboarded } from "../prefs";
 import { shellAction, shellInfo } from "../shell";
 import { useDocumentTitle } from "../title";
 import { PhoneAlerts } from "./PhoneAlerts";
@@ -31,13 +33,13 @@ export function FirstRunGate() {
   const navigate = useNavigate();
   const location = useLocation();
   // Read while rendering the first page, before any effect remembers it as "used" (RouteMemory).
-  const [first] = useState(
-    () => location.pathname === "/" && location.search === "" && !loadOnboarded() && !usedBefore(),
-  );
+  const [first] = useState(() => location.pathname === "/" && location.search === "" && guideDue());
   const sent = useRef(false);
   useEffect(() => {
     if (!first || sent.current) return;
     sent.current = true;
+    // Until Finish, Skip or the sample run, the next start on "/" opens the guide again.
+    markOnboardingPending();
     void navigate(WELCOME_PATH, { replace: true });
   }, [first, navigate]);
   return null;

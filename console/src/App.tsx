@@ -30,7 +30,7 @@ import {
   phoneLink,
   resolvedOrigin,
 } from "./api";
-import { loadRoute, routeToRemember, saveRoute } from "./prefs";
+import { guideDue, loadRoute, routeToRemember, saveRoute } from "./prefs";
 import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
 import { Devices } from "./views/Devices";
@@ -130,14 +130,17 @@ function RouteMemory({ restore }: { restore: boolean }) {
   const location = useLocation();
   // Only the location the app started on counts; later ones are the person's own navigation.
   const start = useRef(`${location.pathname}${location.search}`);
+  // Read before any effect remembers this start: the first-run guide (FirstRunGate) wins over the
+  // remembered page while it is due, so the two never both navigate.
+  const [guide] = useState(guideDue);
   const restored = useRef(false);
   useEffect(() => {
     if (!restore || restored.current) return;
     restored.current = true;
-    if (start.current !== "/") return;
+    if (start.current !== "/" || guide) return;
     const route = loadRoute(resolvedOrigin());
     if (route !== null && route !== "/") void navigate(route, { replace: true });
-  }, [restore, navigate]);
+  }, [restore, guide, navigate]);
   useEffect(() => {
     const route = routeToRemember(location.pathname, location.search);
     if (route !== null) saveRoute(resolvedOrigin(), route);
