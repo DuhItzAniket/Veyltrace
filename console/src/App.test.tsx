@@ -34,6 +34,8 @@ describe("app shell", () => {
       "Live",
       "Devices",
       "Connection",
+      "Help",
+      "Settings",
     ]);
     expect(screen.getByRole("main")).toBeTruthy();
   });

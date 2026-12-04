@@ -32,10 +32,16 @@ import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
 import { Devices } from "./views/Devices";
 import { HealthChip } from "./views/Health";
+import { Help } from "./views/Help";
+import { Import } from "./views/Import";
 import { Live } from "./views/Live";
 import { OfflineBanner } from "./views/Offline";
 import { RunView } from "./views/RunView";
+import { Search } from "./views/Search";
+import { Settings } from "./views/Settings";
+import { Shortcuts } from "./views/Shortcuts";
 import { ThemeSwitch } from "./views/ThemeSwitch";
+import { FirstRunGate, Welcome } from "./views/Welcome";
 
 /** The Veyltrace mark: a V of two trace lines meeting at a root node. Decorative; the name is text. */
 export function BrandMark({ size = 28 }: { size?: number }) {
@@ -191,6 +197,8 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
       </a>
       <AuthWatcher />
       <RouteMemory restore={restoreRoute} />
+      <FirstRunGate />
+      <Shortcuts />
       <header className="app-header" ref={header}>
         <div className="app-header-inner">
           <h1 className="brand">
@@ -218,6 +226,12 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
               <li>
                 <NavLink to="/connection">Connection</NavLink>
               </li>
+              <li>
+                <NavLink to="/help">Help</NavLink>
+              </li>
+              <li>
+                <NavLink to="/settings">Settings</NavLink>
+              </li>
             </ul>
           </nav>
           <div className="header-tools">
@@ -234,6 +248,12 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
           <Route path="/live" element={<Live />} />
           <Route path="/devices" element={<Devices />} />
           <Route path="/connection" element={<Connection />} />
+          <Route path="/welcome" element={<Welcome />} />
+          <Route path="/help" element={<Help />} />
+          <Route path="/help/:topic" element={<Help />} />
+          <Route path="/import" element={<Import />} />
+          <Route path="/search" element={<Search />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
