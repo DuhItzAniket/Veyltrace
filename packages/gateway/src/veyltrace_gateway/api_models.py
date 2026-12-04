@@ -28,6 +28,7 @@ __all__ = [
     "DatasetSummary",
     "DeviceInfo",
     "DeviceList",
+    "DeviceRenameRequest",
     "ErrorBody",
     "ErrorDetail",
     "EvidencePage",
@@ -328,6 +329,13 @@ class DeviceList(_Envelope):
     #: SHA-256 of the LAN listener's certificate (64 lower-case hex), which phones pin; null with
     #: no LAN listener or a publicly trusted certificate.
     fingerprint: str | None
+
+
+class DeviceRenameRequest(_Envelope):
+    #: The device's new name in the Devices list. The gateway cleans it as at pairing (control
+    #: characters removed, spaces collapsed, at most 64 characters kept); it needs one visible
+    #: character. Names may repeat: the console then adds the first digits of each device's id.
+    name: str = Field(min_length=1, max_length=200)
 
 
 class PairingRequest(_Envelope):

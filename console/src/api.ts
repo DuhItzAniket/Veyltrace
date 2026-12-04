@@ -372,6 +372,9 @@ export const api = {
     post("/api/v1/pairing", {}, scope === undefined ? {} : { scope }),
   /** Forget a device: its token fails on its next request. */
   revokeDevice: (deviceId: string) => post("/api/v1/devices/{device_id}/revoke", { device_id: deviceId }),
+  /** Give a device another name (cleaned by the gateway); admin only; 409 for the v1.0 token. */
+  renameDevice: (deviceId: string, name: string) =>
+    post("/api/v1/devices/{device_id}/rename", { device_id: deviceId }, { name }),
   /**
    * Trade a pairing code for this device's own token (201), at `gateway` rather than the connection
    * in use: no token is sent (the code is the credential), only the origin and the pin. 401

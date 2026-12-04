@@ -4,6 +4,8 @@
 - `POST /pairing/claim` (no token; the code is the credential): the new device's token, once.
 - `GET /devices` (admin): every paired device, never a token or a hash.
 - `POST /devices/{device_id}/revoke` (admin): forget a device; its token fails on its next request.
+- `POST /devices/{device_id}/rename` (admin): give a device another name in the list; audited with
+  the names before and after (#685, Phase 3).
 
 Admin is decided by the guards (`guard.Security.is_admin`). Answers that carry a code or a token are
 sent with `Cache-Control: no-store`. Codes and tokens are never logged; the audit log records only
@@ -23,13 +25,14 @@ from fastapi.responses import JSONResponse
 from veyltrace_gateway.api_models import (
     DeviceInfo,
     DeviceList,
+    DeviceRenameRequest,
     ErrorBody,
     PairingClaim,
     PairingClaimRequest,
     PairingCode,
     PairingRequest,
 )
-from veyltrace_gateway.devices import Device, iso
+from veyltrace_gateway.devices import Device, NotRenamable, iso
 from veyltrace_gateway.errors import ApiError
 from veyltrace_gateway.guard import Security, client_address
 
@@ -169,5 +172,35 @@ def pairing_router(security: Security) -> APIRouter:
             reason="self" if current is not None and current.device_id == device.device_id else "admin",
         )  # fmt: skip
         return device_info(device, None, current)
+
+    @router.post("/devices/{device_id}/rename", response_model=DeviceInfo)
+    def post_rename(http: Request, device_id: str, request: DeviceRenameRequest) -> DeviceInfo:
+        require_admin(http)
+        current = security.device(http.scope)
+        try:
+            renamed = security.devices.rename(device_id, request.name)
+        except NotRenamable:
+            raise ApiError(
+                409, "device_not_renamable",
+                "the token paired before v1.1 has no name of its own; pair that device again to name it",
+            ) from None  # fmt: skip
+        except ValueError as exc:
+            raise ApiError(422, "invalid_request", f"name: {exc}") from None
+        except OSError as exc:  # the device file could not be written: the old name stays
+            raise ApiError(
+                500, "rename_failed",
+                "the device keeps its old name: its file could not be written "
+                f"({type(exc).__name__}); try again",
+            ) from exc  # fmt: skip
+        if renamed is None:
+            raise ApiError(404, "device_not_found", "no paired device has this id")
+        before, after = renamed
+        if before.name != after.name:
+            security.audit.write(
+                "device_renamed", client=client_address(http.scope), listener=security.listener(http.scope),
+                device_id=after.device_id, device_name=after.name, old_name=before.name,
+            )  # fmt: skip
+        seen = next((s for d, s in security.devices.devices() if d.device_id == after.device_id), None)
+        return device_info(after, seen, current)
 
     return router

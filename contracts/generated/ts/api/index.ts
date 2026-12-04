@@ -185,6 +185,11 @@ export interface DeviceList {
   pairing_url: string | null;
 }
 
+/** `openapi.json` #/components/schemas/DeviceRenameRequest. */
+export interface DeviceRenameRequest {
+  name: string;
+}
+
 /** `openapi.json` #/components/schemas/ErrorDetail. */
 export interface ErrorDetail {
   code: string;
@@ -849,6 +854,27 @@ export interface paths {
       requestBody?: never;
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": DeviceList } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/devices/{device_id}/rename": {
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: { device_id: string };
+        cookie?: never;
+      };
+      requestBody: { content: { "application/json": DeviceRenameRequest } };
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": DeviceInfo } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };

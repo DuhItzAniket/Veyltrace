@@ -19,11 +19,12 @@ was refused and who started analyses. The log is local, append-only and outside 
   `audit.log` (the next line chains onto what is left), and it shows nothing to someone who rewrites
   the rest of the chain: it is not a signature.
 - Fields: `t` (UTC, seconds), `event`, and the event's details: `client` (address), `listener`,
-  `device_id`, `device_name`, `route`, `outcome`, `reason`. Callers pass only these names; values are
-  strings, ints or bools. **Never** a token, a pairing code, a request body or a header value.
+  `device_id`, `device_name`, `old_name` (a renamed device's name before), `route`, `outcome`,
+  `reason`. Callers pass only these names; values are strings, ints or bools. **Never** a token,
+  a pairing code, a request body or a header value.
 - It lives under `gateway/`, never under `runs/`: no receipt, replay or benchmark reads it.
 - More than one process writes it: the gateway, and `python -m veyltrace_gateway pair` or `devices
-  revoke` (from `docker exec` on a server). So every append takes an exclusive lock on
+  revoke|rename` (from `docker exec` on a server). So every append takes an exclusive lock on
   `audit.lock` beside it and reads the previous line from the file itself, never from memory; a
   cached hash broke the chain the first time the CLI wrote between two gateway lines (#685, found
   in the Docker check).
@@ -53,6 +54,7 @@ Event = Literal[
     "pairing_refused",
     "pairing_cancelled",
     "device_revoked",
+    "device_renamed",
     "auth_failed",
     "rate_limited",
     "cross_site_refused",
@@ -62,7 +64,18 @@ Event = Literal[
 EVENTS: Final = frozenset(get_args(Event))
 #: The only detail keys a line may carry (module docstring); anything else is a programming error.
 AUDIT_FIELDS: Final = frozenset(
-    {"client", "listener", "device_id", "device_name", "route", "outcome", "reason", "scope", "count"}
+    {
+        "client",
+        "listener",
+        "device_id",
+        "device_name",
+        "old_name",
+        "route",
+        "outcome",
+        "reason",
+        "scope",
+        "count",
+    }
 )
 _GENESIS: Final = "0" * 64
 _MIB: Final = 1024 * 1024

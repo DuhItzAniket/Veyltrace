@@ -1,10 +1,11 @@
 // What the console remembers between launches besides the connection and the theme (docs/06 §5.6):
-// the dataset last chosen on the case list, and the last page, so the desktop and phone apps reopen
-// where the person was (a browser does not: App.tsx). Both are kept in this device's localStorage
-// and never sent anywhere.
+// the dataset last chosen on the case list, the last page, so the desktop and phone apps reopen
+// where the person was (a browser does not: App.tsx), and whether the first-run guide was finished
+// or skipped. All are kept in this device's localStorage and never sent anywhere.
 
 const DATASET_KEY = "veyltrace.dataset";
 const ROUTE_KEY = "veyltrace.route";
+const ONBOARDED_KEY = "veyltrace.onboarded";
 
 function read(key: string): string | null {
   try {
@@ -20,6 +21,37 @@ function write(key: string, value: string): void {
   } catch {
     // Storage blocked: the choice lasts until the page reloads.
   }
+}
+
+function remove(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Storage blocked: nothing was saved either.
+  }
+}
+
+/** True once the first-run guide was finished or skipped on this device (#685, Phase 3). */
+export function loadOnboarded(): boolean {
+  return read(ONBOARDED_KEY) === "1";
+}
+
+export function saveOnboarded(): void {
+  write(ONBOARDED_KEY, "1");
+}
+
+/** Settings > "Open the setup guide again". */
+export function clearOnboarded(): void {
+  remove(ONBOARDED_KEY);
+}
+
+/**
+ * True when this device used the console before the first-run guide existed: it remembers a page
+ * (any console since v1.0.1 saves one) or a dataset. Such a person is not shown the guide by itself;
+ * Settings and Help still open it.
+ */
+export function usedBefore(): boolean {
+  return read(ROUTE_KEY) !== null || read(DATASET_KEY) !== null;
 }
 
 /** The dataset last chosen on the case list, or null. */

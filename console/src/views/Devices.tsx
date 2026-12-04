@@ -1,6 +1,7 @@
 // Devices page (ADR 20261204-ak-connections-and-security, docs/06 §3.6): the devices paired with this
-// gateway, each with its own token that Revoke cuts off on its next request, and a panel that makes a
-// one-time pairing code with its QR code. Only an admin may do either: the computer that runs
+// gateway, each with its own token that Revoke cuts off on its next request and a name that Rename
+// changes (#685 Phase 3), and a panel that makes a one-time pairing code with its QR code. Only an
+// admin may do any of these: the computer that runs
 // Veyltrace (loopback) or a device paired as admin; others get 403 `admin_required`. A code lives in
 // this page's memory only, never in a URL, storage or a log, and only after a click: the desktop app's
 // Engine > Pair a phone… opens `/devices?pair=1`, which counts as one, makes a code at once and then
@@ -8,27 +9,24 @@
 // the list, polled every few seconds while it is shown, or when its countdown runs out.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 
 import type { DeviceInfo, PairingCode } from "../../../contracts/generated/ts/api";
-import { ApiError, api, connection, switchConnection } from "../api";
+import { api } from "../api";
 import { formatFingerprint } from "../connection";
-import { Drawer, Failure, Skeleton, shownError } from "./ui";
+import {
+  ADMIN_ONLY,
+  DeviceButtons,
+  When,
+  isAdminRequired,
+  listedNames,
+  useDeviceActions,
+} from "./deviceActions";
+import { Failure, Skeleton, shownError } from "./ui";
 
-const ADMIN_ONLY = "Only the computer that runs Veyltrace, or an admin device, can manage devices.";
 const NOT_REACHABLE =
   "Other devices can't reach this gateway yet. In the desktop app turn on Engine > Listen on the local network; from a checkout, start it with --allow-lan --lan-port 8443.";
 const POLL_MS = 5_000; // a priori: a phone that just paired shows up within a few seconds
-
-function isAdminRequired(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 403 && error.code === "admin_required";
-}
-
-/** An ISO time as this device shows dates, in a <time> element that keeps the exact value. */
-function When({ iso }: { iso: string }) {
-  const date = new Date(iso);
-  return <time dateTime={iso}>{Number.isNaN(date.getTime()) ? iso : date.toLocaleString()}</time>;
-}
 
 /** `text` (UTF-8) in base64, for a data: URL. */
 function base64(text: string): string {
@@ -80,29 +78,6 @@ function pairedSince(code: PairingCode, devices: readonly DeviceInfo[]): DeviceI
   const madeAt = epochSeconds(code.expires_at) - code.expires_in_s;
   // NaN compares false, so an unreadable time leaves the device out (the code then runs out as usual).
   return devices.filter((d) => !d.legacy && epochSeconds(d.created_at) > madeAt);
-}
-
-/**
- * The name each device is listed under: its own, plus the first hex digits of its id when another
- * listed device has the same name ("Moto g35 · b7e4"), so Revoke cannot be pressed on the wrong one.
- * Four digits, or more when two devices with that name share those four.
- */
-function listedNames(devices: readonly DeviceInfo[]): ReadonlyMap<string, string> {
-  const byName = new Map<string, DeviceInfo[]>();
-  for (const d of devices) byName.set(d.name, [...(byName.get(d.name) ?? []), d]);
-  const names = new Map<string, string>();
-  for (const [name, same] of byName) {
-    if (same.length === 1) {
-      for (const d of same) names.set(d.device_id, name);
-      continue;
-    }
-    let digits = 4;
-    const longest = Math.max(...same.map((d) => d.device_id.length));
-    while (digits < longest && new Set(same.map((d) => d.device_id.slice(0, digits))).size < same.length)
-      digits += 1;
-    for (const d of same) names.set(d.device_id, `${name} · ${d.device_id.slice(0, digits)}`);
-  }
-  return names;
 }
 
 /** Seconds left on the code shown since `shownAt` (ms), ticking once a second while one is shown. */
@@ -335,45 +310,15 @@ function PairingPanel({
 }
 
 export function Devices() {
-  const navigate = useNavigate();
-  const client = useQueryClient();
   const [polling, setPolling] = useState(false);
   const devices = useQuery({
     queryKey: ["devices"],
     queryFn: () => api.devices(),
     refetchInterval: polling ? POLL_MS : false,
   });
-  const [revoking, setRevoking] = useState<DeviceInfo | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [revokeError, setRevokeError] = useState<Error | null>(null);
-
-  const onRevoke = async (device: DeviceInfo) => {
-    setBusy(true);
-    setRevokeError(null);
-    try {
-      await api.revokeDevice(device.device_id);
-      setRevoking(null);
-      if (device.current) {
-        // This console's own token is gone: keep the address and pin, drop the token, pair again.
-        const next = { ...connection(), token: "" };
-        void switchConnection(next);
-        client.clear();
-        void navigate("/connection", { replace: true });
-        return;
-      }
-      await client.invalidateQueries({ queryKey: ["devices"] });
-    } catch (e) {
-      setRevokeError(e instanceof Error ? e : new Error(String(e)));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const error = shownError(devices);
   const items = devices.data?.items ?? [];
-  const names = listedNames(items);
-  const nameOf = (d: DeviceInfo) => names.get(d.device_id) ?? d.name;
-  const revokingName = revoking === null ? "" : nameOf(revoking);
+  const { open, nameOf, dialog } = useDeviceActions(items);
   return (
     <section aria-labelledby="devices-heading">
       <div className="page-head">
@@ -396,7 +341,6 @@ export function Devices() {
         <div className="settings">
           <section className="card" aria-labelledby="paired-heading">
             <h3 id="paired-heading">Paired devices</h3>
-            {revokeError !== null && <Failure error={revokeError} action="revoke the device" />}
             {error !== null ? (
               <Failure error={error} action="load the devices" />
             ) : devices.data === undefined ? (
@@ -416,7 +360,7 @@ export function Devices() {
                       <th scope="col">Paired</th>
                       <th scope="col">Last seen</th>
                       <th scope="col">
-                        <span className="visually-hidden">Revoke</span>
+                        <span className="visually-hidden">Rename or revoke</span>
                       </th>
                     </tr>
                   </thead>
@@ -436,17 +380,7 @@ export function Devices() {
                           {d.last_seen_at === null ? "Not yet" : <When iso={d.last_seen_at} />}
                         </td>
                         <td className="wide">
-                          <button
-                            type="button"
-                            className="btn btn-small"
-                            aria-label={`Revoke ${nameOf(d)}`}
-                            onClick={() => {
-                              setRevokeError(null);
-                              setRevoking(d);
-                            }}
-                          >
-                            Revoke
-                          </button>
+                          <DeviceButtons device={d} name={nameOf(d)} open={open} />
                         </td>
                       </tr>
                     ))}
@@ -458,45 +392,7 @@ export function Devices() {
           <PairingPanel devices={devices.data?.items} onShown={setPolling} />
         </div>
       )}
-      {revoking !== null && (
-        <Drawer
-          label={`Revoke ${revokingName}?`}
-          title={`Revoke ${revokingName}?`}
-          onClose={() => {
-            setRevoking(null);
-          }}
-        >
-          <p>
-            {revokingName} can no longer reach this server: its token stops working on its next request, and
-            it must pair again to come back.
-          </p>
-          {revoking.current && (
-            <p>
-              <strong>This is the device you are using.</strong> This console is signed out and opens the
-              Connection screen.
-            </p>
-          )}
-          <div className="actions">
-            <button
-              type="button"
-              className="btn btn-danger"
-              disabled={busy}
-              onClick={() => void onRevoke(revoking)}
-            >
-              {busy ? "Revoking…" : `Revoke ${revokingName}`}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setRevoking(null);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </Drawer>
-      )}
+      {dialog}
     </section>
   );
 }

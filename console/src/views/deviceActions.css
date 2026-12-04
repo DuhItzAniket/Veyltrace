@@ -1,0 +1,13 @@
+/* Rename and Revoke of a paired device (Devices page, Settings). Tokens from styles.css. */
+.device-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.rename-form {
+  display: grid;
+  gap: 0.75rem;
+}
+.rename-form input {
+  width: 100%;
+}
