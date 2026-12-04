@@ -306,6 +306,50 @@ fn the_watcher_notifies_an_alert_and_stops_when_refused() {
     assert!(watcher.start(&req).is_err());
 }
 
+#[test]
+fn the_refused_hook_runs_once_on_a_401() {
+    // Review of #685: after a 401 the watcher stopped, but the Android foreground service kept
+    // running and watch.json still said enabled. The shell now stops both from this hook.
+    let rt = runtime();
+    let (port, pin) = rt.block_on(tls_server());
+    let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+    let watcher = Watcher::new(rt.handle().clone(), recorder.clone());
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = calls.clone();
+    watcher.on_refused(move || {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    let mut req = WatchRequest {
+        enabled: true,
+        background: true,
+        target: format!("https://127.0.0.1:{port}"),
+        pin: Some(pin),
+        token: "good".to_owned(),
+    };
+    // An accepted token never runs the hook.
+    watcher.start(&req).unwrap();
+    assert!(wait_for(|| !recorder.0.lock().unwrap().is_empty()), "no notification");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // A refused one runs it exactly once, after the state is `refused`, and does not retry.
+    req.token = "revoked".to_owned();
+    watcher.start(&req).unwrap();
+    assert!(wait_for(|| calls.load(std::sync::atomic::Ordering::SeqCst) > 0), "hook not run");
+    assert_eq!(watcher.state(), "refused");
+    std::thread::sleep(BACKOFF_GRACE);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let stopped = recorder.0.lock().unwrap().iter().filter(|(t, _)| t == "Veyltrace alerts stopped").count();
+    assert_eq!(stopped, 1);
+    // A watch that was stopped before its refusal arrived does not run the hook.
+    watcher.start(&req).unwrap();
+    watcher.stop();
+    std::thread::sleep(BACKOFF_GRACE);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(watcher.state(), "off");
+}
+
+/// Longer than the first reconnect back-off (2 s), so a retry after a refusal would be seen.
+const BACKOFF_GRACE: Duration = Duration::from_millis(2500);
+
 fn wait_for(mut done: impl FnMut() -> bool) -> bool {
     for _ in 0..100 {
         if done() {

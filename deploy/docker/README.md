@@ -38,8 +38,19 @@ Without Compose:
 ```sh
 docker volume create veyltrace-data
 docker run -d --name veyltrace --restart unless-stopped \
-  -p 8443:8443 -v veyltrace-data:/data veyltrace:1.0.1
+  -p 127.0.0.1:8443:8443 -v veyltrace-data:/data veyltrace:1.0.1
 ```
+
+### Open the port to your network
+
+Both commands above publish port 8443 on the host's `127.0.0.1` only, so at first only the host itself can reach the gateway. To let phones and other computers in, publish it on one of the host's own addresses instead:
+
+- Compose: in `compose.yaml`, change `"127.0.0.1:8443:8443"` to `"<LAN or tailnet address>:8443:8443"`, for example `"192.168.1.20:8443:8443"` or `"100.x.y.z:8443:8443"`, and run `docker compose -f deploy/docker/compose.yaml up -d` again.
+- `docker run`: use `-p <LAN or tailnet address>:8443:8443`.
+
+Publishing on one address keeps the port off the host's other interfaces (a public one on a VPS, for example). `"8443:8443"` without an address publishes it on every interface.
+
+**Docker's published ports bypass the host's firewall.** Docker inserts its own iptables rules ahead of ufw's and firewalld's, so a firewall that allows only SSH still lets a published port through. Your firewall does not protect this port: the address you publish it on does. On a server with a public address, publish on the LAN or tailnet address only, never on all interfaces.
 
 On first start the gateway generates a self-signed certificate in `/data/gateway/tls/`. It then logs the URL and the certificate's SHA-256 fingerprint (`devices connect to ...; certificate SHA-256: ...`). Off loopback it speaks HTTPS only, and every API route except `GET /api/v1/health` and the pairing claim needs a device token. The container's health check calls `/api/v1/health` over TLS from inside the container.
 
@@ -69,7 +80,7 @@ docker exec -it veyltrace python -m veyltrace_gateway pair \
 - Add `--admin` for a device that may itself pair and revoke devices. Add `--json` or `--no-qr` for text-only output.
 - The code is valid for 5 minutes (`security.pairing_ttl_s`) and works once. Check that the fingerprint the device shows matches the one `pair` printed.
 
-A browser will warn about the self-signed certificate. Compare the fingerprint it shows with the one the gateway logged before you accept it.
+A browser will warn about the self-signed certificate. Compare the fingerprint it shows with the one the gateway logged before you accept it. Safari on macOS and iOS may refuse the certificate even then, because Apple limits server certificates to 825 days and this one is valid for 5 years (*not tested*); use another browser there. The phone app pins the certificate and is not affected.
 
 ### Pairing URL in the console
 
@@ -99,7 +110,7 @@ A revoke takes effect on the device's next request, in the running gateway too.
 | `/data/gateway/tls/cert.pem`, `key.pem` | the self-signed certificate and its private key (owner-only) |
 | `/data/gateway/devices/` | one file per paired device (token stored only as SHA-256) |
 | `/data/gateway/pairing/` | pending pairing codes (SHA-256 only) |
-| `/data/gateway/audit.log`, `audit.1.log` | the hash-chained audit log (rotated at `security.audit_max_mb`) |
+| `/data/gateway/audit.log`, `audit.1.log` … `audit.5.log` | the hash-chained audit log (rotated at `security.audit_max_mb`; `security.audit_keep_files` older files are kept) |
 | `/data/runs/` | run directories |
 | `/data/<datasets>`, `/data/answer_keys/` | fetched datasets and their evaluation-only answer keys |
 

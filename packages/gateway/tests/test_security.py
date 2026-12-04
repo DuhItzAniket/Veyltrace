@@ -398,7 +398,7 @@ def _capture_uvicorn(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def test_allow_lan_serves_https_with_a_generated_certificate_and_the_v1_token(
     data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """#685: a v1.0 token keeps working (migrated as an admin device), and the LAN bind gets a
+    """#685: a v1.0 token keeps working (migrated as a device-scope device), and the LAN bind gets a
     self-signed certificate instead of plain HTTP."""
     store_token(TOKEN, token_path(data_root))
     seen = _capture_uvicorn(monkeypatch)

@@ -33,10 +33,13 @@ export function PhoneAlerts() {
   const status = useQuery({ queryKey: KEY, queryFn: linkWatchStatus, refetchInterval: POLL_MS });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const paired = saved.origin !== "";
+  // Both a server and this device's own token: without the token the watcher would be refused at
+  // once (a revoked device keeps the address and pin but not the token).
+  const paired = saved.origin !== "" && saved.token !== "";
   const s = status.data;
 
   const change = async (enabled: boolean, background: boolean) => {
+    if (enabled && !paired) return; // never start a watcher that the server would refuse at once
     setBusy(true);
     setError(null);
     try {
@@ -62,7 +65,11 @@ export function PhoneAlerts() {
         Holds one connection open; Android shows a permanent notification while it watches in the background.
         On iPhone, alerts arrive only while the app is open.
       </p>
-      {!paired && <p className="small">Pair this device first: alerts use the saved server and token.</p>}
+      {!paired && (
+        <p id="alerts-unpaired" className="small">
+          Pair this phone first
+        </p>
+      )}
       {status.error !== null && s === undefined && (
         <Failure error={status.error} action="read the state of phone alerts" />
       )}
@@ -72,6 +79,7 @@ export function PhoneAlerts() {
           role="switch"
           checked={s?.enabled ?? false}
           disabled={busy || !paired || s === undefined}
+          aria-describedby={paired ? undefined : "alerts-unpaired"}
           onChange={(e) => {
             void change(e.target.checked, e.target.checked && (s?.background ?? false));
           }}
@@ -85,6 +93,7 @@ export function PhoneAlerts() {
             role="switch"
             checked={s.background}
             disabled={busy || !paired || !s.enabled}
+            aria-describedby={paired ? undefined : "alerts-unpaired"}
             onChange={(e) => {
               void change(true, e.target.checked);
             }}

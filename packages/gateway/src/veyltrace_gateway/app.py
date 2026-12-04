@@ -13,7 +13,8 @@ watcher, then closes the job runner, which kills a run in progress (`JobRunner.c
 
 Middleware, outermost first: the Host-header allowlist (loopback listener only), the cross-site
 guard (state-changing requests from another site or a form), the console's static files, CORS (per
-listener), then the token guard with the rate limits and the audit log (`veyltrace_gateway.auth`).
+listener), the token guard with the rate limits and the audit log, then the pairing claim's own
+rate limit and body cap (`veyltrace_gateway.auth`), so FastAPI never parses an oversized claim.
 So a rebinding page is refused before anything else, a cross-site POST cannot start a run on an
 open loopback gateway, the console loads without a token, and a 401 still carries CORS headers the
 browser can read. The pairing and device routes (`pairing_routes`) sit beside the API routes.
@@ -35,7 +36,7 @@ from veyltrace_core.pipeline import code_commit, runs_root
 from veyltrace_gateway import __version__
 from veyltrace_gateway.api_models import ErrorBody, Health, HealthAI, HealthLive
 from veyltrace_gateway.audit import AuditLog
-from veyltrace_gateway.auth import HostAllowlist, OriginGuard, TokenGuard
+from veyltrace_gateway.auth import ClaimLimit, HostAllowlist, OriginGuard, TokenGuard
 from veyltrace_gateway.buffer import LiveBuffer
 from veyltrace_gateway.cases import case_router
 from veyltrace_gateway.devices import DeviceRegistry
@@ -80,7 +81,7 @@ ERRORS: Final[dict[int | str, dict[str, Any]]] = {
     c: {"model": ErrorBody} for c in (401, 403, 404, 409, 422, 429, 503)
 }
 #: Routes the token guard lets through without a token: the probe, and the pairing claim (whose code
-#: is the credential, rate limited per address).
+#: is the credential, rate limited per address and size-capped by `auth.ClaimLimit`).
 CLAIM_PATH: Final = f"{API_PREFIX}/pairing/claim"
 #: Paths the console's static files never answer: the API and FastAPI's own schema route.
 _OPENAPI_PATH: Final = "/openapi.json"
@@ -188,7 +189,7 @@ def disk_security(settings: GatewaySettings, data: Path, lan: LanInfo | None = N
         settings,
         DeviceRegistry(root, flush_s=sec.last_seen_flush_s),
         PairingCodes(root, ttl_s=sec.pairing_ttl_s, max_failures=sec.pairing_max_failures),
-        AuditLog(root / "audit.log", max_mb=sec.audit_max_mb),
+        AuditLog(root / "audit.log", max_mb=sec.audit_max_mb, keep=sec.audit_keep_files),
         lan=lan,
     )
 
@@ -234,6 +235,7 @@ def add_guards(app: FastAPI, settings: GatewaySettings, security: Security, conf
     Every listener that needs a token gets the token guard; with no device paired yet it refuses
     everything except the probe and the claim, so no entry point serves a LAN bind openly."""
     # add_middleware wraps from the inside out: the last one added runs first (module docstring).
+    app.add_middleware(ClaimLimit, security=security, path=CLAIM_PATH)
     app.add_middleware(
         TokenGuard,
         security=security,

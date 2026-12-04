@@ -6,7 +6,8 @@ machine) and the LAN one (HTTPS, other devices; `--lan-port`, or a non-loopback 
 `ListenerTag` marks every request of the LAN server with `scope["veyltrace.listener"] = "lan"`; an
 untagged request is on the main listener, which is `lan` exactly when `api.host` is not loopback.
 The guards decide per listener: the token is always required on `lan`, and on `loopback` only with
-`api.auth_required` or a forwarded name in `api.allowed_hosts` (as in v1.0).
+`api.auth_required`, a forwarded name in `api.allowed_hosts` (as in v1.0) or an `api.public_url` off
+this machine (`settings.loopback_auth`).
 
 **Rate limits.** `RateLimiter` holds token buckets keyed by (bucket name, client address), in memory:
 `burst` requests at once, refilled at `per_min` per minute. At most `MAX_KEYS` buckets are kept,

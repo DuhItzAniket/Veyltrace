@@ -8,7 +8,8 @@ certificate's SHA-256 (the *fingerprint*), and the phone app accepts exactly tha
 
 - EC P-256 key and an X.509 v3 certificate valid `VALID_DAYS`. Pinning ignores the validity period;
   browsers that are shown the certificate warn anyway, and the person compares the fingerprint.
-- Subject alternative names: `localhost`, this machine's host name, `127.0.0.1` and the LAN address,
+- Subject alternative names: `localhost`, this machine's host name (IDNA-encoded; skipped when it is
+  not a DNS name, `dns_name`), `127.0.0.1` and the LAN address,
   so a browser shows the usual "not trusted" warning rather than a name mismatch.
 - The key file is created owner-only where the OS has mode bits; on Windows the data root is per user.
 - To rotate, delete both files: the next start makes a new pair, and every device must pair again.
@@ -20,6 +21,7 @@ import datetime as dt
 import hashlib
 import ipaddress
 import os
+import re
 import secrets
 import socket
 from pathlib import Path
@@ -38,6 +40,7 @@ __all__ = [
     "TLS_DIR",
     "VALID_DAYS",
     "auto_tls_paths",
+    "dns_name",
     "ensure_certificate",
     "fingerprint",
     "fingerprint_of",
@@ -51,6 +54,10 @@ _CERT, _KEY = "cert.pem", "key.pem"
 VALID_DAYS: Final = 5 * 365
 _KEY_MODE: Final = 0o600
 _GROUP: Final = 4
+#: One DNS label (RFC 1123): 1-63 letters, digits or hyphens, not starting or ending with a hyphen.
+_LABEL_RE: Final = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+#: Longest DNS name in text form (RFC 1035 §2.3.4).
+_DNS_MAX: Final = 253
 
 
 def auto_tls_paths(root: Path | None = None) -> tuple[Path, Path]:
@@ -59,10 +66,24 @@ def auto_tls_paths(root: Path | None = None) -> tuple[Path, Path]:
     return base / _CERT, base / _KEY
 
 
+def dns_name(host: str) -> str | None:
+    """`host` as an ASCII DNS name for a certificate, or None when it cannot be one. A Unicode
+    name (Windows allows `Büro-PC`) is IDNA-encoded; one that does not encode, or is not letters,
+    digits and hyphens in dot-separated labels, is skipped: pinning never reads the SAN, and a
+    computer name must not stop the certificate from being made (#685 review)."""
+    try:
+        encoded = host.strip().lower().encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
+    if len(encoded) > _DNS_MAX or not all(_LABEL_RE.fullmatch(label) for label in encoded.split(".")):
+        return None
+    return encoded
+
+
 def _names(extra_ips: tuple[str, ...]) -> list[x509.GeneralName]:
     names: list[x509.GeneralName] = [x509.DNSName("localhost")]
-    host = socket.gethostname().strip().lower()
-    if host and host != "localhost":
+    host = dns_name(socket.gethostname())
+    if host is not None and host != "localhost":
         names.append(x509.DNSName(host))
     seen: set[str] = set()
     for raw in ("127.0.0.1", *extra_ips):

@@ -303,6 +303,38 @@ describe("pairing code as a secret on screen", () => {
     ]);
   });
 
+  it("keeps 'Pair an admin browser' after a device pairs, and says the code goes within seconds", async () => {
+    // Review of #685: the claimed stage offered only "Pair another device", and the help text said the
+    // code goes "as soon as" a device uses it while the list is polled every 5 s.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const kitchen = {
+      ...present(deviceList.items[0]),
+      device_id: "3a4b5c6d7e8f9001",
+      name: "Kitchen tablet",
+      last_seen_at: null,
+    };
+    let listed = deviceList;
+    const calls = stubGateway({ "/devices": () => listed, "/pairing": answer(201, pairingCode()) });
+    renderAt("/devices");
+    expect(
+      await screen.findByText(/disappears from this page within a few seconds of a device using it\./),
+    ).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    listed = { ...deviceList, items: [...deviceList.items, kitchen] };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(await screen.findByText("Paired: Kitchen tablet")).toBeTruthy();
+    expectNoCode();
+    fireEvent.click(screen.getByRole("button", { name: "Pair an admin browser" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    expect(calls.filter((c) => c.url.pathname === "/api/v1/pairing").map((c) => c.body)).toEqual([
+      '{"scope":"device"}',
+      '{"scope":"admin"}',
+    ]);
+  });
+
   it("drops the code when its countdown reaches zero", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     stubGateway({ "/devices": deviceList, "/pairing": answer(201, pairingCode({ expires_in_s: 3 })) });
@@ -511,6 +543,83 @@ describe("phone alerts", () => {
       token: "dev-token",
     });
     expect(card.getByRole("switch", { name: "Keep watching with the screen off" })).toBeTruthy();
+  });
+
+  it.each([
+    ["a saved server but no token (this device was revoked)", { origin: LAN, token: "", pin: PIN }],
+    ["no saved server", { origin: "", token: "", pin: "" }],
+  ])("keeps both switches off with %s, and says to pair first", async (_, saved) => {
+    // Review of #685: "Notify me" could be turned on with no token, so the watcher was refused at once.
+    setLink();
+    saveConnection(saved);
+    setConnection(saved);
+    const calls = stubGateway({
+      "/__veyltrace/watch": {
+        enabled: false,
+        background: false,
+        state: "off",
+        notifications: "granted",
+        background_supported: true,
+        last_alert: null,
+      },
+    });
+    renderAt("/connection");
+    const card = within(present(screen.getByRole("heading", { name: "Phone alerts" }).parentElement));
+    expect(await card.findByText("Off")).toBeTruthy();
+    expect(card.getByText("Pair this phone first")).toBeTruthy();
+    const notify = card.getByRole<HTMLInputElement>("switch", { name: "Notify me when an alert fires" });
+    const background = card.getByRole<HTMLInputElement>("switch", {
+      name: "Keep watching with the screen off",
+    });
+    expect(notify.disabled).toBe(true);
+    expect(background.disabled).toBe(true);
+    expect(notify.getAttribute("aria-describedby")).toBe("alerts-unpaired");
+    // Even a click that reaches the disabled switch (jsdom dispatches it) sends nothing.
+    fireEvent.click(notify);
+    expect(calls.some((c) => c.method === "POST" && c.url.pathname === "/__veyltrace/watch")).toBe(false);
+  });
+
+  it("turns the watcher off when this phone revokes itself, and then asks to pair first", async () => {
+    // The token goes away while alerts are on: switchConnection's sync turns the watcher off.
+    setLink();
+    const saved = { origin: LAN, token: "dev-token", pin: PIN };
+    saveConnection(saved);
+    setConnection(saved);
+    let watching = true;
+    const calls = stubGateway({
+      "/devices": deviceList,
+      "/devices/1a2b3c4d5e6f7081/revoke": deviceList.items[1],
+      // The stub records each call before it answers, so the last call is this request.
+      "/__veyltrace/watch": () => {
+        if (calls.at(-1)?.method === "POST") watching = false;
+        return {
+          enabled: watching,
+          background: false,
+          state: watching ? "connected" : "off",
+          notifications: "granted",
+          background_supported: true,
+          last_alert: null,
+        };
+      },
+    });
+    renderAt("/devices");
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Work laptop" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Revoke Work laptop?" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Revoke Work laptop" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    expect(loadConnection()).toEqual({ origin: LAN, token: "", pin: PIN });
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "POST" && c.url.pathname === "/__veyltrace/watch")).toBe(true);
+    });
+    const posts = calls.filter((c) => c.method === "POST" && c.url.pathname === "/__veyltrace/watch");
+    expect(posts.map((c) => JSON.parse(present(c.body)) as unknown)).toEqual([
+      { enabled: false, background: false, target: "", pin: null, token: "" },
+    ]);
+    const card = within(present(screen.getByRole("heading", { name: "Phone alerts" }).parentElement));
+    expect(await card.findByText("Pair this phone first")).toBeTruthy();
+    expect(
+      card.getByRole<HTMLInputElement>("switch", { name: "Notify me when an alert fires" }).disabled,
+    ).toBe(true);
   });
 });
 

@@ -103,7 +103,9 @@ The phone pins the certificate, exactly as on Wi-Fi.
 
 4. Restart the gateway (desktop app: Engine > Restart engine), then pair ([§4](#4-pair-a-device)).
 
-From a checkout you can skip the config for one pairing: `uv run python -m veyltrace_gateway pair --lan-port 8443 --url https://100.x.y.z:8443`.
+This computer keeps working without a token. With the HTTPS port on, `public_url` names that port, which always needs a token, and the desktop app's own window on `127.0.0.1` stays open, as in [§3](#3-setup-b-desktop-plus-phone). Only a `public_url` that is not loopback **with no HTTPS port** (a proxy or forwarder in front of `127.0.0.1`, as in [§5.2](#52-way-2-tailscale-serve-for-a-checkout-or-a-server)) turns the token on for this computer too.
+
+From a checkout you can skip the config: `uv run python -m veyltrace_gateway pair --lan-port 8443 --url https://100.x.y.z:8443`.
 
 ### 5.2 Way 2: `tailscale serve` (for a checkout or a server)
 
@@ -123,7 +125,7 @@ Tailscale gives the gateway a real HTTPS certificate on a `ts.net` name. The gat
 5. Restart the gateway and run `uv run python -m veyltrace_gateway pair`.
 
 Know before you choose this way:
-- A name in `allowed_hosts` turns the token on for **this computer too**. Your own browser on this computer then needs a pairing as well. That is why the desktop app should use Way 1.
+- A name in `allowed_hosts`, and a `public_url` that is not loopback while there is no HTTPS port (as here), each turn the token on for **this computer too**: the gateway cannot tell whether `tailscale serve` or a proxy carries other devices' requests to `127.0.0.1`. Your own browser on this computer then needs a pairing as well.
 - Every device reaches the gateway through Tailscale on this computer, so the gateway sees them all as one address. They share one set of rate limits ([§10](#10-troubleshooting), 429).
 
 ## 6. Setup C: a server in Docker
@@ -143,6 +145,8 @@ The data folder (`VEYLTRACE_DATA=/data`) is on a Docker volume, so runs, paired 
    ```
 
    The log (`docker compose -f deploy/docker/compose.yaml logs -f veyltrace`) shows the certificate's fingerprint on the first start.
+
+   `compose.yaml` publishes the port on the server's own `127.0.0.1` only, so at first only the server itself can reach it. To let your phone and other computers in, change `"127.0.0.1:8443:8443"` in `compose.yaml` to the server's LAN or Tailscale address, for example `"192.168.1.20:8443:8443"`, and run the `up -d` command again (`deploy/docker/README.md`, "Open the port to your network"). **Docker's published ports bypass the server's firewall:** Docker adds its own rules ahead of ufw and firewalld, so a firewall that allows only SSH does not stop them. Choose the address you publish on with that in mind.
 2. Make a pairing code inside the container. Put your server's name or LAN address in the URL:
 
    ```sh
@@ -155,7 +159,7 @@ The data folder (`VEYLTRACE_DATA=/data`) is on a Docker volume, so runs, paired 
 
 **Codes made in the console.** The console's Devices page makes codes with the gateway's own idea of its address. To make that address right, set `api.public_url` (for example `https://myserver.lan:8443`) in a config folder mounted into the container, as `deploy/docker/README.md` ("Pairing URL in the console") describes.
 
-**A browser on another computer.** Open the server's address. The browser warns that the certificate is not trusted, because the server made it itself. Open the certificate details in the browser, and compare its SHA-256 fingerprint with the one `pair` printed before you continue. To manage devices from that browser, pair it as an admin:
+**A browser on another computer.** Open the server's address. The browser warns that the certificate is not trusted, because the server made it itself. Open the certificate details in the browser, and compare its SHA-256 fingerprint with the one `pair` printed before you continue. Safari on a Mac, iPhone or iPad may refuse the certificate even after you accept the warning: Apple requires a server certificate to be valid for 825 days or less, and the gateway's own certificate is valid for 5 years (*not tested*). Use another browser there, or the phone app, which pins the certificate and is not affected. To manage devices from that browser, pair it as an admin:
 
 ```sh
 docker exec veyltrace python -m veyltrace_gateway pair --host 0.0.0.0 --port 8443 --url https://<server name or address>:8443 --admin --json
@@ -179,9 +183,9 @@ uv run python -m veyltrace_gateway devices                     # list: id, scope
 uv run python -m veyltrace_gateway devices revoke <device_id>  # the 16-character id from the list
 ```
 
-A revoked phone is refused on its very next request, also while the gateway runs. Other devices keep working. To use that phone again, pair it again.
+A revoked phone is refused on its very next request, also while the gateway runs. Its alerts stop: the app stops watching, and on Android the foreground service and its "Watching" notification go away. Other devices keep working. To use that phone again, pair it again.
 
-**Lost or stolen phone:** revoke it at once. Then open `gateway/audit.log` in the data folder (desktop app: File > Open data folder; Docker: the `/data` volume) to see what it did: each line has the time, the event (for example `diagnose_requested` or `auth_failed`), the address and the device. `uv run python -m veyltrace_gateway audit verify` says whether a line was edited or removed.
+**Lost or stolen phone:** revoke it at once. Then open `gateway/audit.log` in the data folder (desktop app: File > Open data folder; Docker: the `/data` volume) to see what it did: each line has the time, the event (for example `diagnose_requested` or `auth_failed`), the address and the device. `uv run python -m veyltrace_gateway audit verify` says whether a line was edited or removed between two kept lines. It also notices a deleted middle file (say `audit.2.log`) or every older file deleted. It cannot tell whether the oldest files were deleted (from `audit.5.log` down), lines were cut from the end of `audit.log`, or `audit.log` itself was deleted, so copy the log somewhere safe if it matters. Older lines are in `audit.1.log` … `audit.5.log` beside it.
 
 **Upgrading from v1.0.** A phone paired with v1.0 still has its old token, which keeps working. It appears in Devices as "Token paired before v1.1". The address now starts with `https://`, so pair each phone again, then revoke "Token paired before v1.1".
 
@@ -220,6 +224,7 @@ On Android 13 and later, the phone asks for permission to show notifications whe
 - An alert that fires while the phone has no connection may arrive late, or not at all.
 - Restarting the gateway empties its list of live events.
 - Some phones' battery savers stop background apps anyway, foreground service or not. On the Moto g35 we tested, Motorola's background cleaner closed Veyltrace about 90 seconds after the screen went off, which also removed its notifications; with Veyltrace set to **Battery: Unrestricted** (Settings > Apps > Veyltrace > App battery usage), it kept watching for more than 5 minutes with the screen off and both the alert and the verdict arrived. If alerts stop with the screen off, set Veyltrace to Unrestricted.
+- If the phone is revoked (or its token is refused), alerts stop: the app stops watching and saves watching as off, and on Android the foreground service and its "Watching" notification go away. Pair the phone again, then turn alerts back on.
 - Alerts are a convenience, not a pager. For anything that must wake someone, keep your existing alerting.
 
 ## 10. Troubleshooting
@@ -237,4 +242,7 @@ On Android 13 and later, the phone asks for permission to show notifications whe
 | `pair` warns "is a loopback address" | the gateway was not started for other devices | start it with `--allow-lan --lan-port 8443` (or set `api.public_url`), and pass the same `--lan-port` to `pair` |
 | The phone cannot reach the address at all | the firewall blocks it, the devices are on different networks, or the Wi-Fi keeps devices apart (guest networks often do) | [§8](#8-windows-firewall); same Wi-Fi or Tailscale; not a guest network |
 | A browser on another computer warns about the certificate | the gateway made the certificate itself | compare the browser's SHA-256 fingerprint with the one `pair` printed; continue only if they match |
+| Safari (Mac, iPhone, iPad) will not open the gateway even after you accept the warning | Apple may refuse a certificate valid for more than 825 days; the gateway's own is valid for 5 years (*not tested*) | use another browser, or the phone app |
+| Your own browser or window on the gateway computer gets `401 unauthorized` | `api.allowed_hosts` holds an address that is not loopback, or `api.public_url` does while there is no HTTPS port (`--lan-port`), so the token is on for this computer too | pair it ([§4](#4-pair-a-device)), or turn the HTTPS port on so `public_url` names it ([§5.1](#51-way-1-the-https-port-on-the-tailscale-address-works-with-the-desktop-app)) |
+| A Docker server cannot be reached from the phone, but works on the server itself | `compose.yaml` publishes the port on `127.0.0.1` only | publish it on the server's LAN or Tailscale address ([§6](#6-setup-c-a-server-in-docker)) |
 | The gateway says "no device is paired yet" | normal on a fresh server or after revoking every device | run `pair` |

@@ -43,6 +43,7 @@ _SCHEMES: Final = ("http://", "https://")
 _USAGE_EXIT: Final = 2
 _NOT_FOUND_EXIT: Final = 1
 _BROKEN_EXIT: Final = 1
+_REVOKE_FAILED_EXIT: Final = 1
 
 
 def gateway_url(settings: GatewaySettings) -> str:
@@ -93,7 +94,8 @@ def _utf8(stream: TextIO) -> None:
 
 
 def _audit(settings: GatewaySettings) -> AuditLog:
-    return AuditLog(data_root() / "gateway" / "audit.log", max_mb=settings.security.audit_max_mb)
+    sec = settings.security
+    return AuditLog(data_root() / "gateway" / "audit.log", max_mb=sec.audit_max_mb, keep=sec.audit_keep_files)
 
 
 def _pair(args: argparse.Namespace, out: TextIO) -> int:
@@ -160,7 +162,15 @@ def _devices(args: argparse.Namespace, out: TextIO) -> int:
         if args.device_id is None:
             print("error: devices revoke needs a device id (see `devices list`)", file=sys.stderr)
             return _USAGE_EXIT
-        device = registry.revoke(str(args.device_id))
+        try:
+            device = registry.revoke(str(args.device_id))
+        except OSError as exc:  # the device file could not be deleted: it stays paired
+            print(
+                f"error: could not revoke {args.device_id}: {type(exc).__name__}: {exc}; the device is "
+                "still paired, try again",
+                file=sys.stderr,
+            )
+            return _REVOKE_FAILED_EXIT
         if device is None:
             print(f"error: no paired device has id {args.device_id!r}", file=sys.stderr)
             return _NOT_FOUND_EXIT
@@ -191,7 +201,7 @@ def _devices(args: argparse.Namespace, out: TextIO) -> int:
 
 def _audit_verify(out: TextIO) -> int:
     path = data_root() / "gateway" / "audit.log"
-    status, count, broken = verify(path)
+    status, count, broken = verify(path, keep=load_settings().security.audit_keep_files)
     if status == "ok":
         out.write(f"audit log ok: {count} lines, chain intact ({path})\n")
         return 0

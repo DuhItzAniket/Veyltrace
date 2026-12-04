@@ -24,7 +24,7 @@ from veyltrace_core.errors import ConfigError
 from veyltrace_core.testing import repo_root
 from veyltrace_gateway import __main__ as cli
 from veyltrace_gateway import pair
-from veyltrace_gateway.app import create_app, disk_security
+from veyltrace_gateway.app import create_app, disk_security, memory_security
 from veyltrace_gateway.audit import AuditLog, verify
 from veyltrace_gateway.auth import store_token, token_path
 from veyltrace_gateway.devices import DeviceRegistry, clean_name, token_sha256
@@ -41,6 +41,7 @@ from veyltrace_gateway.settings import (
     is_loopback,
     lan_listener,
     load_settings,
+    loopback_auth,
     settings_from,
 )
 from veyltrace_gateway.tls import ensure_certificate, fingerprint, format_fingerprint
@@ -762,3 +763,257 @@ def test_audit_lines_name_devices_but_never_hold_codes_tokens_or_hash_prefixes(
         digest = hashlib.sha256(f"veyltrace-pair:{value}".encode("ascii")).hexdigest()
         assert digest[:8] not in folded, f"an 8-character prefix of the {label}'s stored hash"
     assert verify(cast(Path, security.audit.path))[0] == "ok"
+
+
+# --- regressions from the manager's security review of #685 (dd8b7467) --------------------------
+
+
+def test_a_public_url_off_this_machine_turns_the_token_on_for_loopback(tmp_path: Path, data: Path) -> None:
+    """A reverse proxy that rewrites Host to 127.0.0.1 (nginx's default proxy_pass) passes the Host
+    allowlist; with public_url advertised off this machine, its clients must not be the local admin."""
+    settings = _settings(public_url="https://gw.example.com")
+    assert settings.allowed_hosts == ("127.0.0.1", "localhost", "[::1]")
+    assert loopback_auth(settings) and auth_needed(settings)
+    security = memory_security(settings)
+    app = create_app(settings, config_dir=CONFIG, runs=tmp_path / "runs", security=security)
+    proxied = [(b"host", b"127.0.0.1:8000")]
+    assert _request(app, "/api/v1/datasets", proxied)[0] == 401
+    assert _request(app, "/api/v1/pairing", proxied, method="POST", body={"scope": "admin"})[0] == 401
+    device_token, _ = security.devices.add("phone", "device")
+    admin_token, _ = security.devices.add("laptop", "admin")
+    assert _request(app, "/api/v1/devices", proxied)[0] == 401
+    assert _request(app, "/api/v1/devices", [*proxied, _bearer(device_token)])[0] == 403
+    assert _request(app, "/api/v1/devices", [*proxied, _bearer(admin_token)])[0] == 200
+
+    local = _settings(public_url="http://127.0.0.1:8000")
+    assert not loopback_auth(local) and not auth_needed(local)
+    open_app = create_app(local, config_dir=CONFIG, runs=tmp_path / "runs")
+    assert _request(open_app, "/api/v1/datasets", proxied)[0] == 200
+    assert _request(open_app, "/api/v1/devices", proxied)[0] == 200  # the local user, as in v1.0
+
+
+async def _stream_call(
+    app: Any, path: str, headers: Headers, chunks: Any, client: str = "192.168.1.66"
+) -> tuple[int, bytes, int]:
+    """POST whose body comes from the iterator `chunks` (each `(bytes, more_body)`); returns the
+    status, the response body and how many times the app called `receive`."""
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+        "scheme": "https", "path": path, "raw_path": path.encode(), "query_string": b"",
+        "root_path": "", "headers": headers, "client": (client, 50000), "server": ("192.168.1.5", 8443),
+    }  # fmt: skip
+    sent: list[dict[str, Any]] = []
+    reads = 0
+
+    async def receive() -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        chunk, more = next(chunks)
+        return {"type": "http.request", "body": chunk, "more_body": more}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return start["status"], body, reads
+
+
+def test_a_huge_claim_is_refused_from_its_content_length_without_reading_it(
+    tmp_path: Path, data: Path
+) -> None:
+    app, _ = _lan_app(tmp_path, data)
+
+    def never() -> Any:
+        raise AssertionError("the body of an oversized claim was read")
+        yield  # pragma: no cover  # makes this a generator
+
+    headers = [JSON, (b"content-length", str(200 * 1024 * 1024).encode())]
+    status, body, reads = asyncio.run(
+        _stream_call(ListenerTag(app, "lan"), "/api/v1/pairing/claim", headers, never())
+    )
+    assert (status, reads) == (413, 0)
+    assert json.loads(body)["error"]["code"] == "payload_too_large"
+
+
+def test_a_streamed_claim_over_the_cap_is_413_and_not_read_further(tmp_path: Path, data: Path) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    cap = load_settings(CONFIG).security.claim_body_max_bytes
+    assert cap == 4096  # the committed default (a priori: a claim is two short strings)
+    piece = b"x" * 1024
+
+    def endless() -> Any:
+        while True:
+            yield piece, True
+
+    status, body, reads = asyncio.run(
+        _stream_call(ListenerTag(app, "lan"), "/api/v1/pairing/claim", [JSON], endless())
+    )
+    assert status == 413 and json.loads(body)["error"]["code"] == "payload_too_large"
+    assert reads == cap // len(piece) + 1  # stopped at the first chunk past the cap
+
+
+def test_a_claim_within_the_cap_still_pairs_when_streamed_in_pieces(tmp_path: Path, data: Path) -> None:
+    app, _ = _lan_app(tmp_path, data)
+    code = json.loads(_request(app, "/api/v1/pairing", method="POST")[2])["code"]
+    raw = json.dumps({"code": code, "name": "Pixel"}).encode()
+    pieces = iter([(raw[:7], True), (raw[7:], False)])
+    status, body, _ = asyncio.run(
+        _stream_call(ListenerTag(app, "lan"), "/api/v1/pairing/claim", [JSON], pieces)
+    )
+    assert status == 201 and json.loads(body)["device"]["name"] == "Pixel"
+
+
+def test_malformed_claims_consume_the_claim_bucket(tmp_path: Path, data: Path) -> None:
+    """422s used to be parsed before the bucket was taken and never counted (review of dd8b7467)."""
+    app, security = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    burst = load_settings(CONFIG).security.claim_limit.burst
+    for _ in range(burst):
+        assert (
+            _request(lan, "/api/v1/pairing/claim", method="POST", body={"bogus": 1}, client="10.0.0.9")[0]
+            == 422
+        )
+    wrong = {"code": "AAAAA-AAAAA", "name": "x"}
+    status, headers, body = _request(
+        lan, "/api/v1/pairing/claim", method="POST", body=wrong, client="10.0.0.9"
+    )
+    assert status == 429 and int(headers[b"retry-after"]) >= 1
+    assert json.loads(body)["error"]["code"] == "rate_limited"
+    lines = cast(Path, security.audit.path).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["reason"] for line in lines if '"rate_limited"' in line] == ["claim"]
+
+
+def test_rate_limited_lines_stay_within_the_refusal_budget(tmp_path: Path, data: Path) -> None:
+    """Every refused write used to write its own rate_limited line, unthrottled."""
+    sec = dataclasses.replace(
+        load_settings(CONFIG).security,
+        write_limit=RateLimit(per_min=1, burst=1),
+        audit_refusal_limit=RateLimit(per_min=1, burst=3),
+    )
+    app, security = _lan_app(tmp_path, data, security=sec)
+    codes = [
+        _request(app, "/api/v1/live/snapshot", method="POST", body={}, client="127.0.0.1")[0]
+        for _ in range(20)
+    ]
+    assert codes.count(429) == 19
+    lines = cast(Path, security.audit.path).read_text(encoding="utf-8").splitlines()
+    assert sum('"rate_limited"' in line for line in lines) == 3
+
+
+def test_a_revoked_device_loses_its_run_event_stream(tmp_path: Path, data: Path) -> None:
+    """/runs/{run_id}/events polled no disconnect, so a phone revoked mid-run kept the stream until
+    the run finished (review of dd8b7467)."""
+    from veyltrace_gateway.jobs import Job, JobRunner
+
+    settings = _settings(lan_port=8443)
+    security = disk_security(settings, data, LanInfo("https://192.168.1.5:8443", PIN))
+    runner = JobRunner(tmp_path / "runs")
+    rid = "0123456789abcdef"
+    runner._jobs[rid] = Job(rid, "synth", "case", "off", state="running")  # never finishes
+    app = create_app(settings, config_dir=CONFIG, runs=tmp_path / "runs", jobs=runner, security=security)
+    token, device = security.devices.add("phone", "device")
+    path = f"/api/v1/runs/{rid}/events"
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+        "scheme": "https", "path": path, "raw_path": path.encode(), "query_string": b"",
+        "root_path": "", "headers": [_bearer(token)], "client": ("192.168.1.20", 50000),
+        "server": ("192.168.1.5", 8443),
+    }  # fmt: skip
+    sent: list[dict[str, Any]] = []
+    first = [True]
+
+    async def receive() -> dict[str, Any]:
+        if first:
+            first.clear()
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()  # the client never leaves on its own
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+        if message["type"] == "http.response.start":
+            assert message["status"] == 200
+            security.devices.revoke(device.device_id)
+
+    asyncio.run(asyncio.wait_for(ListenerTag(app, "lan")(scope, receive, send), timeout=10))
+    assert sent[-1]["type"] == "http.response.body" and not sent[-1].get("more_body", False)
+
+
+def test_a_revoke_whose_unlink_fails_keeps_the_device(
+    tmp_path: Path, data: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The device used to leave memory before the unlink; a failed unlink then brought it back at
+    the next reload with no audit line (review of dd8b7467)."""
+    app, security = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    token, device = _pair(app)
+    real_unlink = Path.unlink
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        if self.name == f"{device['device_id']}.json":
+            raise PermissionError(13, "sharing violation", str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    with pytest.raises(PermissionError):
+        DeviceRegistry(data / "gateway").revoke(device["device_id"])
+    status, _, body = _request(app, f"/api/v1/devices/{device['device_id']}/revoke", method="POST")
+    assert status == 500 and json.loads(body)["error"]["code"] == "revoke_failed"
+    assert pair.main(["devices", "revoke", device["device_id"]], out=io.StringIO()) == 1
+    assert "error: could not revoke" in capsys.readouterr().err
+    assert security.devices.get(device["device_id"]) is not None
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)])[0] == 200  # still paired, as reported
+    log = cast(Path, security.audit.path).read_text(encoding="utf-8")
+    assert '"device_revoked"' not in log
+
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    assert _request(app, f"/api/v1/devices/{device['device_id']}/revoke", method="POST")[0] == 200
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)])[0] == 401
+
+
+def test_a_non_ascii_computer_name_does_not_stop_the_certificate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "Büro-PC")  # what tls._names asks
+    cert, _, created = ensure_certificate(tmp_path / "a")
+    loaded = x509.load_pem_x509_certificate(cert.read_bytes())
+    names = loaded.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert created and set(names.get_values_for_type(x509.DNSName)) == {"localhost", "xn--bro-pc-3ya"}
+    monkeypatch.setattr(socket, "gethostname", lambda: "bad..name_")
+    cert, _, created = ensure_certificate(tmp_path / "b")
+    loaded = x509.load_pem_x509_certificate(cert.read_bytes())
+    names = loaded.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert created and names.get_values_for_type(x509.DNSName) == ["localhost"]
+
+
+def test_audit_keep_files_comes_from_the_config(tmp_path: Path) -> None:
+    settings = load_settings(CONFIG).security
+    assert (settings.audit_keep_files, settings.claim_body_max_bytes) == (5, 4096)
+    for key in ("audit_keep_files", "claim_body_max_bytes"):
+        for bad in (0, "5", None):
+            changed = _thaw(load_section_file("gateway", config_dir=CONFIG))
+            changed["security"][key] = bad
+            with pytest.raises(ConfigError, match=key):
+                settings_from(changed)
+    path = tmp_path / "audit.log"
+    log = AuditLog(path, max_mb=1, keep=2)
+    log._max = 200
+    for n in range(30):
+        log.write("auth_failed", client=f"10.0.0.{n}")
+    assert sorted(p.name for p in tmp_path.glob("audit.*.log")) == ["audit.1.log", "audit.2.log"]
+    assert verify(path, keep=2)[0] == "ok"
+
+
+def test_a_public_url_for_the_lan_listener_keeps_the_desktop_window_open(tmp_path: Path, data: Path) -> None:
+    """Review of the #685 fix: with a LAN listener, public_url advertises that listener (a Tailscale
+    address); the desktop's own loopback window must stay the local admin, or Engine > Pair a phone…
+    locks it out. The LAN listener still needs the token."""
+    settings = _settings(lan_port=8443, public_url="https://100.64.1.2:8443")
+    assert not loopback_auth(settings) and auth_needed(settings)
+    app, _ = _lan_app(tmp_path, data, public_url="https://100.64.1.2:8443")
+    assert _request(app, "/api/v1/devices")[0] == 200
+    assert _request(ListenerTag(app, "lan"), "/api/v1/datasets")[0] == 401

@@ -10,6 +10,15 @@
 //! - The watch setting (target, pin, token, background) is kept in the app's private storage, so
 //!   watching resumes after the app restarts; Android keeps app storage out of backups
 //!   (`allowBackup="false"`), as it does the console's own webview storage that holds the token.
+//!   A disabled setting is saved without its token.
+//! - When the gateway refuses the token (401), the watcher's `on_refused` hook stops the foreground
+//!   service and saves the setting as off, so neither the "Watching" notification nor the next
+//!   launch keeps a dead watch going; the status reports `refused` until watching is turned on
+//!   again (review of #685).
+//! - Alert notifications on Android are posted by `WatchPlugin.kt` (`notify`), which gives them a
+//!   lock-screen public version without the text, "Veyltrace alert" only: the text names services
+//!   and root causes (review of #685). `tauri-plugin-notification` 2.8.1 cannot set one. iOS uses
+//!   that plugin, and Android falls back to it if the plugin call fails.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -72,6 +81,13 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         app: app.clone(),
         watcher: Watcher::new(runtime.handle().clone(), notifier),
         current: Mutex::new(None),
+        apply: Mutex::new(()),
+    });
+    let weak = Arc::downgrade(&control);
+    control.watcher.on_refused(move || {
+        if let Some(control) = weak.upgrade() {
+            control.refused();
+        }
     });
     let link =
         link::start(runtime.handle(), control.clone()).map_err(|e| format!("cannot start the link: {e}"))?;
@@ -88,6 +104,13 @@ struct AppNotifier(AppHandle);
 
 impl Notifier for AppNotifier {
     fn notify(&self, title: &str, body: &str) {
+        #[cfg(target_os = "android")]
+        if let Some(handle) = self.0.try_state::<Background<Wry>>().and_then(|b| b.0.clone()) {
+            let args = serde_json::json!({ "title": title, "body": body });
+            if handle.run_mobile_plugin::<serde_json::Value>("notify", args).is_ok() {
+                return;
+            }
+        }
         let _ = self.0.notification().builder().title(title).body(body).show();
     }
 }
@@ -97,6 +120,9 @@ struct MobileControl {
     watcher: Watcher,
     /// The request in force (with its token), or None when off.
     current: Mutex<Option<WatchRequest>>,
+    /// Held for the whole of `set_watch` and `refused`, so a refusal that arrives while a new
+    /// watch is being set up cannot run between its steps and be overwritten (#685 review).
+    apply: Mutex<()>,
 }
 
 impl MobileControl {
@@ -111,13 +137,32 @@ impl MobileControl {
                 if let Some(dir) = path.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                if let Ok(json) = serde_json::to_vec(request) {
+                let mut request = request.clone();
+                if !request.enabled {
+                    request.token.clear(); // a setting that is off keeps no token
+                }
+                if let Ok(json) = serde_json::to_vec(&request) {
                     let _ = std::fs::write(&path, json);
                 }
             }
             None => {
                 let _ = std::fs::remove_file(&path);
             }
+        }
+    }
+
+    /// The gateway refused the token: stop the foreground service and save the setting as off
+    /// (without its token), so the next launch does not resume a watch that cannot work. The
+    /// watcher keeps its `refused` state for the status.
+    fn refused(&self) {
+        let _apply = self.apply.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.background(false, "");
+        let previous = self.current.lock().ok().and_then(|mut current| current.take());
+        let disabled =
+            previous.map(|request| WatchRequest { enabled: false, token: String::new(), ..request });
+        match disabled {
+            Some(request) => self.save(Some(&request)),
+            None => self.save(None),
         }
     }
 
@@ -178,6 +223,7 @@ impl Control for MobileControl {
     }
 
     fn set_watch(&self, request: WatchRequest) -> Result<WatchStatus, String> {
+        let _apply = self.apply.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !request.enabled {
             self.watcher.stop();
             self.background(false, "");
@@ -188,12 +234,22 @@ impl Control for MobileControl {
             return Ok(self.watch_status());
         }
         let notifications = self.permission(true);
-        self.watcher.start(&request).map_err(|e| e.to_string())?;
-        let host = link::tls::parse_target(&request.target).map(|t| t.authority()).unwrap_or_default();
-        self.background(request.background && cfg!(target_os = "android"), &host);
+        let host =
+            link::tls::parse_target(&request.target).map(|t| t.authority()).map_err(|e| e.to_string())?;
+        // Record the setting before the watch starts: a refusal (401) is handled under the same
+        // lock afterwards and finds it, instead of racing ahead of it.
         self.save(Some(&request));
         if let Ok(mut current) = self.current.lock() {
-            *current = Some(request);
+            *current = Some(request.clone());
+        }
+        self.background(request.background && cfg!(target_os = "android"), &host);
+        if let Err(err) = self.watcher.start(&request) {
+            self.background(false, "");
+            if let Ok(mut current) = self.current.lock() {
+                *current = None;
+            }
+            self.save(None);
+            return Err(err.to_string());
         }
         Ok(self.status(notifications))
     }

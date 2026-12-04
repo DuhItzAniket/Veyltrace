@@ -36,6 +36,7 @@ __all__ = [
     "lan_listener",
     "load_settings",
     "loopback_auth",
+    "public_off_machine",
     "settings_from",
 ]
 
@@ -95,6 +96,11 @@ class SecuritySettings:
     last_seen_flush_s: int
     #: Size at which `audit.log` is rotated to `audit.1.log`, in MiB.
     audit_max_mb: int
+    #: Rotated audit files kept (`audit.1.log` … `audit.<n>.log`); the oldest is deleted.
+    audit_keep_files: int
+    #: Largest `POST /pairing/claim` body, in bytes: the one route a token-required listener
+    #: serves without a token, so its body is capped before it is read (#685 review).
+    claim_body_max_bytes: int
     #: Pairing claims, failed authentications and state-changing requests per client address.
     claim_limit: RateLimit
     auth_failure_limit: RateLimit
@@ -155,8 +161,8 @@ class GatewaySettings:
     #: Host-header values accepted while the bind is loopback (DNS-rebinding guard, §3.6). A
     #: non-loopback name here (one `tailscale serve` or a proxy forwards) turns the token on.
     allowed_hosts: tuple[str, ...]
-    #: Require the bearer token on a loopback bind too; a non-loopback bind, or a non-loopback
-    #: name in `allowed_hosts`, always requires it (`auth_needed`).
+    #: Require the bearer token on a loopback bind too; a non-loopback bind, a non-loopback name in
+    #: `allowed_hosts` or a non-loopback `public_url` always requires it (`auth_needed`).
     auth_required: bool
     #: TLS certificate and key (PEM); both or neither. Relative paths are under the data root.
     tls_cert: str | None
@@ -167,7 +173,8 @@ class GatewaySettings:
     lan_host: str
     lan_port: int | None
     #: The origin other devices use when it differs from this machine's LAN address (Docker port
-    #: mapping, `tailscale serve`, a reverse proxy), or None to derive it.
+    #: mapping, `tailscale serve`, a reverse proxy), or None to derive it. A non-loopback host here
+    #: turns the token on for the loopback listener too (`loopback_auth`).
     public_url: str | None
     #: Health's LLM runtime probe (06 §3.2, §7): on or off, its timeout and how long an answer is
     #: reused, in seconds.
@@ -296,6 +303,8 @@ def _security(body: Mapping[str, Any]) -> SecuritySettings:
         pairing_max_failures=_positive(body, "security.pairing_max_failures"),
         last_seen_flush_s=_positive(body, "security.last_seen_flush_s"),
         audit_max_mb=_positive(body, "security.audit_max_mb"),
+        audit_keep_files=_positive(body, "security.audit_keep_files"),
+        claim_body_max_bytes=_positive(body, "security.claim_body_max_bytes"),
         claim_limit=_limit(body, "security.rate_limits.claim"),
         auth_failure_limit=_limit(body, "security.rate_limits.auth_failures"),
         write_limit=_limit(body, "security.rate_limits.writes"),
@@ -489,8 +498,8 @@ def is_loopback(host: str) -> bool:
 
 
 def check_bind(host: str, *, allow_lan: bool) -> None:
-    """Refuse a non-loopback bind unless `--allow-lan` was given (06 §3.6). The token rule for such
-    a bind is checked by `veyltrace_gateway.auth.resolve_token`."""
+    """Refuse a non-loopback bind unless `--allow-lan` was given (06 §3.6). Such a listener always
+    needs a device token (`guard.Security.token_required`) and speaks TLS (`listeners`)."""
     if not allow_lan and not is_loopback(host):
         msg = f"refusing to bind {host!r}: not loopback; pass --allow-lan (needs a paired token, 06 §3.6)"
         raise ConfigError(msg)
@@ -512,14 +521,28 @@ def lan_listener(settings: GatewaySettings) -> tuple[str, int] | None:
     return None
 
 
+def public_off_machine(settings: GatewaySettings) -> bool:
+    """Whether `api.public_url` names a host other than this machine: the gateway is then advertised
+    to other devices (the pairing QR code), through a forwarder or a reverse proxy."""
+    if settings.public_url is None:
+        return False
+    host = urlsplit(settings.public_url).hostname
+    return host is None or not is_loopback(host)
+
+
 def auth_needed(settings: GatewaySettings) -> bool:
     """The bearer token is required whenever the API is reachable off this machine (06 §3.6): on a
-    non-loopback bind or a LAN listener (`lan_port`), on loopback when `api.allowed_hosts` holds a
-    forwarded (non-loopback) name, and on loopback with api.auth_required."""
+    non-loopback bind or a LAN listener (`lan_port`), and on loopback whenever `loopback_auth` is."""
     return lan_listener(settings) is not None or loopback_auth(settings)
 
 
 def loopback_auth(settings: GatewaySettings) -> bool:
-    """Whether requests on the loopback listener need the token too: api.auth_required, or a
-    forwarded name in `api.allowed_hosts` (reachable off this machine through the forwarder)."""
-    return settings.auth_required or bool(forwarded_hosts(settings))
+    """Whether requests on the loopback listener need the token too: api.auth_required, a forwarded
+    name in `api.allowed_hosts`, or an `api.public_url` off this machine while there is no LAN
+    listener. The last one matters behind a reverse proxy that rewrites Host to 127.0.0.1 (nginx's
+    default `proxy_pass`): its requests pass the Host allowlist, so without it every remote client
+    would be the local admin (#685 review). With a LAN listener (`lan_port`), `public_url` names
+    that listener (a Tailscale address, a NAT rule), which always needs the token; the loopback
+    listener then stays the desktop's own window, as in setup b."""
+    proxied = public_off_machine(settings) and lan_listener(settings) is None
+    return settings.auth_required or bool(forwarded_hosts(settings)) or proxied

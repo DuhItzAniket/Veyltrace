@@ -31,6 +31,8 @@ Fixes go into the next release. There are no backports.
 |---|---|
 | Loopback (`127.0.0.1`, plain HTTP; the default, and the desktop app's own window) | optional; turn it on with `api.auth_required: true` |
 | Loopback with a non-loopback name in `api.allowed_hosts` (`tailscale serve`, a reverse proxy on the same machine) | required |
+| Loopback with an `api.public_url` whose host is not loopback and no LAN listener (the gateway tells other devices to use that URL, so a proxy or forwarder may carry their requests to loopback) | required |
+| Loopback with an `api.public_url` that names the LAN listener (a tailnet address, a NAT rule) | optional, as in the first row: the desktop window stays open |
 | The LAN listener (`--allow-lan --lan-port 8443`, or Engine > Listen on the local network) | always required |
 | A non-loopback main listener (`--host 0.0.0.0 --allow-lan`, the Docker server) | always required |
 
@@ -56,8 +58,8 @@ Plain HTTP binds loopback only. Every listener that other devices can reach spea
 - **A new certificate means pairing again.** Deleting the files in `gateway/tls/` makes a new certificate at the next start, and every device must pair again. That is how you rotate it.
 - **Tailscale.** Use the LAN listener on the computer's tailnet address (pinned as above), or keep the gateway on loopback behind `tailscale serve`, add that name to `api.allowed_hosts`, and set `api.public_url` to `https://<name>.ts.net`. Then Tailscale's public certificate is checked instead of a pin.
 - **A browser on another computer** shows a certificate warning for the self-signed certificate. Compare the fingerprint the browser shows with the one `pair` prints.
-- **Rate limits.** Pairing claims, failed token checks and state-changing requests are limited per client address (`security.rate_limits`). Over the limit the answer is 429 with `Retry-After`. Behind a proxy or `tailscale serve`, all clients share the proxy's address.
-- **Audit log.** Pairings, refusals, revokes, rate limits, cross-site refusals and analysis requests are written to `${VEYLTRACE_DATA}/gateway/audit.log`, hash-chained. `python -m veyltrace_gateway audit verify` shows whether a line was edited or removed. It never holds a token or a code.
+- **Rate limits.** Pairing claims, failed token checks and state-changing requests are limited per client address (`security.rate_limits`). Over the limit the answer is 429 with `Retry-After`. A valid token always passes. Behind a proxy or `tailscale serve`, all clients share the proxy's address. A pairing claim body over `security.claim_body_max_bytes` (4096 bytes) gets 413.
+- **Audit log.** Pairings, refusals, revokes, rate limits, cross-site refusals and analysis requests are written to `${VEYLTRACE_DATA}/gateway/audit.log`, hash-chained, with up to `security.audit_keep_files` (5) rotated files beside it. `python -m veyltrace_gateway audit verify` checks every file present, oldest first, and shows a line that was edited or removed between two kept lines, a deleted middle rotated file, or every rotated file deleted. It cannot show the oldest rotated files deleted (from the highest number down), lines cut from the end of `audit.log`, or a deleted current `audit.log` (threat model §6). It never holds a token or a code.
 
 Never forward the gateway's port to the internet. It is built for one person's own devices, not as a public service.
 
@@ -69,7 +71,7 @@ Step-by-step setups are in [Connect phones and other devices](docs/guide/connect
 - **No data leaves the machine by default.** The LLM client talks only to `localhost` unless `VEYLTRACE_ALLOW_REMOTE_LLM=1` is set. Engines 1–7 and 9 import no network or LLM code, and a CI test checks this.
 - **Untrusted input.** Path parameters are validated before they touch the filesystem. MCP inputs are checked against closed enums and are never put into SQL, paths or shell commands. Relentra's `investigate` SQL tool runs one `SELECT` over the run's own views, with a table allow-list and a function deny-list.
 - **Receipts.** Receipts can optionally be signed in the minisign format (off by default). The secret key is read from the file that `VEYLTRACE_MINISIGN_SECRET_KEY` names and is never stored in the repository.
-- **App builds.** The installers are not code-signed. Install only builds you made yourself or downloaded from this repository's releases. The Android app asks only for the `INTERNET` permission and has backups off, so the token is not copied to a cloud backup.
+- **App builds.** The installers are not code-signed. Install only builds you made yourself or downloaded from this repository's releases. The Android app's permissions, and which of them prompt, are listed in the [threat model §4.4.1](docs/security/threat-model.md#441-what-the-phone-app-may-do-on-android-a3-a4). Its cloud backups are off, so the token is not copied to a cloud backup; moving to a new phone with Android's transfer tool may still copy it (threat model §6), so revoke the old phone after a move. Alert notifications on Android are marked private, with a public version titled only "Veyltrace alert" for a locked screen that hides sensitive content. If the app's own notification call fails, it falls back to `tauri-plugin-notification`, which sets no public version (threat model §4.4).
 
 ## Reporting a vulnerability
 

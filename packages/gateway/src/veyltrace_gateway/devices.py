@@ -8,14 +8,17 @@ Storage, under `${VEYLTRACE_DATA}/gateway/`:
 - `devices/<device_id>.json`, one file per device: `{device_id, name, scope, token_sha256,
   created_at}`. Revoking deletes the file. One file each means the CLI (`python -m veyltrace_gateway
   devices revoke`) and a running gateway never rewrite each other's data, so no lock is needed.
-- `token.sha256`, the v1.0 per-install token, still accepted: it is listed as an admin device named
-  `LEGACY_NAME`, and revoking it deletes the file (the clean migration of #685).
+- `token.sha256`, the v1.0 per-install token, still accepted: it is listed as a device named
+  `LEGACY_NAME` with `device` scope, never admin (v1.0 QR codes carried the token itself, so photos
+  of it may exist), and revoking it deletes the file (the clean migration of #685).
 - `last_seen.json`, written only by the gateway, at most every `security.last_seen_flush_s`.
 
 The running gateway keeps the devices in memory and reloads them whenever the directory's (or the
 legacy file's) modification time changes, which it checks on every authenticated request (one
-`stat`). A revoke through the API drops the device from memory first. Either way the revoked token
-fails on its very next request.
+`stat`). A revoke deletes the device's file first and drops it from memory only then: if the file
+cannot be deleted (on Windows another process may hold it open), the device stays paired and the
+revoke fails loudly, rather than coming back unannounced at the next reload. Either way a revoked
+token fails on its very next request.
 
 A presented token is hashed and looked up by its hash. The lookup's timing can reveal nothing an
 attacker can use: they cannot choose the SHA-256 of a guess.
@@ -300,17 +303,18 @@ class DeviceRegistry:
         return token, device
 
     def revoke(self, device_id: str) -> Device | None:
-        """Forget a device now; its token fails on the next request. None if it is unknown."""
+        """Forget a device now; its token fails on the next request. None if it is unknown.
+
+        The file goes first: an `OSError` from deleting it (a sharing violation on Windows) is
+        raised with the device still paired, in memory and on disk, so the caller reports a failed
+        revoke instead of a device that returns at the next reload (#685 review)."""
         if _DEVICE_ID_RE.fullmatch(device_id) is None:
             return None
         with self._lock:
             self._reload()
-            device = self._devices.pop(device_id, None)
+            device = self._devices.get(device_id)
             if device is None:
                 return None
-            self._by_hash.pop(device.token_sha256, None)
-            self._seen.pop(device_id, None)
-            self._dirty = True
             if self._root is not None:
                 target = cast(
                     Path, self._legacy_file if device.legacy else cast(Path, self._dir) / f"{device_id}.json"
@@ -319,6 +323,10 @@ class DeviceRegistry:
                 self._stamp = None  # reload next time: a CLI change in between must not be absorbed
             elif device.legacy:
                 self._memory_legacy = None
+            del self._devices[device_id]
+            self._by_hash.pop(device.token_sha256, None)
+            self._seen.pop(device_id, None)
+            self._dirty = True
         self.flush(force=True)
         return device
 

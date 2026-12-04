@@ -9,12 +9,18 @@ so one lost phone is revoked without touching the others. It is not the multi-te
 - Tokens go only in `Authorization: Bearer <token>`, never in a URL, and are never logged. The
   gateway stores only their SHA-256.
 - The token is required on the LAN listener always, and on the loopback listener with
-  `api.auth_required` or a forwarded name in `api.allowed_hosts` (`guard.Security.token_required`).
+  `api.auth_required`, a forwarded name in `api.allowed_hosts` or a non-loopback `api.public_url`
+  (`guard.Security.token_required`).
 - Exempt: `GET /api/v1/health` (a client probes before pairing), `POST /api/v1/pairing/claim` (the
   pairing code is the credential there; it has its own rate limit), CORS preflights, and the
   console's static files (they hold no run data). FastAPI's `/openapi.json` is guarded like the API.
 - A request refused for its token is audited (`auth_failed`) and counts against the address's
-  `auth_failures` bucket; an empty bucket answers 429 before the token is even looked at.
+  `auth_failures` bucket; once the bucket is empty, a request whose token is not valid gets 429
+  (a valid token still passes, so a noisy neighbour behind the same proxy cannot lock it out).
+- `POST /api/v1/pairing/claim` is guarded by `ClaimLimit` instead: the address's `claim` bucket is
+  taken before the body is read (so malformed claims count), and a body over
+  `security.claim_body_max_bytes` is 413 `payload_too_large`, refused from its Content-Length or
+  as soon as the streamed bytes pass the cap, never read further.
 - State-changing API requests (any method but GET, HEAD, OPTIONS) count against the `writes` bucket.
   Run, replay and live diagnose/snapshot requests are audited as `diagnose_requested`.
 - The Host-header allowlist applies to the loopback listener: CORS does not stop a page whose own
@@ -32,7 +38,8 @@ so one lost phone is revoked without touching the others. It is not the multi-te
   be forged from another site in the first place; this guard protects the open loopback gateway.
 
 The legacy helpers (`token_path`, `store_token`, `load_token_sha256`) read and write the v1.0
-per-install `token.sha256`, which `DeviceRegistry` still accepts as an admin device.
+per-install `token.sha256`, which `DeviceRegistry` still accepts, with `device` scope (not admin:
+v1.0 QR codes carried the token itself, so photos of it may exist).
 """
 
 from __future__ import annotations
@@ -41,7 +48,7 @@ import os
 import re
 from collections.abc import Awaitable, Callable, MutableMapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from veyltrace_core.config import data_root
 from veyltrace_core.errors import ConfigError
@@ -52,6 +59,7 @@ from veyltrace_gateway.guard import ADMIN_KEY, DEVICE_KEY, Security, client_addr
 __all__ = [
     "CLIENT_HEADER",
     "TOKEN_FILE",
+    "ClaimLimit",
     "HostAllowlist",
     "OriginGuard",
     "TokenGuard",
@@ -248,10 +256,87 @@ class OriginGuard:
         return host is not None and netloc is not None and netloc == host.decode("latin-1").strip().lower()
 
 
+class ClaimLimit:
+    """Rate limit and size cap of the pairing claim, before routing (module docstring). The claim is
+    the one route a token-required listener serves without a token, so this runs before FastAPI
+    reads and parses its body (#685 review: a 200 MiB claim body peaked at 600 MiB of memory)."""
+
+    def __init__(self, app: ASGIApp, *, security: Security, path: str) -> None:
+        self._app, self._security, self._path = app, security, path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") != self._path or scope.get("method") == "OPTIONS":
+            await self._app(scope, receive, send)
+            return
+        sec = self._security
+        view = dict(scope)
+        address, listener = client_address(view), sec.listener(view)
+        limit, cap = sec.settings.security.claim_limit, sec.settings.security.claim_body_max_bytes
+        wait = sec.limiter.take("claim", address, limit)
+        if wait is not None:  # an ongoing lockout: its line was written when it began
+            await send_error(
+                send, 429, "rate_limited", "too many pairing attempts from this address; wait a minute",
+                [(b"retry-after", retry_after(wait))],
+            )  # fmt: skip
+            return
+        if sec.limiter.check("claim", address, limit) is not None:
+            # This claim emptied the bucket: one line per lockout, within the refusal budget.
+            sec.audit_refusal("rate_limited", address, listener=listener, route=self._path, reason="claim")
+        declared = _header(scope, b"content-length")
+        if declared is not None and not declared.strip().isdigit():
+            await send_error(send, 400, "invalid_request", "Content-Length is not a number")
+            return
+        if declared is not None and int(declared) > cap:
+            await _too_large(send, cap)
+            return
+        body = await _read_capped(receive, cap)
+        if isinstance(body, bytes):
+            await self._app(scope, _replay(body, receive), send)
+        elif body == "too_large":
+            await _too_large(send, cap)
+        # else the client left mid-body: there is no one to answer
+
+
+async def _read_capped(receive: Receive, cap: int) -> bytes | Literal["too_large", "gone"]:
+    """The whole request body; `too_large` as soon as it passes `cap` bytes (nothing more is
+    read), `gone` when the client disconnects first."""
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return "gone"
+        chunk = bytes(message.get("body", b""))
+        size += len(chunk)
+        if size > cap:
+            return "too_large"
+        chunks.append(chunk)
+        if not message.get("more_body", False):
+            return b"".join(chunks)
+
+
+def _replay(body: bytes, receive: Receive) -> Receive:
+    """`receive` that hands the app the already-read body once, then defers to the client's."""
+    sent = False
+
+    async def replayed() -> Message:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return replayed
+
+
+async def _too_large(send: Send, cap: int) -> None:
+    await send_error(send, 413, "payload_too_large", f"a pairing claim is at most {cap} bytes (06 §3.6)")
+
+
 def _revocable(receive: Receive, sec: Security, device_id: str) -> Receive:
     """`receive` that reports a disconnect once the device is revoked, so a long-lived stream
-    (`/live/events`, which polls `request.is_disconnected`) ends for a revoked phone instead of
-    carrying on until the network drops (#685 review)."""
+    (`/live/events` and `/runs/{run_id}/events`, which poll `request.is_disconnected`) ends for a
+    revoked phone instead of carrying on until the network drops (#685 review)."""
 
     async def guarded() -> Message:
         if sec.devices.get(device_id) is None:
@@ -305,10 +390,9 @@ class TokenGuard:
                         reason="no_token" if presented is None else "unknown_token",
                     )  # fmt: skip
                     if sec.limiter.check("auth_failures", address, limits.auth_failure_limit) is not None:
-                        # This failure emptied the bucket: one line per lockout, not per refused request.
-                        sec.audit.write(
-                            "rate_limited", client=address, listener=listener, reason="auth_failures"
-                        )
+                        # This failure emptied the bucket: one line per lockout, not per refused
+                        # request, and within the address's refusal budget (#685 review).
+                        sec.audit_refusal("rate_limited", address, listener=listener, reason="auth_failures")
                     await send_error(
                         send, 401, "unauthorized", "missing, wrong or revoked device token (06 §3.6)",
                         [(b"www-authenticate", b'Bearer realm="veyltrace"')],
@@ -321,8 +405,8 @@ class TokenGuard:
             if _unsafe(scope):
                 wait = sec.limiter.take("writes", address, limits.write_limit)
                 if wait is not None:
-                    sec.audit.write(
-                        "rate_limited", client=address, listener=listener, route=str(scope.get("path", "")),
+                    sec.audit_refusal(
+                        "rate_limited", address, listener=listener, route=str(scope.get("path", "")),
                         reason="writes",
                     )  # fmt: skip
                     await _rate_limited(send, wait)

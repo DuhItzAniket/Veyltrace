@@ -1035,6 +1035,7 @@ export interface paths {
         403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        413: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };

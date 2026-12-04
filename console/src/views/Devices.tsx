@@ -4,8 +4,8 @@
 // Veyltrace (loopback) or a device paired as admin; others get 403 `admin_required`. A code lives in
 // this page's memory only, never in a URL, storage or a log, and only after a click: the desktop app's
 // Engine > Pair a phone… opens `/devices?pair=1`, which counts as one, makes a code at once and then
-// drops `pair` from the URL. The code leaves the screen (and memory) as soon as a new device shows up
-// in the list, polled while it is shown, or when its countdown runs out.
+// drops `pair` from the URL. The code leaves the screen (and memory) once a new device shows up in
+// the list, polled every few seconds while it is shown, or when its countdown runs out.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -164,7 +164,7 @@ function PairingPanel({
       <p className="muted small">
         Makes a one-time code that a phone scans in its Veyltrace app (Connection &gt; Scan QR code), or that
         a browser types in on its Connection screen. The code works once, for a few minutes, and disappears
-        from this page as soon as a device uses it.
+        from this page within a few seconds of a device using it.
       </p>
       {stage.kind !== "claimed" && (
         <div className="actions">
@@ -218,6 +218,9 @@ function PairingPanel({
                 onClick={() => void make("device")}
               >
                 Pair another device
+              </button>
+              <button type="button" className="btn" disabled={busy} onClick={() => void make("admin")}>
+                Pair an admin browser
               </button>
             </div>
           </div>

@@ -13,7 +13,9 @@
 //!   `live.events_keepalive_s` (25 s); with nothing for `STALE` the connection counts as dead.
 //!   A reconnect sends `Last-Event-ID`, so alerts published meanwhile still arrive.
 //! - A 401 means this phone was revoked (or the token is wrong): the watcher stops and says so
-//!   once, instead of retrying a token that will never work.
+//!   once, instead of retrying a token that will never work, and runs its `on_refused` hook once,
+//!   with which the phone shell stops the foreground service and saves the setting as off (review
+//!   of #685: the service and its "Watching" notification used to outlive the watcher).
 //! - The token is held in memory and, so that watching survives an app restart, in the app's
 //!   private storage (`save`/`load` in the shell), as the console's own webview storage holds it.
 
@@ -66,11 +68,16 @@ pub trait Notifier: Send + Sync + 'static {
     fn notify(&self, title: &str, body: &str);
 }
 
+/// Run once when the gateway refuses the token (401), after the state is `refused`.
+pub type RefusedHook = Arc<dyn Fn() + Send + Sync + 'static>;
+
 #[derive(Default)]
 struct State {
     state: &'static str,
     last_alert: Option<String>,
     last_event_id: Option<String>,
+    /// Bumped by every start and stop, so a task that was replaced cannot report a refusal.
+    generation: u64,
 }
 
 /// One watcher per app.
@@ -79,6 +86,7 @@ pub struct Watcher {
     notifier: Arc<dyn Notifier>,
     state: Arc<Mutex<State>>,
     task: Mutex<Option<JoinHandle<()>>>,
+    on_refused: Mutex<Option<RefusedHook>>,
 }
 
 impl Watcher {
@@ -88,6 +96,15 @@ impl Watcher {
             notifier,
             state: Arc::new(Mutex::new(State { state: "off", ..State::default() })),
             task: Mutex::new(None),
+            on_refused: Mutex::new(None),
+        }
+    }
+
+    /// Set the hook run once when the gateway refuses the token; it applies to watches started
+    /// after this call.
+    pub fn on_refused(&self, hook: impl Fn() + Send + Sync + 'static) {
+        if let Ok(mut slot) = self.on_refused.lock() {
+            *slot = Some(Arc::new(hook));
         }
     }
 
@@ -111,11 +128,17 @@ impl Watcher {
         let token = request.token.clone();
         let state = self.state.clone();
         let notifier = self.notifier.clone();
-        if let Ok(mut s) = state.lock() {
-            s.state = "connecting";
-            s.last_event_id = None;
-        }
-        let task = self.runtime.spawn(run(target, pin, token, state, notifier));
+        let hook = self.on_refused.lock().ok().and_then(|h| h.clone());
+        let generation = match state.lock() {
+            Ok(mut s) => {
+                s.state = "connecting";
+                s.last_event_id = None;
+                s.generation += 1;
+                s.generation
+            }
+            Err(_) => 0,
+        };
+        let task = self.runtime.spawn(run(target, pin, token, state, notifier, hook, generation));
         if let Ok(mut slot) = self.task.lock() {
             *slot = Some(task);
         }
@@ -128,6 +151,7 @@ impl Watcher {
         }
         if let Ok(mut s) = self.state.lock() {
             s.state = "off";
+            s.generation += 1;
         }
     }
 }
@@ -144,17 +168,31 @@ async fn run(
     token: String,
     state: Arc<Mutex<State>>,
     notifier: Arc<dyn Notifier>,
+    on_refused: Option<RefusedHook>,
+    generation: u64,
 ) {
     let mut backoff = BACKOFF_MIN;
     loop {
         let last = state.lock().ok().and_then(|s| s.last_event_id.clone());
         match stream_once(&target, pin, &token, last, &state, notifier.as_ref()).await {
             Outcome::Refused => {
-                set(&state, "refused");
-                notifier.notify(
-                    "Veyltrace alerts stopped",
-                    "The server no longer accepts this phone. Pair it again to get alerts.",
-                );
+                // A watch started or stopped meanwhile owns the state; this one only ends.
+                let current = match state.lock() {
+                    Ok(mut s) if s.generation == generation => {
+                        s.state = "refused";
+                        true
+                    }
+                    _ => false,
+                };
+                if current {
+                    notifier.notify(
+                        "Veyltrace alerts stopped",
+                        "The server no longer accepts this phone. Pair it again to get alerts.",
+                    );
+                    if let Some(hook) = on_refused {
+                        hook();
+                    }
+                }
                 return;
             }
             Outcome::WasConnected => backoff = BACKOFF_MIN,

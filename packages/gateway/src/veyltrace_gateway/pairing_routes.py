@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 from veyltrace_gateway.api_models import (
     DeviceInfo,
     DeviceList,
+    ErrorBody,
     PairingClaim,
     PairingClaimRequest,
     PairingCode,
@@ -29,7 +30,7 @@ from veyltrace_gateway.api_models import (
 )
 from veyltrace_gateway.devices import Device, iso
 from veyltrace_gateway.errors import ApiError
-from veyltrace_gateway.guard import Security, client_address, retry_after
+from veyltrace_gateway.guard import Security, client_address
 
 __all__ = ["PAIR_VERSION", "pair_payload", "pairing_router", "qr_svg"]
 
@@ -39,6 +40,8 @@ _NO_STORE: Final = {"Cache-Control": "no-store"}
 #: QR modules per side of the quiet zone and pixels per module (a priori: readable on a laptop
 #: screen from a phone held at arm's length).
 _QR_SCALE: Final = 6
+#: The claim's body cap (`auth.ClaimLimit`) answers 413 in the error envelope.
+_CLAIM_ERRORS: Final[dict[int | str, dict[str, object]]] = {413: {"model": ErrorBody}}
 
 
 def pair_payload(url: str, code: str, fingerprint: str | None) -> str:
@@ -106,24 +109,15 @@ def pairing_router(security: Security) -> APIRouter:
         )
         return JSONResponse(body.model_dump(), status_code=201, headers=_NO_STORE)
 
-    @router.post("/pairing/claim", response_model=PairingClaim, status_code=201)
+    @router.post("/pairing/claim", response_model=PairingClaim, status_code=201, responses=_CLAIM_ERRORS)
     def post_claim(http: Request, request: PairingClaimRequest) -> JSONResponse:
+        # The address's claim bucket was taken, and the body size capped, before the body was read
+        # (`auth.ClaimLimit`), so this handler takes no bucket of its own.
         address = client_address(http.scope)
         listener = security.listener(http.scope)
-        limit = security.settings.security.claim_limit
-        wait = security.limiter.take("claim", address, limit)
-        if wait is not None:  # an ongoing lockout: its line was written when it began
-            raise ApiError(
-                429,
-                "rate_limited",
-                "too many pairing attempts from this address; wait a minute",
-                {"Retry-After": retry_after(wait).decode("ascii")},
-            )
         result = security.codes.claim(request.code)
         if result.outcome != "ok" or result.scope is None:
             security.audit_refusal("pairing_refused", address, listener=listener, outcome=result.outcome)
-            if security.limiter.check("claim", address, limit) is not None:
-                security.audit.write("rate_limited", client=address, listener=listener, reason="claim")
             if result.outcome == "cancelled":
                 security.audit.write("pairing_cancelled", client=address, listener=listener,
                                      reason="too_many_wrong_codes")  # fmt: skip
@@ -152,7 +146,14 @@ def pairing_router(security: Security) -> APIRouter:
     def post_revoke(http: Request, device_id: str) -> DeviceInfo:
         require_admin(http)
         current = security.device(http.scope)
-        device = security.devices.revoke(device_id)
+        try:
+            device = security.devices.revoke(device_id)
+        except OSError as exc:  # the device file could not be deleted: it stays paired
+            raise ApiError(
+                500, "revoke_failed",
+                f"the device is still paired: its file could not be deleted ({type(exc).__name__}); "
+                "try again",
+            ) from exc  # fmt: skip
         if device is None:
             raise ApiError(404, "device_not_found", "no paired device has this id")
         security.audit.write(

@@ -4,15 +4,20 @@ Why: after a phone is lost, or when something looks wrong, the person needs to s
 was refused and who started analyses. The log is local, append-only and outside every run artefact.
 
 - `${VEYLTRACE_DATA}/gateway/audit.log`: one JSON object per line, opened for appending only. At
-  `security.audit_max_mb` it becomes `audit.1.log` (older files shift to `.2` … `.KEEP`, the oldest is
-  dropped) and a new file starts; the chain carries on across the rename.
-- Refusals that anyone can provoke without a token (cross-site requests, bad tokens, wrong codes) are
-  written through `guard.Security.audit_refusal`, which allows `security.rate_limits.audit_refusals`
-  lines per address, and every text value is cut to `VALUE_MAX` characters, so a flood cannot push
-  the history of pairings and revokes out of the files (#685 review).
+  `security.audit_max_mb` it becomes `audit.1.log` (older files shift to `.2` … `.<keep>`, where
+  `keep` is `security.audit_keep_files`; the oldest is dropped) and a new file starts; the chain
+  carries on across the rename.
+- Refusals that anyone can provoke without a token (cross-site requests, bad tokens, wrong codes, and
+  the `rate_limited` lines of the lockouts they cause) are written through
+  `guard.Security.audit_refusal`, which allows `security.rate_limits.audit_refusals` lines per
+  address, and every text value is cut to `VALUE_MAX` characters. That stops one address from
+  rotating the history of pairings and revokes out of the files; it does not stop a flood from many
+  addresses (each gets its own budget), which can still push old lines out (#685 review).
 - Each line holds `prev`, the SHA-256 of the previous line's bytes (64 zeros for the very first), so
-  a line that was edited or removed breaks the chain (`verify`; `python -m veyltrace_gateway audit
-  verify`). It shows tampering by someone who did not rewrite the rest; it is not a signature.
+  a line edited or removed in the middle breaks the chain (`verify`; `python -m veyltrace_gateway
+  audit verify`). It cannot show lines cut from the end of the newest file, nor a deleted
+  `audit.log` (the next line chains onto what is left), and it shows nothing to someone who rewrites
+  the rest of the chain: it is not a signature.
 - Fields: `t` (UTC, seconds), `event`, and the event's details: `client` (address), `listener`,
   `device_id`, `device_name`, `route`, `outcome`, `reason`. Callers pass only these names; values are
   strings, ints or bools. **Never** a token, a pairing code, a request body or a header value.
@@ -62,8 +67,6 @@ AUDIT_FIELDS: Final = frozenset(
 _GENESIS: Final = "0" * 64
 _MIB: Final = 1024 * 1024
 _ROTATED: Final = "audit.1.log"
-#: Rotated files kept (a priori: 5 x audit_max_mb of security events).
-KEEP: Final = 5
 #: Longest text value written (a priori: a route or a device name, never more).
 VALUE_MAX: Final = 200
 
@@ -95,9 +98,16 @@ class AuditLog:
     """Append-only, hash-chained JSON lines (module docstring). `path` None disables it."""
 
     def __init__(
-        self, path: Path | None, *, max_mb: int = 10, clock: Callable[[], float] = time.time
+        self,
+        path: Path | None,
+        *,
+        max_mb: int = 10,
+        keep: int = 5,
+        clock: Callable[[], float] = time.time,
     ) -> None:
-        self._path, self._max, self._clock = path, max_mb * _MIB, clock
+        """`max_mb` and `keep` are `security.audit_max_mb` and `security.audit_keep_files`; the
+        defaults are their committed values, for tests and the in-memory gateway."""
+        self._path, self._max, self._keep, self._clock = path, max_mb * _MIB, keep, clock
         self._lock = threading.Lock()
 
     @property
@@ -128,7 +138,7 @@ class AuditLog:
             prev = _last_line_hash(path) or _last_line_hash(path.with_name(_ROTATED)) or _GENESIS
             try:
                 if path.stat().st_size >= self._max:
-                    for n in range(KEEP - 1, 0, -1):
+                    for n in range(self._keep - 1, 0, -1):
                         older = path.with_name(f"audit.{n}.log")
                         if older.exists():
                             os.replace(older, path.with_name(f"audit.{n + 1}.log"))
@@ -146,10 +156,11 @@ class AuditLog:
 VerifyResult = tuple[Literal["ok", "broken"], int, int | None]
 
 
-def verify(path: Path) -> VerifyResult:
-    """Check the chain of the rotated files, oldest first, then `audit.log`. Returns `(status, lines
-    checked, first broken line number or None)`; line numbers count across the files."""
-    rotated = [path.with_name(f"audit.{n}.log") for n in range(KEEP, 0, -1)]
+def verify(path: Path, *, keep: int = 5) -> VerifyResult:
+    """Check the chain of the `keep` rotated files, oldest first, then `audit.log`. Returns `(status,
+    lines checked, first broken line number or None)`; line numbers count across the files. A
+    truncated tail or a deleted `audit.log` still verifies (module docstring)."""
+    rotated = [path.with_name(f"audit.{n}.log") for n in range(keep, 0, -1)]
     files = [p for p in (*rotated, path) if p.is_file()]
     prev: str | None = None
     count = 0

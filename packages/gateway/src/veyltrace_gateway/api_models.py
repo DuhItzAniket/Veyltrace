@@ -313,7 +313,8 @@ class DeviceInfo(_Envelope):
     #: UTC `YYYY-MM-DDThh:mm:ssZ`; empty for the v1.0 token, whose pairing time was not recorded.
     created_at: str
     last_seen_at: str | None
-    #: The v1.0 per-install token (`gateway/token.sha256`), migrated as an admin device.
+    #: The v1.0 per-install token (`gateway/token.sha256`), migrated as a device with `device`
+    #: scope: v1.0 QR codes carried the token itself, so it may not pair or revoke devices.
     legacy: bool
     #: The device whose token made this request.
     current: bool
