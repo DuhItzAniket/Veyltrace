@@ -92,8 +92,9 @@ function CardMarkdownButton({ runId }: { runId: string }) {
     setError(null);
     let text: string;
     try {
-      // `query` does not retry: a tap that finds no gateway says so at once.
-      text = prefetched.data ?? (await client.query(markdownQuery(runId)));
+      // No retries for a tap: one that finds no gateway says so at once, and a share sheet still
+      // gets the tap's user activation (the client's default would wait 1 s, then 2 s, first).
+      text = prefetched.data ?? (await client.query({ ...markdownQuery(runId), retry: false }));
     } catch (e) {
       setError(e instanceof Error ? e : new Error(String(e)));
       return;

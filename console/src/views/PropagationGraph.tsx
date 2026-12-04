@@ -2,7 +2,8 @@
 // Cytoscape.js in a lazily loaded chunk, with a table view of the same rows (§5.4) and the card's
 // propagation path as text. The view choice (`graph=table`) lives in the URL and replaces the history
 // entry, so Back leaves the run instead of flipping the view. The drawing zooms and pans (Ctrl+wheel,
-// a pinch, a drag), with Fit and zoom buttons, and from the keyboard while it has the focus.
+// a pinch, a drag), with Fit and zoom buttons, and from the keyboard while it has the focus; a graph
+// too large to read whole opens on the card path at a readable size (GraphCanvas.tsx).
 import { useQuery } from "@tanstack/react-query";
 import { Suspense, lazy, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -11,7 +12,7 @@ import type { Card, Verdict } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
 import { useTokens } from "../tokens";
 import { anomalousText, buildGraph, type GraphModel } from "./graphModel";
-import { type GraphControls, keyControl } from "./graphView";
+import { type GraphControls, type GraphOpening, keyControl } from "./graphView";
 import { Failure, Skeleton, num, shownError, useSearchWith } from "./ui";
 
 const GraphCanvas = lazy(() => import("./GraphCanvas"));
@@ -108,6 +109,13 @@ function GraphLegend() {
   );
 }
 
+/** What a graph too large to read whole opened on: the first focus of graphModel.ts that it has. */
+function focusName(model: GraphModel): string {
+  if (model.nodes.some((n) => n.onPath)) return "the card path";
+  if (model.nodes.some((n) => n.inSet)) return "the candidate set";
+  return model.roots.length === 1 ? "the entry service" : "the entry services";
+}
+
 /** Fit and zoom buttons, and how to zoom and pan by hand (a touch screen gets its own words). */
 function ZoomTools({ controls }: { controls: GraphControls | null }) {
   const off = controls === null; // until the drawing's chunk has loaded
@@ -163,6 +171,7 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
   const [params] = useSearchParams();
   const tokens = useTokens();
   const [controls, setControls] = useState<GraphControls | null>(null);
+  const [opening, setOpening] = useState<GraphOpening>("whole");
   const graph = useQuery({
     queryKey: ["graph", runId],
     queryFn: () => api.graph(runId),
@@ -237,12 +246,21 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
           {view === "graph" ? (
             <>
               <ZoomTools controls={controls} />
+              {opening === "focus" && (
+                <p className="small graph-opened">
+                  Opened on {focusName(model)} at a size you can read. Fit shows all {model.nodes.length}{" "}
+                  nodes.
+                </p>
+              )}
+              {/* An application: screen readers pass it the arrow keys (an img would keep them).
+                  aria-keyshortcuts names "=" for zoom in, since "+" joins keys in that attribute. */}
               <div
                 className="graph-frame"
-                role="img"
+                role="application"
+                aria-roledescription="graph"
                 tabIndex={0}
-                aria-label={`Dependency graph with ${String(model.nodes.length)} nodes and ${String(model.edges.length)} edges; the table view lists them. Arrow keys move it, plus and minus zoom, 0 fits it.`}
-                aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + - 0"
+                aria-label={`Dependency graph with ${String(model.nodes.length)} nodes and ${String(model.edges.length)} edges; the table view lists them. Arrow keys move it, plus or equals and minus zoom, 0 fits it.`}
+                aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown = - 0"
                 onKeyDown={(e) => {
                   if (controls === null || e.altKey || e.ctrlKey || e.metaKey) return;
                   const act = keyControl(controls, e.key, e.shiftKey);
@@ -257,7 +275,12 @@ export function PropagationGraph(props: { runId: string; verdict: Verdict; card:
                 }}
               >
                 <Suspense fallback={<Skeleton label="Loading the graph…" block className="skeleton-graph" />}>
-                  <GraphCanvas model={model} tokens={tokens} onControls={setControls} />
+                  <GraphCanvas
+                    model={model}
+                    tokens={tokens}
+                    onControls={setControls}
+                    onOpening={setOpening}
+                  />
                 </Suspense>
               </div>
               <GraphLegend />

@@ -4,8 +4,10 @@
 // Meaning never rides on colour alone: candidate-set members have a thick double outline, card-path
 // nodes a filled body, anomalous edges are dashed and thicker, unknown edges dotted; node kinds
 // have their own shapes. The table view next to it lists the same rows. It opens fitted to its
-// width; Ctrl+wheel, a pinch, the Fit and zoom buttons and the arrow keys zoom and pan it
-// (graphView.ts), while a plain wheel and one finger still scroll the page.
+// width, unless that leaves the labels unreadable (a 46-node graph on a phone): then it opens on the
+// card path at a readable size, and Fit shows the whole graph. Ctrl+wheel, a pinch, the Fit and zoom
+// buttons and the arrow keys zoom and pan it (graphView.ts), while a plain wheel and one finger still
+// scroll the page.
 import cytoscape from "cytoscape";
 import { useEffect, useRef } from "react";
 
@@ -13,11 +15,14 @@ import type { Tokens } from "../tokens";
 import { arcSameLevelEdges } from "./graphArc";
 import { type GraphModel, type NodeView, layoutShape } from "./graphModel";
 import {
+  type Box,
   type GraphControls,
+  type GraphOpening,
   type ViewportTarget,
   type ZoomLimits,
   ZOOM_STEP,
   attachGestures,
+  focusView,
   zoomAbout,
 } from "./graphView";
 
@@ -27,11 +32,14 @@ const SLOT_W = 170; // px per node on the widest level at zoom 1 (a priori: a lo
 const PAD = 24; // px around the drawing
 const MIN_H = 200; // canvas height bounds (a priori: a deep graph is shrunk, the page scrolls)
 const MAX_H = 560;
-// A graph fitted below this zoom has labels under 8 px (13 px at zoom 1), so it is zoomed into, and
-// its canvas is at least ROOM_H tall to leave room for that (a priori: about half a phone screen).
+// A graph fitted below this zoom has labels under 8 px (13 px at zoom 1): it opens on its focus at
+// this zoom or more instead, in a canvas at least ROOM_H tall (a priori: about half a phone screen).
 const READABLE = 0.6;
 const ROOM_H = 360;
 const FIT_MAX = 1.15; // a small graph is enlarged a little when fitted, not past a readable size
+// The focus of a graph too large to read whole opens at most at zoom 1, its labels' drawn 13 px: a
+// closer view would leave out the neighbours that give it context (a priori).
+const FOCUS_MAX = 1;
 const ZOOM_MAX = 3; // zooming in stops here: 13 px labels at 39 px (a priori)
 const ZOOM_OUT = 0.5; // zooming out stops at half the fitted zoom (a priori: the whole graph and room)
 
@@ -116,6 +124,11 @@ function style(t: Tokens): cytoscape.StylesheetJson {
   ];
 }
 
+function extent(eles: cytoscape.Collection): Box {
+  const b = eles.boundingBox();
+  return { x1: b.x1, y1: b.y1, w: b.w, h: b.h };
+}
+
 function elements(model: GraphModel): cytoscape.ElementDefinition[] {
   const nodes = model.nodes.map((n) => ({
     data: { id: n.id, kind: n.kind },
@@ -136,8 +149,10 @@ export default function GraphCanvas(props: {
   tokens: Tokens;
   /** Receives the zoom and pan controls once the graph is drawn, and null when it is gone. */
   onControls: (controls: GraphControls | null) => void;
+  /** Told how the drawing opened, and "whole" again after Fit. */
+  onOpening: (opening: GraphOpening) => void;
 }) {
-  const { model, tokens, onControls } = props;
+  const { model, tokens, onControls, onOpening } = props;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const container = box.current;
@@ -171,33 +186,6 @@ export default function GraphCanvas(props: {
     });
     arcSameLevelEdges(cy);
     let limits: ZoomLimits = { min: ZOOM_OUT, max: ZOOM_MAX };
-    // Whether the person moved the view: until then, a resize fits the graph again.
-    let moved = false;
-    const fit = () => {
-      cy.maxZoom(FIT_MAX);
-      cy.minZoom(1e-3);
-      cy.fit(undefined, PAD);
-      const fitted = cy.zoom();
-      limits = { min: Math.min(fitted, 1) * ZOOM_OUT, max: Math.max(ZOOM_MAX, fitted) };
-      cy.maxZoom(limits.max);
-      cy.minZoom(limits.min);
-    };
-    // The frame takes the drawing's height at the zoom that fits its width, so there is no band of
-    // empty canvas above and below a small graph, and a narrow phone frame gets a shorter canvas;
-    // a graph shrunk past readable labels gets ROOM_H, to be zoomed into.
-    const bounds = cy.elements().boundingBox();
-    const size = () => {
-      const zoom = Math.min(FIT_MAX, (container.clientWidth - 2 * PAD) / Math.max(1, bounds.w));
-      const least = zoom < READABLE ? ROOM_H : MIN_H;
-      container.style.height = `${String(Math.round(Math.min(MAX_H, Math.max(least, bounds.h * zoom + 2 * PAD))))}px`;
-      cy.resize();
-      if (!moved) fit();
-    };
-    size();
-    const observer = new ResizeObserver(() => {
-      size();
-    });
-    observer.observe(container);
     const target: ViewportTarget = {
       viewport: () => ({ zoom: cy.zoom(), pan: { ...cy.pan() } }),
       setViewport: (view) => {
@@ -205,15 +193,61 @@ export default function GraphCanvas(props: {
       },
       limits: () => limits,
     };
+    // How the view was set last: as it opened, fitted whole by Fit, or moved by the person. A resize
+    // sets it again in the first two cases.
+    let shown: "open" | "fit" | "moved" = "open";
+    /** The whole graph, as large as fits up to FIT_MAX; the zoom limits follow it. */
+    const fit = (): number => {
+      cy.maxZoom(FIT_MAX);
+      cy.minZoom(1e-3);
+      cy.fit(undefined, PAD);
+      const fitted = cy.zoom();
+      limits = { min: Math.min(fitted, 1) * ZOOM_OUT, max: Math.max(ZOOM_MAX, fitted) };
+      cy.maxZoom(limits.max);
+      cy.minZoom(limits.min);
+      return fitted;
+    };
+    /** The whole graph when its labels can be read so; else its focus at a readable zoom. */
+    const open = () => {
+      const ids = new Set(model.focus);
+      const focus = cy.nodes().filter((n) => ids.has(n.id()));
+      const anchor = cy.getElementById(model.focus[0] ?? "");
+      if (fit() >= READABLE || focus.empty() || anchor.empty()) {
+        onOpening("whole");
+        return;
+      }
+      const canvas = { w: cy.width(), h: cy.height() };
+      target.setViewport(
+        focusView(canvas, PAD, extent(focus), extent(anchor), { min: READABLE, max: FOCUS_MAX }),
+      );
+      onOpening("focus");
+    };
+    // The frame takes the drawing's height at the zoom that fits its width, so there is no band of
+    // empty canvas above and below a small graph, and a narrow phone frame gets a shorter canvas;
+    // a graph that would shrink past readable labels gets ROOM_H, for its focus at a readable zoom.
+    const bounds = cy.elements().boundingBox();
+    const size = () => {
+      const zoom = Math.min(FIT_MAX, (container.clientWidth - 2 * PAD) / Math.max(1, bounds.w));
+      const least = zoom < READABLE ? ROOM_H : MIN_H;
+      container.style.height = `${String(Math.round(Math.min(MAX_H, Math.max(least, bounds.h * zoom + 2 * PAD))))}px`;
+      cy.resize();
+      if (shown === "open") open();
+      else if (shown === "fit") fit();
+    };
+    size();
+    const observer = new ResizeObserver(() => {
+      size();
+    });
+    observer.observe(container);
     const onMove = () => {
-      moved = true;
+      shown = "moved";
     };
     const detach = attachGestures(container, target, onMove);
     cy.on("dragpan", onMove);
     const zoomBy = (factor: number) => {
       const centre = { x: cy.width() / 2, y: cy.height() / 2 };
       target.setViewport(zoomAbout(target.viewport(), factor, centre, limits));
-      moved = true;
+      shown = "moved";
     };
     onControls({
       zoomIn: () => {
@@ -223,12 +257,13 @@ export default function GraphCanvas(props: {
         zoomBy(1 / ZOOM_STEP);
       },
       fit: () => {
-        moved = false;
+        shown = "fit";
         fit();
+        onOpening("whole");
       },
       panBy: (dx, dy) => {
         cy.panBy({ x: dx, y: dy });
-        moved = true;
+        shown = "moved";
       },
     });
     return () => {
@@ -237,6 +272,6 @@ export default function GraphCanvas(props: {
       observer.disconnect();
       cy.destroy();
     };
-  }, [model, tokens, onControls]);
+  }, [model, tokens, onControls, onOpening]);
   return <div ref={box} className="graph-canvas" />;
 }

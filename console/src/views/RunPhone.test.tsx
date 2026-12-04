@@ -1,13 +1,23 @@
 // The run view on a phone and in the phone apps (docs/06 §5.2, v1.0.1): the sticky section bar, the
-// evidence table collapsed to 10 rows with "Show more", the graph's zoom buttons and keys, and card.md
-// where a file cannot be saved (v1.0 Android audit AND-02, AND-04 and AND-05).
+// evidence table collapsed to 10 rows with "Show more", the graph's zoom buttons and keys and its
+// opening on the card path, and card.md where a file cannot be saved (v1.0 Android audit AND-02,
+// AND-04 and AND-05).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { HashRouter } from "react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HashRouter, MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AppRoutes } from "../App";
-import { CONFIRMED, Raw, confirmedStatus, present, renderAt, stubGateway } from "../test/gateway";
+import { AppRoutes, newQueryClient } from "../App";
+import {
+  CONFIRMED,
+  Raw,
+  confirmedGraph,
+  confirmedStatus,
+  present,
+  renderAt,
+  stubGateway,
+  stubGatewayAway,
+} from "../test/gateway";
 
 afterEach(() => {
   cleanup();
@@ -94,6 +104,33 @@ describe("section bar", () => {
     window.location.hash = "";
   });
 
+  it("keeps the part it jumps to marked while the jump scrolls, then follows the page again", async () => {
+    // Before: the smooth scroll moved the mark through every part it passed. (jsdom lays nothing
+    // out, so to its scroll spy the last part, Receipt, is the one on screen.)
+    stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const bar = within(await screen.findByRole("navigation", { name: "Run sections" }));
+    const link = (name: string) => bar.getByRole("link", { name });
+    await waitFor(() => {
+      expect(link("Receipt").getAttribute("aria-current")).toBe("location");
+    });
+    fireEvent.click(link("Graph"));
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        window.dispatchEvent(new Event("scroll"));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 40)); // one frame of the scroll each
+    }
+    expect(link("Graph").getAttribute("aria-current")).toBe("location");
+    await new Promise((resolve) => setTimeout(resolve, 200)); // the scroll has stopped
+    act(() => {
+      window.dispatchEvent(new Event("scroll")); // the person scrolls on
+    });
+    await waitFor(() => {
+      expect(link("Receipt").getAttribute("aria-current")).toBe("location");
+    });
+  });
+
   it("is not there while the run is still running", async () => {
     stubGateway({
       [`/runs/${CONFIRMED}`]: { ...confirmedStatus, state: "running", step: 4, step_name: "causync" },
@@ -152,9 +189,12 @@ describe("graph zoom and pan", () => {
     expect(canvas.dataset.zoom).toBe("1.5");
     fireEvent.click(graph.getByRole("button", { name: "Zoom out" }));
     expect(canvas.dataset.zoom).toBe("1");
-    const frame = graph.getByRole("img", { name: /^Dependency graph with 7 nodes/ });
+    // An application, so a screen reader passes it the arrow keys; "=" names zoom in, since "+"
+    // joins keys in aria-keyshortcuts.
+    const frame = graph.getByRole("application", { name: /^Dependency graph with 7 nodes/ });
+    expect(frame.getAttribute("aria-roledescription")).toBe("graph");
     expect(frame.tabIndex).toBe(0);
-    expect(frame.getAttribute("aria-keyshortcuts")).toContain("ArrowLeft");
+    expect(frame.getAttribute("aria-keyshortcuts")).toBe("ArrowLeft ArrowRight ArrowUp ArrowDown = - 0");
     // A press on the drawing gives the frame the focus that Cytoscape takes away, so the keys work.
     fireEvent.mouseDown(canvas);
     expect(document.activeElement).toBe(frame);
@@ -169,6 +209,53 @@ describe("graph zoom and pan", () => {
     fireEvent.click(graph.getByRole("link", { name: "Table" }));
     expect(await graph.findByRole("table", { name: "Nodes" })).toBeTruthy();
     expect(graph.queryByRole("button", { name: "Zoom in" })).toBeNull();
+  });
+
+  it("opens a graph too large to read whole on the card path, and Fit shows all of it", async () => {
+    // AND-04: a 46-node graph opened as a thin unreadable strip on a phone. The canvas stub opens
+    // any graph of more than 20 nodes on its focus; GraphCanvas measures (focusView, graphView.ts).
+    const extra = Array.from({ length: 40 }, (_, i) => `svc-${String(i).padStart(2, "0")}`);
+    stubGateway({
+      [`/runs/${CONFIRMED}/graph`]: {
+        ...confirmedGraph,
+        nodes: [
+          ...confirmedGraph.nodes,
+          ...extra.map((node) => ({ node, kind: "service", is_entry: false, provenance: ["traces"] })),
+        ],
+        edges: [
+          ...confirmedGraph.edges,
+          ...extra.map((dst) => ({
+            src: "frontend",
+            dst,
+            provenance: ["traces"],
+            calls_incident: 1,
+            weight: 1,
+            anomalous: false,
+          })),
+        ],
+      },
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    const graph = within(await screen.findByRole("region", { name: "Propagation graph" }));
+    expect(
+      await graph.findByText("Opened on the card path at a size you can read. Fit shows all 47 nodes."),
+    ).toBeTruthy();
+    const fit = graph.getByRole("button", { name: "Fit" });
+    await waitFor(() => {
+      expect(fit.hasAttribute("disabled")).toBe(false);
+    });
+    fireEvent.click(fit);
+    await waitFor(() => {
+      expect(graph.queryByText(/^Opened on/)).toBeNull();
+    });
+  });
+
+  it("opens a graph that reads well whole as it is, with no note", async () => {
+    stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const graph = within(await screen.findByRole("region", { name: "Propagation graph" }));
+    await graph.findByTestId("graph-canvas");
+    expect(graph.queryByText(/^Opened on/)).toBeNull();
   });
 });
 
@@ -188,6 +275,34 @@ describe("card.md", () => {
       expect(saved).toEqual([`card-${CONFIRMED}.md blob:card`]);
     });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says at once that card.md could not be fetched, without the retries of a page's queries", async () => {
+    // Before: the tap's query took the app's two retries (1 s, then 2 s) before saying anything,
+    // which in the phone apps could also outlast the tap's user activation that sharing needs.
+    const { away } = stubGatewayAway(cardMd);
+    const gateway = globalThis.fetch;
+    let tries = 0;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(input instanceof Request ? input.url : input.toString()).pathname.endsWith("/card.md"))
+        tries += 1;
+      return gateway(input, init);
+    });
+    render(
+      <QueryClientProvider client={newQueryClient()}>
+        <MemoryRouter initialEntries={[`/runs/${CONFIRMED}`]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const card = within(await screen.findByRole("region", { name: "Incident card" }));
+    away.down = true;
+    const started = Date.now();
+    fireEvent.click(card.getByRole("button", { name: "Download card.md" }));
+    const alert = await card.findByRole("alert", {}, { timeout: 900 });
+    expect(Date.now() - started).toBeLessThan(900); // the first retry would wait 1 s
+    expect(alert.querySelector("p")?.textContent).toMatch(/^Could not download card\.md: can't reach/);
+    expect(tries).toBe(1);
   });
 
   it("copies card.md in the Android app and shows the text in a sheet", async () => {

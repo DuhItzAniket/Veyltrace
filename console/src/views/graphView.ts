@@ -30,8 +30,8 @@ export interface GraphControls {
   panBy(dx: number, dy: number): void;
 }
 
-// Per button press or key (a priori): six presses take a 46-node graph, fitted to a phone at zoom
-// 0.09, to readable labels; 1.25 needed ten.
+// Per button press or key (a priori): from the whole 46-node graph fitted to a phone at zoom 0.09,
+// five presses reach readable labels (0.09 × 1.5^5 ≈ 0.68 ≥ 0.6); a step of 1.25 needed nine.
 export const ZOOM_STEP = 1.5;
 export const PAN_STEP = 60; // px per arrow key; Shift moves three times as far (a priori)
 
@@ -44,6 +44,56 @@ export function zoomAbout(view: Viewport, factor: number, at: Point, limits: Zoo
   const zoom = clampZoom(view.zoom * factor, limits);
   const k = zoom / view.zoom;
   return { zoom, pan: { x: at.x - (at.x - view.pan.x) * k, y: at.y - (at.y - view.pan.y) * k } };
+}
+
+/** How the drawing shows the graph: all of it, or its focus (graphModel.ts) at a readable zoom. */
+export type GraphOpening = "whole" | "focus";
+
+/** A box in the drawing's own coordinates (Cytoscape's model px). */
+export interface Box {
+  x1: number;
+  y1: number;
+  w: number;
+  h: number;
+}
+
+/** The pan along one axis that moves `[lo, hi]` (canvas px at pan 0) the least into `[min, max]`. */
+function nudge(lo: number, hi: number, pan: number, min: number, max: number): number {
+  if (lo + pan < min) return min - lo;
+  if (hi + pan > max) return max - hi;
+  return pan;
+}
+
+/**
+ * The opening view of a graph that fits whole only below a readable zoom (a 46-node graph on a
+ * phone): `focus` (the card path, else the candidate set, else the entry services) as large as it
+ * fits in the canvas, within `zoom`, centred on it. When even the focus needs less than `zoom.min`,
+ * that zoom, still centred on the focus but moved the least that brings `anchor` (the focus's first
+ * node: the candidate the card names) into view, at one side with the rest of the path running from
+ * it across the canvas. `pad` px stay free at each side.
+ */
+export function focusView(
+  canvas: { w: number; h: number },
+  pad: number,
+  focus: Box,
+  anchor: Box,
+  zoom: ZoomLimits,
+): Viewport {
+  const fits = Math.min(
+    (canvas.w - 2 * pad) / Math.max(1, focus.w),
+    (canvas.h - 2 * pad) / Math.max(1, focus.h),
+  );
+  const level = clampZoom(fits, zoom);
+  const mid = { x: focus.x1 + focus.w / 2, y: focus.y1 + focus.h / 2 };
+  const pan = { x: canvas.w / 2 - mid.x * level, y: canvas.h / 2 - mid.y * level };
+  if (fits >= zoom.min) return { zoom: level, pan };
+  return {
+    zoom: level,
+    pan: {
+      x: nudge(anchor.x1 * level, (anchor.x1 + anchor.w) * level, pan.x, pad, canvas.w - pad),
+      y: nudge(anchor.y1 * level, (anchor.y1 + anchor.h) * level, pan.y, pad, canvas.h - pad),
+    },
+  };
 }
 
 function distance(a: Point, b: Point): number {

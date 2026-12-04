@@ -10,6 +10,7 @@ import {
   type Viewport,
   attachGestures,
   clampZoom,
+  focusView,
   keyControl,
   pinch,
   wheelFactor,
@@ -87,6 +88,51 @@ describe("viewport arithmetic", () => {
     expect(wheelFactor(-3, 1)).toBeCloseTo(wheelFactor(-48, 0));
     expect(wheelFactor(-100_000, 0)).toBe(2);
     expect(wheelFactor(100_000, 0)).toBe(0.5);
+  });
+});
+
+describe("the opening view of a graph too large to read whole", () => {
+  // A phone's canvas (330 x 360 px, 24 px kept free) and the readable zoom range of GraphCanvas.
+  const canvas = { w: 330, h: 360 };
+  const PAD = 24;
+  const READABLE = { min: 0.6, max: 1 };
+  const centre = (view: Viewport) => modelAt(view, { x: canvas.w / 2, y: canvas.h / 2 });
+
+  it("shows the whole focus as large as it fits, centred on it", () => {
+    // A card path of four levels: 282 / 200 and 312 / 400 px of room, so zoom 0.78.
+    const focus = { x1: 1000, y1: 0, w: 200, h: 400 };
+    const view = focusView(canvas, PAD, focus, { x1: 1000, y1: 0, w: 40, h: 40 }, READABLE);
+    expect(view.zoom).toBeCloseTo(312 / 400);
+    expect(centre(view).x).toBeCloseTo(1100);
+    expect(centre(view).y).toBeCloseTo(200);
+  });
+
+  it("never zooms a small focus past its labels' drawn size", () => {
+    const one = { x1: 50, y1: 60, w: 40, h: 40 };
+    const view = focusView(canvas, PAD, one, one, READABLE);
+    expect(view.zoom).toBe(1);
+    expect(centre(view).x).toBeCloseTo(70);
+    expect(centre(view).y).toBeCloseTo(80);
+  });
+
+  it("keeps a readable zoom with the candidate in view when even the focus is too wide", () => {
+    // The 46-node graph fitted whole at zoom 0.09: its focus would need 0.094 here. The view stays
+    // on the focus, moved the least that brings the candidate in: it sits at the right edge, and the
+    // rest of the path runs from it towards the middle of the focus.
+    const focus = { x1: 0, y1: 0, w: 3000, h: 400 };
+    const anchor = { x1: 2500, y1: 300, w: 60, h: 50 };
+    const view = focusView(canvas, PAD, focus, anchor, READABLE);
+    expect(view.zoom).toBe(0.6);
+    const left = anchor.x1 * view.zoom + view.pan.x;
+    const right = (anchor.x1 + anchor.w) * view.zoom + view.pan.x;
+    expect(right).toBeCloseTo(canvas.w - PAD);
+    expect(left).toBeGreaterThan(PAD);
+    // Vertically the focus fits (400 x 0.6 = 240 of 312 px): it stays centred.
+    expect(centre(view).y).toBeCloseTo(200);
+    // A candidate already in view is not moved to: the view stays centred on the focus.
+    const centred = focusView(canvas, PAD, focus, { x1: 1450, y1: 150, w: 60, h: 50 }, READABLE);
+    expect(centre(centred).x).toBeCloseTo(1500);
+    expect(centre(centred).y).toBeCloseTo(200);
   });
 });
 

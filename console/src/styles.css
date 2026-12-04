@@ -1579,6 +1579,12 @@ textarea {
 .graph-hint {
   margin: 0;
 }
+/* A graph too large to read whole opened on its focus (views/GraphCanvas.tsx): say so, and that Fit
+   shows all of it. */
+.graph-opened {
+  margin: 0.5rem 0 0;
+  color: var(--text-muted);
+}
 .graph-hint .hint-touch {
   display: none;
 }
@@ -2150,9 +2156,6 @@ details.disclosure[open] > summary {
   .banner h3 {
     font-size: 1.35rem;
   }
-  .badge {
-    min-height: 36px;
-  }
 
   .facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2262,15 +2265,16 @@ details.disclosure[open] > summary {
   }
 }
 
-/* On a phone or a touch screen every header control, and every small button, is at least 44 px
-   each way (06 §5.4): the v1.0 Android audit measured the theme switch at 31 x 37 dp and the health
-   chip at 36 dp (AND-12). --target is 44px here. */
+/* On a phone or a touch screen every header control, every small button and every trial badge is
+   at least 44 px each way (06 §5.4): the v1.0 Android audit measured the theme switch at 31 x 37 dp
+   and the health chip at 36 dp (AND-12). --target is 44px here; 06 §5.4 says why 44 and not 48. */
 @media (max-width: 760px), (pointer: coarse) {
   a.brand,
   .health summary .chip {
     min-height: var(--target);
   }
-  .btn-small {
+  .btn-small,
+  .badge {
     min-height: var(--target);
     min-width: var(--target);
   }
