@@ -253,7 +253,7 @@ On Android 13 and later, the phone asks for permission to show notifications whe
 | The phone says the certificate changed, or refuses to connect after it worked | the gateway made a new certificate (its data folder was reset, the files in `gateway/tls/` were deleted, or the Docker volume is new) | pair again ([§4](#4-pair-a-device)), then revoke the old entry in Devices |
 | `429 rate_limited`, "too many requests" | too many pairing tries, wrong tokens, or changes from one address in a short time | wait; the answer says how many seconds (`Retry-After`), usually under a minute. Behind `tailscale serve` or Docker Desktop all devices share one limit |
 | `401 pairing_refused` | the code is wrong, expired (5 minutes) or used | make a new code ([§4.3](#43-if-pairing-fails)) |
-| `401 unauthorized` on a paired phone | the phone was revoked, or lost its token (app data cleared) | pair again |
+| `401 unauthorized` on a paired phone | the phone was revoked, or lost its token (app data cleared; on some Android phones, after the screen lock changed, because the Android app keeps its token sealed with a key that the phone's Keystore can then discard) | pair again |
 | `403 admin_required` | this device may not pair or revoke devices | use the computer, or a device paired with `pair --admin` |
 | `pair` says "is plain HTTP off this machine", or the phone refuses an `http://` address | plain HTTP works only on the computer itself | use the `https://` address the gateway prints |
 | The gateway does not start: "is not loopback and plain HTTP binds loopback only" | `api.tls_auto` is `false` and there is no certificate | set `api.tls_auto: true`, or set `api.tls_cert` and `api.tls_key` |
