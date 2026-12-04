@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppRoutes } from "../App";
-import { NO_GATEWAY_EVENT, resolvedOrigin, setConnection } from "../api";
+import { NO_GATEWAY_EVENT, PIN_MISMATCH_EVENT, resolvedOrigin, setConnection } from "../api";
 import { loadOnboarded, saveRoute } from "../prefs";
 import { navigation } from "../shell";
 import { CONFIRMED, health, present, renderAt, stubGateway } from "../test/gateway";
@@ -146,6 +146,20 @@ describe("first-run gate", () => {
     });
     expect(screen.getByRole("heading", { level: 2, name: "Welcome to Veyltrace" })).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 2, name: "Connection" })).toBeNull();
+  });
+
+  it("still opens the Connection screen over the guide when the paired certificate changed", async () => {
+    // Before: every Connection event was held back on /welcome, the pin-mismatch warning too.
+    firstStart();
+    Reflect.set(window, "__VEYLTRACE_LINK__", { port: 47123, key: "link-key", platform: "android" });
+    stubGateway();
+    renderAt("/");
+    expect(await welcome()).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(new Event(PIN_MISMATCH_EVENT));
+    });
+    expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/certificate of .+ changed/);
   });
 });
 

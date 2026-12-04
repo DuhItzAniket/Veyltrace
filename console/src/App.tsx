@@ -93,8 +93,9 @@ function AuthWatcher() {
       // Several requests of one page are often refused at once: the first one leads to the
       // Connection screen, and the others must not replace the page it came from.
       if (here.current.startsWith("/connection")) return;
-      // The first-run guide says itself what is missing, and its pairing step opens this screen.
-      if (here.current.startsWith("/welcome")) return;
+      // The first-run guide says itself what is missing, and its pairing step opens this screen; a
+      // changed certificate is not something the guide explains, so that warning still opens it.
+      if (here.current.startsWith("/welcome") && reason !== "pin-mismatch") return;
       // Replace the refused page: Back must not land on it again, nor on a stale notice later.
       void navigate(`/connection?reason=${reason}`, { replace: true, state: { from: here.current } });
     };
