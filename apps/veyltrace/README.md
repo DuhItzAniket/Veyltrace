@@ -103,12 +103,19 @@ Setups, Tailscale and the Docker server are in [docs/guide/connect-devices.md](.
 The desktop app can update itself with `tauri-plugin-updater` (#685; ADR
 20261205-ak-first-run-help-import-updates, decision 1), driven from Rust with no IPC permission.
 
-- **Only a signed build updates.** `src-tauri/build.rs` turns updates on (`cfg(veyltrace_updates)`)
-  only when the build had `TAURI_SIGNING_PRIVATE_KEY` in its environment, which is how a release
-  is built (see [Signing](#signing)). In any other build (development, CI without the secret, a
+- **Only a signed build updates.** `pnpm bundle` sets the switch `VEYLTRACE_UPDATER=1` only when
+  `TAURI_SIGNING_PRIVATE_KEY` is in its environment, which is how a release is built (see
+  [Update signing and publishing](#update-signing-and-publishing)), and `src-tauri/build.rs` turns
+  updates on (`cfg(veyltrace_updates)`) from that switch. In any other build (development, CI without the secret, a
   self-built copy) the plugin is not registered, Help > Check for updates… says "Updates are off in
-  this build", and `window.__VEYLTRACE_SHELL__.updates` is `"off"`. build.rs only checks that the
-  variable is set; it never reads the key into the build or prints it.
+  this build", and `window.__VEYLTRACE_SHELL__.updates` is `"off"`. build.rs never names the key:
+  Cargo keeps the value of every variable a build script watches (`rerun-if-env-changed`) in plain
+  text under `target/`, so it watches only the switch (#685 review).
+- **Platforms.** Auto-update covers **Windows and Linux** for now. The macOS app is built by the
+  `apps` workflow, which signs nothing ([Building in CI](#building-in-ci)), so it has updates off
+  and `latest.json` carries no macOS entry. A macOS entry needs the macOS bundle made with the
+  updater key, which means giving that workflow job the two `TAURI_SIGNING_*` secrets (a later
+  change by the lead).
 - **Where.** The Updates window opens from Help > Check for updates… and from the console's
   Settings > Updates ("Check for updates…", the `updates` bridge action).
 - **No network call without consent (NFR-6).** This is the one network call the shell makes that
@@ -180,7 +187,7 @@ the console build to `console/` and `THIRD_PARTY_RUST.txt` into the bundle. A pl
 or `cargo clippy` needs none of it: the desktop `frontendDist` is `shell/`, and only the overlay
 adds the large resources. `pnpm bundle` is `scripts/bundle.mjs`: `tauri build --config
 src-tauri/tauri.bundle.json`, plus `--config src-tauri/tauri.updater.conf.json` when
-`TAURI_SIGNING_PRIVATE_KEY` is set ([Signing](#signing)); extra options (`--target`, `--bundles`)
+`TAURI_SIGNING_PRIVATE_KEY` is set ([Update signing and publishing](#update-signing-and-publishing)); extra options (`--target`, `--bundles`)
 are passed on.
 
 ### Rust crate notices
@@ -205,7 +212,7 @@ SHA-256 of `Cargo.lock`: `--check`, and `pnpm test` (`scripts/rust_notices.test.
 lock changed without a regeneration, with no cargo needed; `--check --full` regenerates in memory
 and compares the bytes. Its tests: `uv run pytest apps/veyltrace/scripts/test_rust_notices.py`.
 
-### Signing
+### Update signing and publishing
 
 Two kinds of signing, independent of each other:
 
@@ -222,30 +229,33 @@ pnpm build-runtime && pnpm bundle
 With the key set, `pnpm bundle` merges `src-tauri/tauri.updater.conf.json` (the public key, the
 endpoint, `bundle.createUpdaterArtifacts: true`), so the Tauri CLI writes a `.sig` next to each
 update artifact: the NSIS `-setup.exe` on Windows, the `.AppImage` (and `.deb`) on Linux, and
-`Veyltrace.app.tar.gz` on macOS. The same variable turns updates on in the app (build.rs), so a
-build is either signed and updatable, or neither. Without the key, `pnpm bundle` builds exactly as
+`Veyltrace.app.tar.gz` on macOS. With the key set it also passes `VEYLTRACE_UPDATER=1` to the
+build, which turns updates on in the app (build.rs), so a build is either signed and updatable, or
+neither. Without the key, `pnpm bundle` builds exactly as
 before. The private key and its password stay outside the repository (AGENTS Never 6); losing the
 key means no installed copy can be updated again, so keep a backup. The public key is in
 `tauri.updater.conf.json` (key id `623BBE2AC6326A4D`).
 
 To publish an update:
 
-1. Build and sign on each platform as above, with `version` in `package.json` raised.
+1. Build and sign on Windows and Linux as above, with `version` in `package.json` raised. Signing is
+   a manual release step: no workflow uses the `TAURI_SIGNING_*` secrets yet, so the macOS build from
+   the `apps` workflow is unsigned for updates and gets no entry (see **Platforms** under
+   [Updates](#updates)).
 2. Write the manifest from the artifacts and their `.sig` files:
 
    ```sh
    pnpm latest-json --version 1.1.0 --notes-file notes.md --out latest.json \
      --asset windows-x86_64-nsis=Veyltrace_1.1.0_x64-setup.exe \
      --asset linux-x86_64-appimage=Veyltrace_1.1.0_amd64.AppImage \
-     --asset linux-x86_64-deb=Veyltrace_1.1.0_amd64.deb \
-     --asset darwin-aarch64-app=aarch64/Veyltrace.app.tar.gz \
-     --asset darwin-x86_64-app=x86_64/Veyltrace.app.tar.gz
+     --asset linux-x86_64-deb=Veyltrace_1.1.0_amd64.deb
    ```
 
    `scripts/latest_json.mjs` puts each `.sig` text and the release download URL
    (`releases/download/v<version>/<file>`) under the updater's `{os}-{arch}-{bundle}` key and the
-   `{os}-{arch}` fallback. The two macOS archives have the same file name: rename one before the
-   upload and pass the renamed file.
+   `{os}-{arch}` fallback, and refuses a `.sig` whose signed version is not `--version`. Once macOS
+   builds are signed for updates, add `--asset darwin-aarch64-app=…` and `darwin-x86_64-app=…`; the
+   two macOS archives have the same file name, so rename one before the upload.
 3. Create the GitHub Release `v<version>` with the installers, the update artifacts, their `.sig`
    files and `latest.json`, and mark it Latest. Installed apps find it through
    `releases/latest/download/latest.json`; a pre-release or draft is never offered.
@@ -268,12 +278,12 @@ target's own interpreter.
 | Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_<version>_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested at the release commit caf0727d: silent per-user install, splash, console, a synth run with AI off to a verdict, Engine > Pair a phone…, and `smoke_bundle.py` (see [Sizes](#sizes)). With the Linux engine-lifetime fix (#685), a debug build passed `smoke_app.py` as of 67bb5e94 (2026-12-04; not rerun on Windows since) |
 | Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_<version>_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_<version>_amd64.AppImage`, where `<version>` is the app's version, such as `1.0.1`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built at the release commit caf0727d in WSL2 Ubuntu 24.04 and `smoke_bundle.py` passes (see [Sizes](#sizes)), but the 1.0.0 .deb and AppImage lose their engine about 1 s after it is ready (#685). The fix, built in WSL2 Ubuntu 24.04 from a clean clone at fb0ebab3 (2026-12-04): `smoke_app.py` passes for the .deb's payload, the AppImage and the release binary under Xvfb, each with a synth case run to a verdict (engine ready in 1.8 to 3.3 s, 30 of 30 health checks in 15 s, the engine gone 0.2 s after the app was killed), and the app kept its engine through Restart engine and Try again. An earlier build of the same Rust code (8c6b5668), installed as a .deb, also kept it through the network toggle on and off and a new pairing, and ran two synth cases from the console. The 1.0.0 .deb and AppImage fail the same check within about a second of `engine ready` |
 | macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
-| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and release APK, signed with the upload key when one is set ([Signing](#signing)), else unsigned | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d. A signed release APK was built and verified with `apksigner` on 2026-12-05 (#685 Phase 3); it was not installed on a phone |
+| Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and release APK, signed with the upload key when one is set ([Release signing](#release-signing)), else unsigned | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d. A signed release APK was built and verified with `apksigner` on 2026-12-05 (#685 Phase 3); it was not installed on a phone |
 | iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` and `.ipa` | not built here (no Mac); the `apps` workflow builds all three (first green run 47174037119, 2026-12-03); not installed or tested on a simulator or device |
 
 The installers are not code-signed. Windows SmartScreen warns on first run, and macOS Gatekeeper
 blocks an unsigned, un-notarized app until it is opened with right-click > Open (see
-[Signing](#signing)).
+[Apple and Windows](#apple-and-windows-not-set-up)).
 
 ### Developing
 
@@ -568,7 +578,7 @@ with git afterwards and redo any that were lost:
 - `app/src/test/java/dev/veyltrace/console/TokenVaultTest.kt`: the vault's sealing and failure
   paths on the JVM (`./gradlew testArm64DebugUnitTest` from `gen/android`, no phone needed).
 - `app/build.gradle.kts`: Java 17, release signing from the environment or
-  `keystore.properties` ([Signing](#signing)), the scanner's dependencies (zxing-cpp 3.0.2,
+  `keystore.properties` ([Release signing](#release-signing)), the scanner's dependencies (zxing-cpp 3.0.2,
   CameraX 1.5.2), the test runner and the test-only Java ZXing.
 - `keystore.properties.example` (placeholders only) and the `.gitignore` entries for
   `keystore.properties`, `*.jks` and `*.keystore`.
@@ -606,7 +616,7 @@ above: a known follow-up (ADR, Dependencies).
 
 #### Signing the Android release
 
-See [Signing](#signing): the release APK is signed with the upload key when one is set, and
+See [Release signing](#release-signing): the release APK is signed with the upload key when one is set, and
 unsigned (it does not install) otherwise.
 
 ### iOS
@@ -625,7 +635,7 @@ Installing on a device needs an Apple team. TestFlight and the App Store need th
 Developer Program and App Review. The iOS project has not been built yet. To install a build,
 sign it in Xcode (Organizer).
 
-## Signing
+## Release signing
 
 ### Android release APK (upload key)
 
@@ -709,7 +719,7 @@ runs on manual dispatch (Actions > apps > Run workflow) and on a pushed `v*` tag
 request or a branch push. It uploads the builds as workflow artifacts (kept 30 days). It never
 creates or publishes a release, signs nothing and needs no secrets, so its Mac builds have
 updates off ([Updates](#updates)). A signed release build is made by hand with the key
-([Signing](#signing)); if CI ever signs, the key goes in as a repository secret mapped to
+([Update signing and publishing](#update-signing-and-publishing)); if CI ever signs, the key goes in as a repository secret mapped to
 `TAURI_SIGNING_PRIVATE_KEY` only in the job that bundles, and the job must still run without it.
 
 | Job | Runner | Artifacts |
@@ -768,7 +778,7 @@ Android arm64, version 1.0.1 plus #685 Phases 2 and 3 (scanner, alerts, token va
 
 | Item | Size |
 |---|---|
-| Release APK, signed with the upload key (APK Signature Scheme v2; certificate SHA-256 `94:C7:…:DD:5C`, see [Signing](#signing)) | 9.4 MiB (9,828,444 bytes) |
+| Release APK, signed with the upload key (APK Signature Scheme v2; certificate SHA-256 `94:C7:…:DD:5C`, see [Release signing](#release-signing)) | 9.4 MiB (9,828,444 bytes) |
 | Debug APK | 162.9 MiB (170,829,675 bytes) |
 | Permissions (`aapt2 dump permissions`, both APKs) | the eight in [Network policy](#network-policy), none added by the vault |
 

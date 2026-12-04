@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { BUNDLE_CONFIG, UPDATER_CONFIG, bundleArgs, signing } from "./bundle.mjs";
+import { BUNDLE_CONFIG, UPDATER_CONFIG, UPDATER_FLAG_ENV, bundleArgs, childEnv, signing } from "./bundle.mjs";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -51,4 +51,17 @@ test("the updater overlay: signed artifacts, the release endpoint, a minisign pu
   // The plain config never turns signing on by itself.
   const base = JSON.parse(readFileSync(join(APP, "src-tauri", "tauri.conf.json"), "utf8"));
   assert.equal(base.bundle.createUpdaterArtifacts, undefined);
+});
+
+test("the app's update switch follows the key, and the build script never names the key", () => {
+  const key = "not-a-real-key";
+  assert.equal(childEnv({ TAURI_SIGNING_PRIVATE_KEY: key })[UPDATER_FLAG_ENV], "1");
+  assert.equal(childEnv({})[UPDATER_FLAG_ENV], undefined);
+  // A leftover switch from the shell never turns updates on in a build without the key.
+  assert.equal(childEnv({ [UPDATER_FLAG_ENV]: "1" })[UPDATER_FLAG_ENV], undefined);
+  // Cargo stores the value of every rerun-if-env-changed variable under target/ (#685 review).
+  const build = readFileSync(join(APP, "src-tauri", "build.rs"), "utf8");
+  const code = build.split("\n").filter((line) => !line.trim().startsWith("//"));
+  assert.ok(!code.some((line) => line.includes("TAURI_SIGNING")), "build.rs code must not name the signing key");
+  assert.ok(code.some((line) => line.includes("UPDATER_FLAG_ENV")));
 });

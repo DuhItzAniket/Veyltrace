@@ -6,8 +6,9 @@
 // (the runtime, the console, the Rust notices). With TAURI_SIGNING_PRIVATE_KEY in the environment
 // it also merges src-tauri/tauri.updater.conf.json: the updater's public key and endpoint, and
 // `bundle.createUpdaterArtifacts`, so the CLI signs the update artifacts (.sig files) with that key.
-// The same variable turns updates on in the app itself (src-tauri/build.rs), so a build is either
-// signed and able to update, or neither. Without the key the build is exactly as before.
+// The same condition turns updates on in the app itself: the build gets VEYLTRACE_UPDATER=1, which
+// src-tauri/build.rs reads (never the key, whose value Cargo would store in its fingerprint), so a
+// build is either signed and able to update, or neither. Without the key the build is as before.
 //
 // The key's value is never printed or passed on the command line: the CLI reads it, and its
 // password (TAURI_SIGNING_PRIVATE_KEY_PASSWORD), from the environment.
@@ -27,6 +28,20 @@ export function signing(env) {
   return typeof key === "string" && key.length > 0;
 }
 
+/** The non-secret switch src-tauri/build.rs reads to turn updates on (it never names the key). */
+export const UPDATER_FLAG_ENV = "VEYLTRACE_UPDATER";
+
+/**
+ * The CLI's environment: `env` with VEYLTRACE_UPDATER=1 exactly when it carries the signing key,
+ * and without the switch otherwise (a stale `1` from the shell must not turn updates on unsigned).
+ */
+export function childEnv(env) {
+  const out = { ...env };
+  if (signing(env)) out[UPDATER_FLAG_ENV] = "1";
+  else delete out[UPDATER_FLAG_ENV];
+  return out;
+}
+
 /** The Tauri CLI arguments: the bundle overlay, the updater overlay when signing, then `argv`. */
 export function bundleArgs(argv, env) {
   const args = ["build", "--config", BUNDLE_CONFIG];
@@ -41,7 +56,12 @@ function main(argv) {
       ? `bundle: signed updater artifacts on (${SIGNING_KEY_ENV} is set; ${UPDATER_CONFIG} merged)`
       : `bundle: updates off in this build (${SIGNING_KEY_ENV} is not set)`,
   );
-  const child = spawn("tauri", args, { cwd: APP, stdio: "inherit", shell: process.platform === "win32" });
+  const child = spawn("tauri", args, {
+    cwd: APP,
+    env: childEnv(process.env),
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
   child.on("close", (code) => process.exit(code ?? 1));
 }
 
