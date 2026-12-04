@@ -9,8 +9,8 @@
 //!
 //! The desktop shape registers no commands and grants no IPC permission to web content: the
 //! console only talks HTTP to the gateway, exactly as it does in a browser. The phone shape grants
-//! one capability per platform, the QR scanner's (`capabilities/android.json` for the app's own
-//! zxing-cpp plugin, `capabilities/ios.json` for the barcode plugin), and sends every
+//! one capability per platform: `capabilities/android.json` for the app's own zxing-cpp scanner
+//! and token vault plugins, `capabilities/ios.json` for the barcode plugin. It sends every
 //! gateway request through its pinning forwarder (`link`, `mobile.rs`; #685).
 
 #[cfg(desktop)]
