@@ -94,7 +94,7 @@ The phone app pairs under the phone's model name, never the name you gave the ph
 
 You can change the name before you pair: the **Connection** screen shows it in the field **This device's name** before you scan or type the code, and the certificate step ([§4.2](#42-type-the-address-and-the-code)) shows it again. A browser pairs as "Browser on" and its system, for example "Browser on Windows".
 
-If two devices have the same name, **Devices** on the computer adds the first characters of each one's id, for example "Moto g35 5G · b7e4", so you can tell which one to revoke. You cannot rename a device from the computer yet; that comes later.
+If two devices have the same name, **Devices** on the computer adds the first characters of each one's id, for example "Moto g35 5G · b7e4", so you can tell which one to revoke. To give a device another name later, use **Rename** in **Devices** or **Settings** on the computer ([§7](#7-see-your-devices-and-revoke-a-lost-phone)); the device stays paired.
 
 ## 5. Tailscale: reach your computer from anywhere
 
@@ -193,13 +193,14 @@ Paste the value of `"pair"` from that line into the **Pairing text** field of th
 
 ## 7. See your devices, and revoke a lost phone
 
-**In the console:** open **Devices**. Each device shows its name, when it was last seen, and a **Revoke** button. On the desktop app's own window, and on any admin device, you can revoke. Other phones cannot.
+**In the console:** open **Devices** (or **Settings**, which lists them too). Each device shows its name, when it was last seen, and **Rename** and **Revoke** buttons. On the desktop app's own window, and on any admin device, you can rename and revoke. Other phones cannot. A rename changes only the name in the list (up to 64 characters); the device keeps its token. "Token paired before v1.1" has no name of its own: pair that device again to name it.
 
 **On the gateway computer**, or with `docker exec veyltrace python -m veyltrace_gateway …` on a Docker server:
 
 ```sh
 uv run python -m veyltrace_gateway devices                     # list: id, scope, paired, last seen, name
 uv run python -m veyltrace_gateway devices revoke <device_id>  # the 16-character id from the list
+uv run python -m veyltrace_gateway devices rename <device_id> Kitchen tablet  # a new name
 ```
 
 A revoked phone is refused on its very next request, also while the gateway runs. Its alerts stop: the app stops watching, and on Android the foreground service and its "Watching" notification go away. Other devices keep working. To use that phone again, pair it again.

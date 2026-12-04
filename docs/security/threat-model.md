@@ -169,8 +169,8 @@ Notes:
 
 ## 5. What is logged, and what never is
 
-- The audit log records: `pairing_code_created`, `pairing_claimed`, `pairing_refused`, `pairing_cancelled`, `device_revoked`, `auth_failed`, `rate_limited`, `cross_site_refused`, `diagnose_requested` and `tls_certificate_created`.
-- Fields: `t` (UTC, seconds), `event`, `client` (peer address, or `cli`), `listener`, `device_id`, `device_name`, `route`, `outcome`, `reason`, `scope`, `count`, and `prev`. `AuditLog.write` refuses any other field.
+- The audit log records: `pairing_code_created`, `pairing_claimed`, `pairing_refused`, `pairing_cancelled`, `device_revoked`, `device_renamed` (old and new name: an admin who renames a device to pass it off as another one leaves a line), `auth_failed`, `rate_limited`, `cross_site_refused`, `diagnose_requested` and `tls_certificate_created`.
+- Fields: `t` (UTC, seconds), `event`, `client` (peer address, or `cli`), `listener`, `device_id`, `device_name`, `old_name`, `route`, `outcome`, `reason`, `scope`, `count`, and `prev`. `AuditLog.write` refuses any other field.
 - Never: a token, a pairing code, a request body or a header value.
 - It lives under `gateway/`, never under `runs/`, so no receipt, replay or benchmark reads it.
 - Refusals anyone can provoke without a token (`auth_failed`, `pairing_refused`, `cross_site_refused`, and the `rate_limited` lines that follow them) go through a per-address budget, `security.rate_limits.audit_refusals` (30 lines per minute per address). Text values are cut to 200 characters.
