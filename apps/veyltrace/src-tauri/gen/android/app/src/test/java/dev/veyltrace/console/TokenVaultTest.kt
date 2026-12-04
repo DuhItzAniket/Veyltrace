@@ -1,6 +1,7 @@
 package dev.veyltrace.console
 
 import java.security.InvalidKeyException
+import java.security.ProviderException
 import java.io.IOException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -24,9 +25,12 @@ class TokenVaultTest {
     var deletes = 0
     /** Set to make every use of the key fail, as an invalidated Keystore key does. */
     var invalidated = false
+    /** Set to make the next uses fail as a busy Keystore daemon does (a passing error). */
+    var busy = false
 
     override fun key(): SecretKey {
       if (invalidated) throw InvalidKeyException("Key permanently invalidated")
+      if (busy) throw ProviderException("Keystore busy")
       return current ?: KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { current = it }
     }
 
@@ -97,6 +101,19 @@ class TokenVaultTest {
     assertNull(vault.load()) // and stays gone
     vault.save("new-token") // pairing again works with a new key
     assertEquals("new-token", vault.load())
+  }
+
+  @Test
+  fun aPassingKeystoreErrorKeepsTheToken() {
+    val keys = Keys()
+    val store = Store()
+    val vault = TokenVault(keys, store)
+    vault.save(token)
+    keys.busy = true // keystore2 busy or restarting: not a reason to make the person pair again
+    assertThrows(ProviderException::class.java) { vault.load() }
+    assertEquals(0, keys.deletes)
+    keys.busy = false
+    assertEquals(token, vault.load()) // the next start opens it
   }
 
   @Test

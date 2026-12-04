@@ -68,6 +68,8 @@ const UPDATES: &str = "updates";
 pub struct Shell {
     inner: Mutex<Inner>,
     booting: AtomicBool,
+    /// An update is being installed: no engine may start until it fails (#685 review).
+    installing: AtomicBool,
     /// A restart was asked for while a start was running.
     reboot: AtomicBool,
     /// Bumped on every engine start; a watcher for an older engine stops watching.
@@ -266,6 +268,9 @@ fn resolve_layout(app: &AppHandle) -> Result<Layout, String> {
 /// Start (or restart) the engine behind the splash window, then show the console or the error.
 fn boot(app: &AppHandle) {
     let shell = app.state::<Shell>();
+    if shell.installing.load(Ordering::SeqCst) {
+        return; // the update installer owns the app's files now
+    }
     if shell.booting.swap(true, Ordering::SeqCst) {
         // A start is under way with the old settings: start once more when it is done.
         shell.reboot.store(true, Ordering::SeqCst);
@@ -756,11 +761,15 @@ fn set_auto_check(app: &AppHandle, on: bool) {
 
 fn set_lan(app: &AppHandle, lan: bool) {
     let shell = app.state::<Shell>();
+    // Never call into a menu item while holding the lock: `set_checked` waits for the main thread,
+    // and the main thread's page-load handler takes the lock for the console bridge (a deadlock
+    // found in the #685 Phase 3 review).
+    let item = shell.lock().lan_item.clone();
+    if let Some(item) = item {
+        let _ = item.set_checked(lan);
+    }
     let saved = {
         let mut inner = shell.lock();
-        if let Some(item) = &inner.lan_item {
-            let _ = item.set_checked(lan);
-        }
         if inner.settings.lan == lan {
             return;
         }

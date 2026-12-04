@@ -174,6 +174,29 @@ describe("vault in the Android app", () => {
     expect(connection()).toEqual({ origin: LAN, token: "", pin: PIN });
   });
 
+  it("a load that answers after the time limit never saves the old token over a newer one", async () => {
+    vi.useFakeTimers();
+    setPlatform("android");
+    window.localStorage.setItem(KEY, JSON.stringify({ origin: LAN, token: "old", pin: PIN }));
+    const vault = fakeVault(null);
+    let answer: (value: unknown) => void = () => undefined;
+    core.invoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const start = startVault();
+    await vi.advanceTimersByTimeAsync(VAULT_START_TIMEOUT_MS);
+    await start;
+    saveConnection({ origin: LAN, token: "new", pin: PIN }); // paired again meanwhile
+    await vaultIdle();
+    answer({ token: null }); // the late load answers now
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vault.held).toBe("new");
+    expect(core.invoke).not.toHaveBeenCalledWith("plugin:veyltrace-vault|save", { token: "old" });
+  });
+
   it("after a late start, Forget still clears the vault", async () => {
     vi.useFakeTimers();
     setPlatform("android");

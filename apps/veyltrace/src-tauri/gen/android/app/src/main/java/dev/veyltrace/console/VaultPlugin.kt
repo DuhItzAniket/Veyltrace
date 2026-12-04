@@ -51,8 +51,13 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun load(invoke: Invoke) {
-    val token: Any = vault.load() ?: JSONObject.NULL
-    invoke.resolve(JSObject().put("token", token))
+    try {
+      val token: Any = vault.load() ?: JSONObject.NULL
+      invoke.resolve(JSObject().put("token", token))
+    } catch (e: Exception) {
+      // A passing Keystore error: the token stays sealed; the console treats this start as unpaired.
+      invoke.reject("the token could not be opened on this phone (${e.javaClass.simpleName})")
+    }
   }
 
   @Command

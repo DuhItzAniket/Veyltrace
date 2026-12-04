@@ -1,6 +1,10 @@
 package dev.veyltrace.console
 
 import java.io.IOException
+import java.security.InvalidAlgorithmParameterException
+import java.security.InvalidKeyException
+import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -58,12 +62,25 @@ class TokenVault(private val keys: VaultKeys, private val store: VaultStore) {
       cipher.updateAAD(AAD)
       String(cipher.doFinal(sealed.ciphertext), Charsets.UTF_8)
     } catch (e: Exception) {
-      // GeneralSecurityException (bad tag, KeyPermanentlyInvalidatedException), ProviderException,
-      // a missing key: whichever it is, this token is gone.
+      if (!isPermanent(e)) throw e // a busy Keystore: keep the token, try again at the next start
       forget()
       null
     }
   }
+
+  /**
+   * True when the kept token can never be opened again: the tag does not match (another key, damaged
+   * bytes), the key is invalidated or unrecoverable (KeyPermanentlyInvalidatedException is an
+   * InvalidKeyException), or the stored IV or Base64 is damaged. A KeyStoreException or a
+   * ProviderException (the Keystore daemon busy or restarting) is not: forgetting then would make
+   * the person pair again for a passing error (#685 Phase 3 review).
+   */
+  private fun isPermanent(e: Exception): Boolean =
+    e is AEADBadTagException ||
+      e is InvalidKeyException ||
+      e is UnrecoverableKeyException ||
+      e is InvalidAlgorithmParameterException ||
+      e is IllegalArgumentException
 
   /**
    * Seal and keep [token] in place of any earlier one. An invalidated key cannot seal either: the vault

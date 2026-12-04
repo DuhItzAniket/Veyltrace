@@ -63,10 +63,14 @@ export async function startVault(timeoutMs: number = VAULT_START_TIMEOUT_MS): Pr
   if (phoneLink()?.platform !== "android" || active) return;
   const stored = readStoredConnection();
   let call: Invoke | null = null;
+  let expired = false;
   const settle = async (): Promise<{ token: string; moved: boolean }> => {
     call = await ipc();
     const kept = tokenOf(await call("load"));
-    if (stored.token === "") return { token: kept, moved: false };
+    // Past the time limit the app has started without this answer: a save now could land after a
+    // newer token the person saved meanwhile, so the old token stays in localStorage instead
+    // (#685 Phase 3 review).
+    if (stored.token === "" || expired) return { token: kept, moved: false };
     // A token from before the vault: it is the one in use, so it replaces whatever the vault holds.
     await call("save", { token: stored.token });
     return { token: stored.token, moved: true };
@@ -74,6 +78,7 @@ export async function startVault(timeoutMs: number = VAULT_START_TIMEOUT_MS): Pr
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
+      expired = true;
       resolve(null);
     }, timeoutMs);
   });

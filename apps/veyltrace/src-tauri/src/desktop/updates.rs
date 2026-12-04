@@ -208,6 +208,9 @@ mod enabled {
 
     /// How long a check may take (a priori: latest.json is a few hundred bytes behind one redirect).
     const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+    /// Why an install did not start: the engine was (re)starting at that moment.
+    const ENGINE_STARTING: &str =
+        "Veyltrace is restarting its engine. Wait until it is ready, then click Install again.";
 
     /// Ask GitHub for `latest.json` (the endpoint compiled in) and show what it says. `manual` is
     /// a click on Check now; the check at start (`false`) stays silent unless it finds an update,
@@ -268,6 +271,12 @@ mod enabled {
     /// Download the update the last check found (with progress), verify its signature, stop the
     /// engine, install it and restart. The page asked the person first. Runs on the calling thread.
     pub fn install(app: &AppHandle) {
+        // Not while the engine (re)starts: the new engine would run from files the installer is
+        // about to replace. A click once it is ready works.
+        if app.state::<Shell>().booting.load(Ordering::SeqCst) {
+            set_update_state(app, UpdateState::Failed { message: ENGINE_STARTING.to_owned() });
+            return;
+        }
         let update = {
             let shell = app.state::<Shell>();
             let mut inner = shell.lock();
@@ -308,6 +317,13 @@ mod enabled {
         };
         set_update_state(app, UpdateState::Installing { version: version.clone() });
         log(app, &format!("update install: {version}; stopping the engine"));
+        let shell = app.state::<Shell>();
+        if shell.booting.load(Ordering::SeqCst) {
+            // A restart began during the download (Restart engine, the network switch).
+            set_update_state(app, UpdateState::Failed { message: ENGINE_STARTING.to_owned() });
+            return;
+        }
+        shell.installing.store(true, Ordering::SeqCst);
         stop_engine(app);
         let _ = app.save_window_state(kept_window_state());
         // Windows: the plugin starts the installer and exits the app (the engine is stopped; the
@@ -322,6 +338,7 @@ mod enabled {
                 log(app, &format!("update install failed: {err}"));
                 set_update_state(app, UpdateState::Failed { message });
                 // The old version stays: bring its engine back.
+                shell.installing.store(false, Ordering::SeqCst);
                 boot(app);
             }
         }
