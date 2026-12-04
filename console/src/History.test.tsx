@@ -104,7 +104,9 @@ describe("history on a page: choices replace, sheets push", () => {
     expect(await screen.findByText("aaaaaaaaaaaa")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Dataset"), { target: { value: "re2-ob" } });
     expect(await screen.findByText("bbbbbbbbbbbb")).toBeTruthy();
-    expect(h.last()).toEqual({ action: "REPLACE", path: "/?dataset=re2-ob" });
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "REPLACE", path: "/?dataset=re2-ob" });
+    });
     h.back();
     expect(h.last()).toEqual({ action: "POP", path: "/live" });
   });
@@ -139,7 +141,9 @@ describe("history on a page: choices replace, sheets push", () => {
     if (badge === undefined) throw new Error("no failed T1 badge");
     fireEvent.click(badge);
     const dialog = await screen.findByRole("dialog", { name: "Trial T1 of checkout" });
-    expect(h.last()?.action).toBe("PUSH");
+    await waitFor(() => {
+      expect(h.last()?.action).toBe("PUSH");
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -284,7 +288,9 @@ describe("history around the Connection screen", () => {
     stubGateway({ "/datasets": () => (refuse ? unauthorized : [{ dataset: "synth", cases: 5 }]) });
     const h = renderHistory(["/live", "/"]);
     expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
-    expect(h.last()).toEqual({ action: "REPLACE", path: "/connection?reason=unauthorized" });
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "REPLACE", path: "/connection?reason=unauthorized" });
+    });
     expect(screen.getByRole("alert").textContent).toContain("needs an access token");
     expect(screen.getByRole("alert").textContent).not.toMatch(/python/);
 
@@ -300,7 +306,9 @@ describe("history around the Connection screen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
-    expect(h.last()).toEqual({ action: "REPLACE", path: "/" });
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "REPLACE", path: "/" });
+    });
     h.back(); // no Connection screen, no 401 notice: the page before the refused one
     expect(h.last()).toEqual({ action: "POP", path: "/live" });
   });
@@ -336,7 +344,9 @@ describe("history around the Connection screen", () => {
     refuse = false;
     fireEvent.click(await screen.findByRole("button", { name: "Save and continue" }));
     expect(await screen.findByText("aaaaaaaaaaaa")).toBeTruthy();
-    expect(h.last()).toEqual({ action: "REPLACE", path: "/?dataset=synth" });
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "REPLACE", path: "/?dataset=synth" });
+    });
   });
 
   it("leaves the page the person went to alone when a test connects after they left", async () => {
@@ -363,7 +373,9 @@ describe("history around the Connection screen", () => {
       within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Cases" }),
     );
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
-    expect(h.last()).toEqual({ action: "PUSH", path: "/" });
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "PUSH", path: "/" });
+    });
     release();
     expect(await screen.findByText("067c1ba0c360")).toBeTruthy(); // the held answers came
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -402,7 +414,9 @@ describe("history around the Connection screen", () => {
     const h = renderHistory(["/live", "/connection"]);
     fireEvent.click(await screen.findByRole("button", { name: "Save and open cases" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
-    expect(h.last()).toEqual({ action: "REPLACE", path: "/" });
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "REPLACE", path: "/" });
+    });
     h.back();
     expect(h.last()).toEqual({ action: "POP", path: "/live" });
   });
@@ -421,7 +435,9 @@ describe("the last page and dataset across restarts", () => {
     saveRoute(resolvedOrigin(), `/runs/${CONFIRMED}`);
     const h = renderHistory(["/"], { restoreRoute: true });
     expect(await screen.findByRole("heading", { level: 2, name: `Run ${CONFIRMED}` })).toBeTruthy();
-    expect(h.last()).toEqual({ action: "REPLACE", path: `/runs/${CONFIRMED}` });
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "REPLACE", path: `/runs/${CONFIRMED}` });
+    });
   });
 
   it("does not reopen a page of another gateway, nor replace a page the app was opened on", async () => {
