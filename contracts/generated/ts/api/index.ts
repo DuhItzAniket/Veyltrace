@@ -250,7 +250,7 @@ export interface HealthLive {
   receiving: boolean;
 }
 
-/** `GET /api/v1/health` (06 §3.2). `degraded` when the LLM runtime is unreachable and the configured defaults need it (`jobs.default_ai_mode` is not `off`, or live is on with `record` in `live.ai_modes`): AI-off runs and replays still work, AI-on (`record`) runs would not. With AI off an unreachable runtime leaves `status` `ok`. `reason`: one plain sentence for people while the runtime is unreachable, whether or not that degrades `status`; null otherwise. */
+/** `GET /api/v1/health` (06 §3.2). `degraded` when the LLM runtime is unreachable and the configured defaults need it (`jobs.default_ai_mode` is `record`, or live is on with `record` in `live.ai_modes`): AI-off runs and replays still work, AI-on (`record`) runs would not. With AI off or replay an unreachable runtime leaves `status` `ok`. `reason`: one plain sentence for people while the runtime is unreachable, whether or not that degrades `status`; null otherwise. */
 export interface Health {
   ai: HealthAI;
   code_commit: string;

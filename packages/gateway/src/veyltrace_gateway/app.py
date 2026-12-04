@@ -6,8 +6,8 @@ The gateway holds no analysis logic (package rule 1). Health is computed once, w
 created, from config and the code commit; only `ai.reachable` (and so `status` and `reason`) and
 `live.receiving` change, from the LLM runtime probe's cached answer (`veyltrace_gateway.probe`,
 refreshed in a background thread) and the live buffer. An unreachable runtime degrades `status`
-only when the configured defaults need the model (`ai_needed`, #685): with AI off it is a
-`reason`, not a degraded gateway. A request handler never calls an LLM, waits on the network or
+only when the configured defaults need the model (`ai_needed`, #685): with AI off or replay it is
+a `reason`, not a degraded gateway. A request handler never calls an LLM, waits on the network or
 starts a run. The lifespan starts the probe and the alert watcher, and at shutdown stops the
 watcher, then closes the job runner, which kills a run in progress (`JobRunner.close`).
 
@@ -95,24 +95,30 @@ def build_health(settings: GatewaySettings, llm: Mapping[str, Any], commit: str)
 
 
 def ai_needed(settings: GatewaySettings) -> bool:
-    """Whether the configured defaults call the model: AI on by default (`jobs.default_ai_mode` is
-    not `off`), or a live receiver whose snapshots also queue a `record` run (`live.ai_modes`)."""
+    """Whether the configured defaults call the model: new runs record by default
+    (`jobs.default_ai_mode: record`), or a live receiver whose snapshots also queue a `record` run
+    (`live.ai_modes`). AI `replay` reads the run's cassette and never calls the model (08 §5.2)."""
     live_record = settings.live_enabled and "record" in settings.live.ai_modes
-    return settings.default_ai_mode != "off" or live_record
+    return settings.default_ai_mode == "record" or live_record
 
 
 def _reason(health: Health, settings: GatewaySettings) -> str:
     """One plain sentence on an unreachable model runtime, and on what it means here."""
     runtime = f"its model runtime ({health.ai.provider}) does not answer"
-    if settings.default_ai_mode != "off":
+    if settings.default_ai_mode == "record":
         return (
-            f"AI is on by default (jobs.default_ai_mode: {settings.default_ai_mode}), but {runtime}; "
-            "AI-off runs and replays still work."
+            f"AI is on by default (jobs.default_ai_mode: record), but {runtime}; AI-off runs and "
+            "replays still work."
         )
     if ai_needed(settings):
         return (
             f"Live diagnoses include an AI run (live.ai_modes: record), but {runtime}; AI-off runs "
             "and replays still work."
+        )
+    if settings.default_ai_mode == "replay":
+        return (
+            f"AI replays recorded answers by default (jobs.default_ai_mode: replay); {runtime}, which "
+            "only AI record runs need."
         )
     return f"AI is off; {runtime}, which only AI record runs need."
 

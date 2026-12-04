@@ -138,13 +138,33 @@ def _settings(mode: str = "off", live: bool = False, modes: tuple[str, ...] = ("
         ("off", True, ("off",), False),
         ("off", True, ("off", "record"), True),
         ("record", False, ("off",), True),
-        ("replay", False, ("off", "record"), True),  # #685: "not off"
+        ("replay", False, ("off", "record"), False),  # replay reads cassettes, never the model
+        ("replay", True, ("off",), False),
+        ("replay", True, ("off", "record"), True),  # but live record runs still need it
     ],
 )
 def test_ai_is_needed_only_when_the_defaults_call_the_model(
     mode: str, live: bool, modes: tuple[str, ...], needed: bool
 ) -> None:
     assert ai_needed(_settings(mode, live, modes)) is needed
+
+
+def test_ai_replay_by_default_is_not_degraded() -> None:
+    """#685 review: the cassette demo (02 §10, AI replay by default) needs no model runtime, so an
+    unreachable one is a reason, not a degraded gateway, and the reason does not contradict itself."""
+    probe = ProviderProbe(LLM, timeout_s=2, ttl_s=30, transport=FakeTransport(status=None))
+    assert probe.check() is False
+    health = _health(create_app(_settings("replay"), config_dir=CONFIG, probe=probe))
+    assert (health["status"], health["ai"]["default_mode"], health["ai"]["reachable"]) == (
+        "ok",
+        "replay",
+        False,
+    )
+    runtime = f"its model runtime ({LLM['provider']}) does not answer"
+    assert health["reason"] == (
+        f"AI replays recorded answers by default (jobs.default_ai_mode: replay); {runtime}, which "
+        "only AI record runs need."
+    )
 
 
 def test_health_degrades_only_when_the_ai_is_needed() -> None:
@@ -167,7 +187,11 @@ def test_health_degrades_only_when_the_ai_is_needed() -> None:
 
 @pytest.mark.parametrize(
     ("mode", "live", "says"),
-    [("record", False, "jobs.default_ai_mode: record"), ("off", True, "live.ai_modes: record")],
+    [
+        ("record", False, "jobs.default_ai_mode: record"),
+        ("off", True, "live.ai_modes: record"),
+        ("replay", True, "live.ai_modes: record"),
+    ],
 )
 def test_health_is_degraded_when_needed_ai_is_unreachable(mode: str, live: bool, says: str) -> None:
     probe = ProviderProbe(LLM, timeout_s=2, ttl_s=30, transport=FakeTransport(status=None))
