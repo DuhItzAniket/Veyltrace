@@ -171,6 +171,24 @@ describe("shortcuts", () => {
     }
   });
 
+  it("counts only inputs that take text as fields", () => {
+    // Before: a focused radio, checkbox, button or slider swallowed every shortcut.
+    const of = (type: string) => {
+      const input = document.createElement("input");
+      input.type = type;
+      document.body.append(input);
+      try {
+        return typingIn(input);
+      } finally {
+        input.remove();
+      }
+    };
+    for (const type of ["text", "search", "email", "url", "tel", "password", "number", "datetime-local"])
+      expect(of(type), type).toBe(true);
+    for (const type of ["radio", "checkbox", "button", "submit", "reset", "range", "color", "file"])
+      expect(of(type), type).toBe(false);
+  });
+
   it("steps through a finished run's parts with j and k", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}`);

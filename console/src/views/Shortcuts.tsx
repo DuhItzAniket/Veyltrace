@@ -34,12 +34,33 @@ export const GO_TO: readonly { key: string; path: string; page: string }[] = [
 /** How long `g` waits for its second key (a priori: a deliberate two-key press, as in mail apps). */
 const SEQUENCE_MS = 1500;
 
-/** True when a key press belongs to a field: an input, a text area, a select or editable text. */
+/**
+ * Input types that take typed text (the browser reads an unknown type as "text"). A radio, checkbox,
+ * button, range, colour or file input takes no text, so the shortcuts still work on it.
+ */
+const TEXT_INPUTS = new Set([
+  "text",
+  "search",
+  "email",
+  "url",
+  "tel",
+  "password",
+  "number",
+  "date",
+  "datetime-local",
+  "month",
+  "week",
+  "time",
+]);
+
+/** True when a key press belongs to a field: a text input, a text area, a select or editable text. */
 export function typingIn(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target.closest("[contenteditable]:not([contenteditable='false'])") !== null)
     return true;
-  return target.closest("input, textarea, select") !== null;
+  const field = target.closest("input, textarea, select");
+  if (field instanceof HTMLInputElement) return TEXT_INPUTS.has(field.type);
+  return field !== null;
 }
 
 /**
