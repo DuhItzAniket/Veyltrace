@@ -285,7 +285,10 @@ function liveItem(h: Health): Item {
 /** Gateway health from GET /health (06 §3.2): status as word and shape, the details in plain words. */
 export function HealthChip() {
   // Answers in a row with `ai.reachable` null; a failed check starts the count again, so a gateway
-  // that comes back (a restart) gets the quick re-checks too.
+  // that comes back (a restart) gets the quick re-checks too. While the last check failed the chip
+  // keeps its 30 s poll: the offline banner asks again meanwhile, with its back-off from 2 to 30 s,
+  // and the last answer's null must not turn that into a 2 s poll for as long as the gateway is away
+  // (v1.0.1 final review).
   const [nullAnswers, setNullAnswers] = useState(0);
   const aiChecking = nullAnswers < AI_CHECK_TRIES;
   const health = useQuery({
@@ -302,7 +305,9 @@ export function HealthChip() {
     },
     staleTime: HEALTH_POLL_MS,
     refetchInterval: (query) =>
-      query.state.data?.ai.reachable === null && aiChecking ? AI_CHECK_MS : HEALTH_POLL_MS,
+      query.state.status !== "error" && query.state.data?.ai.reachable === null && aiChecking
+        ? AI_CHECK_MS
+        : HEALTH_POLL_MS,
   });
   const box = useRef<HTMLDetailsElement>(null);
   const location = useLocation();

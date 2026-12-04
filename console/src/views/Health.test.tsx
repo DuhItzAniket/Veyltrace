@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import { ApiError, GatewayUnreachable, resolvedOrigin } from "../api";
-import { health, present, renderAt, stubGateway } from "../test/gateway";
+import { health, present, renderAt, stubGateway, stubGatewayAway } from "../test/gateway";
 import { healthChip, healthNote } from "./Health";
 
 afterEach(() => {
@@ -197,6 +197,33 @@ describe("health chip", () => {
     for (let i = 0; i < 5; i += 1) await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(await screen.findByText("Gateway ok")).toBeTruthy();
     expect(await item("AI model")).toContain("The gateway has not checked ollama qwen3.5:9b.");
+  });
+
+  it("does not ask every 2 s while the gateway is away, even after an answer with no model check", async () => {
+    // The last answer had `reachable` null and every failed check started the count again, so the
+    // chip used to poll every 2 s until the gateway answered, over the offline banner's back-off.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { away } = stubGatewayAway(); // `reachable` null in every answer
+    // Every request, also those that fail (stubGatewayAway records only the answered ones).
+    const tried: string[] = [];
+    const gateway = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+      tried.push(new URL(input instanceof Request ? input.url : input.toString()).pathname);
+      return gateway(input, init);
+    });
+    const healthTries = () => tried.filter((p) => p === "/api/v1/health").length;
+    renderAt("/connection");
+    expect(await screen.findByText("Checking AI model…")).toBeTruthy();
+    away.down = true;
+    for (let i = 0; i < 15; i += 1) await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(await screen.findByText("Gateway unreachable")).toBeTruthy();
+    // The next minute: the banner's back-off (16 then 30 s by now) and the chip's 30 s poll, not
+    // a try every 2 s.
+    const before = healthTries();
+    for (let i = 0; i < 30; i += 1) await act(() => vi.advanceTimersByTimeAsync(2_000));
+    const during = healthTries() - before;
+    expect(during).toBeGreaterThan(0);
+    expect(during).toBeLessThanOrEqual(6);
   });
 
   it("explains live telemetry that is on but waiting for data", async () => {
