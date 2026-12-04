@@ -163,11 +163,13 @@ def test_device_names_are_cleaned() -> None:
     assert len(clean_name("x" * 500)) == 64
 
 
-def test_legacy_token_migrates_as_a_revocable_admin_device(tmp_path: Path) -> None:
+def test_legacy_token_migrates_as_a_revocable_device(tmp_path: Path) -> None:
+    """Review of #685: v1.0 QR codes carried this token itself, so it gets device scope (it must
+    not be able to pair new devices that would outlive revoking it)."""
     store_token("old-token", token_path(tmp_path))
     registry = DeviceRegistry(tmp_path / "gateway")
     device = registry.authenticate("old-token")
-    assert device is not None and device.legacy and device.scope == "admin"
+    assert device is not None and device.legacy and device.scope == "device"
     assert registry.revoke(device.device_id) == device
     assert not token_path(tmp_path).exists() and registry.authenticate("old-token") is None
 
@@ -567,3 +569,78 @@ def test_live_event_stream_sends_keepalives_when_idle() -> None:
 
     chunks = asyncio.run(collect())
     assert chunks[0] == b": live events\n\n" and b": keep-alive\n\n" in chunks
+
+
+# --- regressions from the independent review of #685 ------------------------------------------
+
+
+def test_a_valid_token_passes_while_its_address_is_locked_out(tmp_path: Path, data: Path) -> None:
+    """Behind tailscale serve or a proxy every client shares one address: a noisy neighbour must
+    not lock paired devices out."""
+    app, _ = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    token, _ = _pair(app)
+    burst = load_settings(CONFIG).security.auth_failure_limit.burst
+    for _ in range(burst + 3):
+        _request(lan, "/api/v1/datasets", [_bearer("guess")], client="10.0.0.9")
+    assert _request(lan, "/api/v1/datasets", [_bearer("guess")], client="10.0.0.9")[0] == 429
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)], client="10.0.0.9")[0] == 200
+
+
+def test_refusals_cannot_flood_the_audit_log(tmp_path: Path, data: Path) -> None:
+    app, security = _lan_app(tmp_path, data)
+    long_path = "/api/" + "x" * 5000
+    for _ in range(100):
+        _request(app, long_path, [(b"origin", b"https://evil.example")], "POST", client="10.0.0.5")
+    lines = security.audit.path.read_text(encoding="utf-8").splitlines()
+    burst = load_settings(CONFIG).security.audit_refusal_limit.burst
+    assert len(lines) == burst
+    assert all(len(json.loads(line)["route"]) <= 200 for line in lines)
+
+
+def test_a_revoked_device_loses_its_open_stream() -> None:
+    """The live event stream polls request.is_disconnected; once the device is revoked the guarded
+    receive reports a disconnect, so the stream ends instead of running on."""
+    from veyltrace_gateway.auth import _revocable
+
+    registry = DeviceRegistry(None)
+    _, device = registry.add("phone", "device")
+    security = type("S", (), {"devices": registry})()
+
+    async def inner() -> dict[str, Any]:
+        await asyncio.sleep(0)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    guarded = _revocable(inner, security, device.device_id)  # type: ignore[arg-type]  # duck-typed Security
+
+    async def once() -> Any:
+        return await guarded()
+
+    assert asyncio.run(once())["type"] == "http.request"
+    registry.revoke(device.device_id)
+    assert asyncio.run(once())["type"] == "http.disconnect"
+
+
+def test_a_cli_revoke_is_seen_even_when_mtimes_do_not_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Coarse file-system timestamps: the device file names are part of the reload stamp."""
+    from veyltrace_gateway import devices as devices_module
+
+    monkeypatch.setattr(devices_module, "_mtime", lambda _path: 1)
+    gateway = DeviceRegistry(tmp_path / "gateway")
+    token, device = gateway.add("phone", "device")
+    assert gateway.authenticate(token) is not None
+    DeviceRegistry(tmp_path / "gateway").revoke(device.device_id)
+    assert gateway.authenticate(token) is None
+
+
+def test_audit_keeps_several_rotated_files_and_verifies_across_them(tmp_path: Path) -> None:
+    path = tmp_path / "audit.log"
+    log = AuditLog(path, max_mb=1)
+    log._max = 200
+    for n in range(30):
+        log.write("auth_failed", client=f"10.0.0.{n}")
+    rotated = sorted(p.name for p in tmp_path.glob("audit.*.log"))
+    assert rotated == [f"audit.{n}.log" for n in range(1, 6)]
+    assert verify(path)[0] == "ok"

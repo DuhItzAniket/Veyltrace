@@ -406,12 +406,12 @@ def test_allow_lan_serves_https_with_a_generated_certificate_and_the_v1_token(
     assert (seen["host"], seen["port"]) == ("0.0.0.0", 8101)
     assert seen["ssl_certfile"] == str(data_root / "gateway" / "tls" / "cert.pem")
     assert seen["timeout_graceful_shutdown"] == cli.SHUTDOWN_GRACE_S  # so the job runner is closed
+    assert seen["proxy_headers"] is False  # review of #685: X-Forwarded-For must not set the client
     err = capsys.readouterr().err
     assert "self-signed" in err and "certificate SHA-256" in err
     assert _request(seen["app"], "/api/v1/datasets")[0] == 401
     assert _request(seen["app"], "/api/v1/datasets", [_bearer()])[0] == 200
-    devices = json.loads(_request(seen["app"], "/api/v1/devices", [_bearer()])[2])
-    assert [d["legacy"] for d in devices["items"]] == [True]
+    assert _request(seen["app"], "/api/v1/devices", [_bearer()])[0] == 403  # device scope (review)
 
 
 def test_tls_keys_are_passed_to_uvicorn(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

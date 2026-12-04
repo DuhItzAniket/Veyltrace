@@ -20,6 +20,7 @@ import datetime as dt
 import hashlib
 import ipaddress
 import os
+import secrets
 import socket
 from pathlib import Path
 from typing import Final
@@ -31,6 +32,7 @@ from cryptography.x509.oid import NameOID
 
 from veyltrace_core.config import data_root
 from veyltrace_core.errors import ConfigError
+from veyltrace_gateway.filelock import FileLock
 
 __all__ = [
     "TLS_DIR",
@@ -75,9 +77,11 @@ def _names(extra_ips: tuple[str, ...]) -> list[x509.GeneralName]:
 
 
 def _write(path: Path, data: bytes, mode: int | None) -> None:
+    """Write through a fresh, randomly named temporary file (`O_EXCL`: a leftover file with wider
+    permissions is never reused), then rename it into place."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+    tmp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     fd = os.open(tmp, flags, mode if mode is not None else 0o644)
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
@@ -95,6 +99,17 @@ def ensure_certificate(
     cert_path, key_path = auto_tls_paths(root)
     if cert_path.is_file() and key_path.is_file():
         return cert_path, key_path, False
+    # `pair` and the gateway may both make the first certificate: one lock, checked again inside,
+    # so the two never end up with a certificate and a key from different runs.
+    with FileLock(cert_path.with_name("tls.lock")):
+        if cert_path.is_file() and key_path.is_file():
+            return cert_path, key_path, False
+        return _generate(cert_path, key_path, extra_ips, now)
+
+
+def _generate(
+    cert_path: Path, key_path: Path, extra_ips: tuple[str, ...], now: dt.datetime | None
+) -> tuple[Path, Path, bool]:
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Veyltrace gateway")])
     start = (now or dt.datetime.now(dt.UTC)) - dt.timedelta(days=1)  # tolerate a slow phone clock

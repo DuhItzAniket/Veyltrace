@@ -244,11 +244,28 @@ fn the_init_script_freezes_the_link_values() {
 #[test]
 fn sse_parser_handles_split_chunks_and_comments() {
     let mut parser = SseParser::default();
-    assert!(parser.push(": keep-alive\n\nid: 3\nevent: alert_").is_empty());
-    let events = parser.push("fired\ndata: {\"a\":1}\n\n");
+    assert!(parser.push(b": keep-alive\n\nid: 3\nevent: alert_").is_empty());
+    let events = parser.push(b"fired\ndata: {\"a\":1}\n\n");
     assert_eq!(events.len(), 1);
     assert_eq!((events[0].event.as_str(), events[0].id.as_deref()), ("alert_fired", Some("3")));
     assert_eq!(events[0].data, "{\"a\":1}");
+}
+
+#[test]
+fn sse_parser_keeps_split_line_ends_and_characters_whole() {
+    // Review of #685: a "\r\n" split across reads made two line ends, and a UTF-8 character split
+    // across reads was decoded per read.
+    let mut parser = SseParser::default();
+    let text = "event: alert_fired\r\ndata: caf\u{e9}\r\n\r\n".as_bytes();
+    let cut = text.iter().position(|b| *b == 0xc3).unwrap() + 1; // inside the e-acute's two bytes
+    assert!(parser.push(&text[..cut]).is_empty());
+    let events = parser.push(&text[cut..]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, "caf\u{e9}");
+    let mut split = SseParser::default();
+    assert!(split.push(b"event: x\r").is_empty());
+    assert!(split.push(b"\ndata: 1\r").is_empty());
+    assert_eq!(split.push(b"\n\r\n").len(), 1);
 }
 
 struct Recorder(Mutex<Vec<(String, String)>>);

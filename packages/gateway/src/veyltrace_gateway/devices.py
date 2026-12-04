@@ -156,7 +156,7 @@ class DeviceRegistry:
         self._devices: dict[str, Device] = {}
         self._by_hash: dict[str, str] = {}
         self._memory_legacy = legacy_sha256
-        self._stamp: tuple[int | None, int | None] | None = None
+        self._stamp: tuple[int | None, int | None, tuple[str, ...]] | None = None
         self._seen: dict[str, float] = self._load_seen()
         self._flushed = clock()
         self._dirty = False
@@ -193,10 +193,17 @@ class DeviceRegistry:
             raise ConfigError(f"{path} must hold one lower-case hex SHA-256; delete it or pair again")
         return value
 
-    def _current_stamp(self) -> tuple[int | None, int | None]:
+    def _current_stamp(self) -> tuple[int | None, int | None, tuple[str, ...]]:
+        """What says the devices on disk changed: the directory's and the legacy file's mtimes and
+        the device file names (mtimes alone miss changes within one tick on coarse file systems)."""
         if self._root is None:
-            return (None, None)
-        return (_mtime(cast(Path, self._dir)), _mtime(cast(Path, self._legacy_file)))
+            return (None, None, ())
+        folder = cast(Path, self._dir)
+        try:
+            names = tuple(sorted(e.name for e in os.scandir(folder)))
+        except OSError:
+            names = ()
+        return (_mtime(folder), _mtime(cast(Path, self._legacy_file)), names)
 
     def _reload(self) -> None:
         """Re-read devices from disk (caller holds the lock)."""
@@ -216,7 +223,9 @@ class DeviceRegistry:
         legacy = self._load_legacy()
         if legacy is not None:
             lid = _legacy_id(legacy)
-            devices[lid] = Device(lid, LEGACY_NAME, "admin", legacy, "", legacy=True)
+            # Device scope, not admin: v1.0 QR codes carried this token itself, so photos of it may
+            # exist; it must not be able to pair new devices (#685 review).
+            devices[lid] = Device(lid, LEGACY_NAME, "device", legacy, "", legacy=True)
         self._devices = devices
         self._by_hash = {dev.token_sha256: dev.device_id for dev in devices.values()}
         self._stamp = stamp
@@ -307,7 +316,7 @@ class DeviceRegistry:
                     Path, self._legacy_file if device.legacy else cast(Path, self._dir) / f"{device_id}.json"
                 )
                 target.unlink(missing_ok=True)
-                self._stamp = self._current_stamp()
+                self._stamp = None  # reload next time: a CLI change in between must not be absorbed
             elif device.legacy:
                 self._memory_legacy = None
         self.flush(force=True)

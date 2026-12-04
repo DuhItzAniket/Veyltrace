@@ -4,8 +4,12 @@ Why: after a phone is lost, or when something looks wrong, the person needs to s
 was refused and who started analyses. The log is local, append-only and outside every run artefact.
 
 - `${VEYLTRACE_DATA}/gateway/audit.log`: one JSON object per line, opened for appending only. At
-  `security.audit_max_mb` it is renamed to `audit.1.log` (replacing an older one) and a new file
-  starts; the chain carries on across the rename.
+  `security.audit_max_mb` it becomes `audit.1.log` (older files shift to `.2` … `.KEEP`, the oldest is
+  dropped) and a new file starts; the chain carries on across the rename.
+- Refusals that anyone can provoke without a token (cross-site requests, bad tokens, wrong codes) are
+  written through `guard.Security.audit_refusal`, which allows `security.rate_limits.audit_refusals`
+  lines per address, and every text value is cut to `VALUE_MAX` characters, so a flood cannot push
+  the history of pairings and revokes out of the files (#685 review).
 - Each line holds `prev`, the SHA-256 of the previous line's bytes (64 zeros for the very first), so
   a line that was edited or removed breaks the chain (`verify`; `python -m veyltrace_gateway audit
   verify`). It shows tampering by someone who did not rewrite the rest; it is not a signature.
@@ -28,12 +32,13 @@ import datetime as dt
 import hashlib
 import json
 import os
-import sys
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final, Literal, get_args
+
+from veyltrace_gateway.filelock import FileLock
 
 __all__ = ["AUDIT_FIELDS", "EVENTS", "AuditLog", "Event", "verify"]
 
@@ -57,6 +62,10 @@ AUDIT_FIELDS: Final = frozenset(
 _GENESIS: Final = "0" * 64
 _MIB: Final = 1024 * 1024
 _ROTATED: Final = "audit.1.log"
+#: Rotated files kept (a priori: 5 x audit_max_mb of security events).
+KEEP: Final = 5
+#: Longest text value written (a priori: a route or a device name, never more).
+VALUE_MAX: Final = 200
 
 Value = str | int | bool | None
 
@@ -82,44 +91,6 @@ def _last_line_hash(path: Path) -> str | None:
     return hashlib.sha256(lines[-1]).hexdigest() if lines else None
 
 
-class _FileLock:
-    """An exclusive lock on one byte of a lock file, across processes (`msvcrt` on Windows,
-    `flock` elsewhere). On Windows a held lock is retried for about 10 s, then OSError."""
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-        self._fd = -1
-
-    def __enter__(self) -> None:
-        self._fd = os.open(self._path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                msvcrt.locking(self._fd, msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(self._fd, fcntl.LOCK_EX)
-        except OSError:
-            os.close(self._fd)
-            raise
-
-    def __exit__(self, *_: object) -> None:
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                os.lseek(self._fd, 0, os.SEEK_SET)
-                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(self._fd, fcntl.LOCK_UN)
-        finally:
-            os.close(self._fd)
-
-
 class AuditLog:
     """Append-only, hash-chained JSON lines (module docstring). `path` None disables it."""
 
@@ -142,7 +113,10 @@ class AuditLog:
             raise ValueError(msg)
         with self._lock:
             try:
-                self._append(event, {k: v for k, v in details.items() if v is not None})
+                kept: dict[str, Value] = {
+                    k: v[:VALUE_MAX] if isinstance(v, str) else v for k, v in details.items() if v is not None
+                }
+                self._append(event, kept)
             except OSError:
                 return
 
@@ -150,10 +124,14 @@ class AuditLog:
         path = self._path
         assert path is not None
         path.parent.mkdir(parents=True, exist_ok=True)
-        with _FileLock(path.with_name("audit.lock")):
+        with FileLock(path.with_name("audit.lock")):
             prev = _last_line_hash(path) or _last_line_hash(path.with_name(_ROTATED)) or _GENESIS
             try:
                 if path.stat().st_size >= self._max:
+                    for n in range(KEEP - 1, 0, -1):
+                        older = path.with_name(f"audit.{n}.log")
+                        if older.exists():
+                            os.replace(older, path.with_name(f"audit.{n + 1}.log"))
                     os.replace(path, path.with_name(_ROTATED))
             except FileNotFoundError:
                 pass
@@ -169,9 +147,10 @@ VerifyResult = tuple[Literal["ok", "broken"], int, int | None]
 
 
 def verify(path: Path) -> VerifyResult:
-    """Check the chain of `audit.1.log` (if present) followed by `audit.log`. Returns `(status,
-    lines checked, first broken line number or None)`; line numbers count across both files."""
-    files = [p for p in (path.with_name(_ROTATED), path) if p.is_file()]
+    """Check the chain of the rotated files, oldest first, then `audit.log`. Returns `(status, lines
+    checked, first broken line number or None)`; line numbers count across the files."""
+    rotated = [path.with_name(f"audit.{n}.log") for n in range(KEEP, 0, -1)]
+    files = [p for p in (*rotated, path) if p.is_file()]
     prev: str | None = None
     count = 0
     for file in files:

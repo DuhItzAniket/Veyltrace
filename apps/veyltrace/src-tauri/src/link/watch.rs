@@ -209,7 +209,7 @@ async fn stream_once(
         match tokio::time::timeout(STALE, body.frame()).await {
             Ok(Some(Ok(frame))) => {
                 if let Some(data) = frame.data_ref() {
-                    for event in parser.push(&String::from_utf8_lossy(data)) {
+                    for event in parser.push(data) {
                         if let Some(id) = &event.id {
                             if let Ok(mut s) = state.lock() {
                                 s.last_event_id = Some(id.clone());
@@ -313,18 +313,50 @@ pub struct SseEvent {
     pub id: Option<String>,
 }
 
-/// Incremental `text/event-stream` parser (the HTML standard's framing, comments skipped).
+/// Most bytes held while waiting for the end of one event (a priori: an alert event is under 1 KiB;
+/// the server is pinned, this only bounds a misbehaving one).
+const SSE_MAX: usize = 1 << 20;
+
+/// Incremental `text/event-stream` parser (the HTML standard's framing, comments skipped). It works
+/// on bytes: line ends are normalised before a block is cut (a `\r\n` split across two reads is one
+/// line end), and a block is decoded only once complete, so a character split across reads stays
+/// whole (review of #685).
 #[derive(Default)]
 pub struct SseParser {
-    buffer: String,
+    buffer: Vec<u8>,
+}
+
+/// `\r\n` and a lone `\r` become `\n`; a `\r` at the very end is kept, since its `\n` may come next.
+fn normalise(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' if i + 1 == bytes.len() => out.push(b'\r'),
+            b'\r' if bytes[i + 1] == b'\n' => {
+                out.push(b'\n');
+                i += 1;
+            }
+            b'\r' => out.push(b'\n'),
+            other => out.push(other),
+        }
+        i += 1;
+    }
+    out
 }
 
 impl SseParser {
-    pub fn push(&mut self, chunk: &str) -> Vec<SseEvent> {
-        self.buffer.push_str(&chunk.replace("\r\n", "\n").replace('\r', "\n"));
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
+        self.buffer.extend_from_slice(chunk);
+        self.buffer = normalise(&self.buffer);
+        if self.buffer.len() > SSE_MAX {
+            self.buffer.clear();
+            return Vec::new();
+        }
         let mut events = Vec::new();
-        while let Some(end) = self.buffer.find("\n\n") {
-            let block: String = self.buffer.drain(..end + 2).collect();
+        while let Some(end) = self.buffer.windows(2).position(|w| w == b"\n\n") {
+            let bytes: Vec<u8> = self.buffer.drain(..end + 2).collect();
+            let block = String::from_utf8_lossy(&bytes);
             let (mut event, mut id, mut data) = ("message".to_owned(), None, Vec::new());
             for line in block.lines() {
                 if line.is_empty() || line.starts_with(':') {

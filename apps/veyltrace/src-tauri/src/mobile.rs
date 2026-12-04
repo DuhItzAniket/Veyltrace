@@ -73,7 +73,8 @@ fn setup(app: &AppHandle) -> Result<(), String> {
         watcher: Watcher::new(runtime.handle().clone(), notifier),
         current: Mutex::new(None),
     });
-    let link = link::start(runtime.handle(), control.clone()).map_err(|e| format!("cannot start the link: {e}"))?;
+    let link =
+        link::start(runtime.handle(), control.clone()).map_err(|e| format!("cannot start the link: {e}"))?;
     app.manage(Runtime0(runtime));
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .initialization_script(link.script(PLATFORM))

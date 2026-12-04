@@ -231,8 +231,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if lan_socket is None:
         ssl = _ssl(plan.main_tls)
         uvicorn.run(
-            app, host=settings.host, port=settings.port, timeout_graceful_shutdown=SHUTDOWN_GRACE_S, **ssl
-        )
+            app, host=settings.host, port=settings.port, timeout_graceful_shutdown=SHUTDOWN_GRACE_S,
+            proxy_headers=False, **ssl,
+        )  # fmt: skip
         return 0
     return serve_two(app, settings, plan, lan_socket)
 
@@ -276,24 +277,28 @@ def serve_two(app: Any, settings: GatewaySettings, plan: ListenerPlan, lan_socke
     main = uvicorn.Server(
         uvicorn.Config(
             app, host=settings.host, port=settings.port, timeout_graceful_shutdown=SHUTDOWN_GRACE_S,
-            **_ssl(plan.main_tls),
+            proxy_headers=False, **_ssl(plan.main_tls),
         )
     )  # fmt: skip
     lan = uvicorn.Server(
         uvicorn.Config(
             ListenerTag(app, "lan"), lifespan="off", timeout_graceful_shutdown=SHUTDOWN_GRACE_S,
-            **_ssl(plan.lan_tls),
+            proxy_headers=False, **_ssl(plan.lan_tls),
         )
     )  # fmt: skip
 
-    async def both() -> None:
+    async def both() -> int:
         tasks = [asyncio.create_task(main.serve()), asyncio.create_task(lan.serve(sockets=[lan_socket]))]
-        _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         main.should_exit = lan.should_exit = True
-        await asyncio.gather(*pending, return_exceptions=True)
+        results = await asyncio.gather(*pending, return_exceptions=True)
+        failures = [t.exception() for t in done if t.exception() is not None]
+        failures += [r for r in results if isinstance(r, BaseException)]
+        for failure in failures:  # e.g. a certificate the LAN server cannot load
+            print(f"error: a listener stopped: {type(failure).__name__}: {failure}", file=sys.stderr)
+        return 1 if failures else 0
 
-    asyncio.run(both())
-    return 0
+    return asyncio.run(both())
 
 
 def _bind_api(host: str, port: int) -> socket.socket:
@@ -324,7 +329,7 @@ def _serve_fixtures(
         return int(exc.exit_code)
     if lan_socket is not None:
         return serve_two(app, settings, plan, lan_socket)
-    uvicorn.run(app, host=settings.host, port=settings.port, **_ssl(plan.main_tls))
+    uvicorn.run(app, host=settings.host, port=settings.port, proxy_headers=False, **_ssl(plan.main_tls))
     return 0
 
 
@@ -357,8 +362,9 @@ def _start_receiver(
         counters=counters,
     )
     config = uvicorn.Config(
-        app, host=live.otlp_host, port=live.otlp_port, timeout_keep_alive=live.otlp_keep_alive_s
-    )
+        app, host=live.otlp_host, port=live.otlp_port, timeout_keep_alive=live.otlp_keep_alive_s,
+        proxy_headers=False,
+    )  # fmt: skip
     server = uvicorn.Server(config)
     threading.Thread(target=server.run, args=([listener],), name="veyltrace-otlp", daemon=True).start()
     return buffer, counters

@@ -23,7 +23,7 @@ Fixes go into the next release. There are no backports.
 - **Where the token goes.** Clients send it only in the `Authorization: Bearer` header. It never goes in a URL or a cookie, and the gateway never logs it. The phone app and the console keep it in that device's webview or browser storage (localStorage). Moving it to the Android Keystore is planned.
 - **What it is not.** There are no accounts, roles or tenants. Every token can read every run and start runs and replays.
 - **Exempt routes.** `GET /api/v1/health`, `POST /api/v1/pairing/claim` (the code is the credential there) and the console's static files need no token. Everything else, `/openapi.json` included, needs the token while auth is on.
-- **Tokens from v1.0.** A token paired with v1.0 keeps working. It is listed in Devices as "Token paired before v1.1", as an admin device. Revoke it once every device has paired again.
+- **Tokens from v1.0.** A token paired with v1.0 keeps working. It is listed in Devices as "Token paired before v1.1", with device scope (it can no longer pair or revoke devices, because v1.0 QR codes carried it in plain sight). Revoke it once every device has paired again.
 
 ## When the token is required
 

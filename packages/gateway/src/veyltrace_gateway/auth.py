@@ -209,8 +209,8 @@ class OriginGuard:
             reason = self._refusal(scope)
             if reason is not None:
                 if self._security is not None:
-                    self._security.audit.write(
-                        "cross_site_refused", client=client_address(dict(scope)),
+                    self._security.audit_refusal(
+                        "cross_site_refused", client_address(dict(scope)),
                         listener=self._security.listener(dict(scope)), route=str(scope.get("path", "")),
                         reason=reason,
                     )  # fmt: skip
@@ -248,6 +248,19 @@ class OriginGuard:
         return host is not None and netloc is not None and netloc == host.decode("latin-1").strip().lower()
 
 
+def _revocable(receive: Receive, sec: Security, device_id: str) -> Receive:
+    """`receive` that reports a disconnect once the device is revoked, so a long-lived stream
+    (`/live/events`, which polls `request.is_disconnected`) ends for a revoked phone instead of
+    carrying on until the network drops (#685 review)."""
+
+    async def guarded() -> Message:
+        if sec.devices.get(device_id) is None:
+            return {"type": "http.disconnect"}
+        return await receive()
+
+    return guarded
+
+
 class TokenGuard:
     """Check the device token on `/api/...` (and the paths in `also`), set the scope keys of
     `guard.py`, apply the auth-failure and write rate limits, and audit (module docstring)."""
@@ -276,18 +289,19 @@ class TokenGuard:
         scope[DEVICE_KEY], scope[ADMIN_KEY] = None, False
         if self._guarded(scope):
             if sec.token_required(listener):
-                device = None
-                wait = sec.limiter.check("auth_failures", address, limits.auth_failure_limit)
-                if wait is not None:
-                    await _rate_limited(send, wait)
-                    return
+                # A valid token always passes (a 256-bit secret cannot be guessed), so a noisy
+                # neighbour behind the same proxy address cannot lock paired devices out; the
+                # lockout applies to failures only (#685 review).
                 presented = self._presented(scope)
-                if presented is not None:
-                    device = sec.devices.authenticate(presented)
+                device = sec.devices.authenticate(presented) if presented is not None else None
                 if device is None:
+                    wait = sec.limiter.check("auth_failures", address, limits.auth_failure_limit)
+                    if wait is not None:
+                        await _rate_limited(send, wait)
+                        return
                     sec.limiter.take("auth_failures", address, limits.auth_failure_limit)
-                    sec.audit.write(
-                        "auth_failed", client=address, listener=listener, route=str(scope.get("path", "")),
+                    sec.audit_refusal(
+                        "auth_failed", address, listener=listener, route=str(scope.get("path", "")),
                         reason="no_token" if presented is None else "unknown_token",
                     )  # fmt: skip
                     if sec.limiter.check("auth_failures", address, limits.auth_failure_limit) is not None:
@@ -301,6 +315,7 @@ class TokenGuard:
                     )  # fmt: skip
                     return
                 scope[DEVICE_KEY], scope[ADMIN_KEY] = device, device.scope == "admin"
+                receive = _revocable(receive, sec, device.device_id)
             else:
                 scope[ADMIN_KEY] = True  # the local user on an open loopback listener (v1.0 model)
             if _unsafe(scope):

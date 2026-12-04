@@ -179,7 +179,7 @@ Decision: [ADR connections and security](adr/20261204-ak-connections-and-securit
 - **Exempt:** `GET /api/v1/health` (a client probes before pairing), `POST /api/v1/pairing/claim` (the code is the credential; it has its own rate limit), CORS preflights, and the console's static files (no run data). FastAPI's `/openapi.json`, which sits outside `/api`, is guarded like the API.
 - **Revoke.** `POST /api/v1/devices/{device_id}/revoke` or `python -m veyltrace_gateway devices revoke <device_id>` deletes the device's file. The gateway re-reads `devices/` whenever its modification time changes (one `stat` per authenticated request), so the token fails on its next request, from either path.
 - **Last seen** is kept in memory and written to `gateway/last_seen.json` at most every `security.last_seen_flush_s`.
-- **Migration.** A v1.0 `gateway/token.sha256` keeps working as an admin device named "Token paired before v1.1". Revoking it deletes the file. `create_app(token_sha256=...)` keeps its meaning for callers and tests.
+- **Migration.** A v1.0 `gateway/token.sha256` keeps working as a device (device scope) named "Token paired before v1.1". Revoking it deletes the file. `create_app(token_sha256=...)` keeps its meaning for callers and tests.
 - The token never goes in a URL or a cookie, and it is never logged or printed.
 - The event streams (`/runs/{run_id}/events`, `/live/events`) are `/api` routes too, so they need the header. A browser `EventSource` cannot send headers, so the console reads these streams with `fetch` and a streamed response body (parsing `text/event-stream` itself and resending `Last-Event-ID` on reconnect).
 - `/live/events` sends a comment line after every `live.events_keepalive_s` (25 s) without an event, so a phone watching for alerts notices a dead connection and routers keep an idle one open.
@@ -225,8 +225,10 @@ Decision: [ADR connections and security](adr/20261204-ak-connections-and-securit
 - `security.rate_limits.claim` (5 at once, 6 per minute): `POST /pairing/claim`.
 - `security.rate_limits.auth_failures` (10, 20 per minute): requests refused for their token. An empty bucket answers 429 before the token is looked at.
 - `security.rate_limits.writes` (20, 60 per minute): every state-changing guarded request.
+- `security.rate_limits.audit_refusals` (30, 30 per minute): audit lines that refusals without a token may write per address, so a flood cannot rotate the history away. Text values are cut to 200 characters and five rotated files are kept.
+- A valid token always passes, even while its address is locked out for failures, so a noisy neighbour behind the same proxy cannot lock paired devices out. A revoked device's open `/live/events` stream ends at its next poll.
 - A tripped bucket answers 429 `rate_limited` with `Retry-After` (whole seconds, at least 1). Claim and write refusals are audited (`rate_limited`).
-- The address is the connection's peer, never `X-Forwarded-For`. Behind `tailscale serve` or a proxy every client shares the proxy's bucket. Buckets are lost on restart, and at most 4,096 are kept (oldest dropped first).
+- The address is the connection's peer, never `X-Forwarded-For` (uvicorn runs with `proxy_headers=False`). Behind `tailscale serve` or a proxy every client shares the proxy's bucket. Buckets are lost on restart, and at most 4,096 are kept (oldest dropped first).
 
 **Audit log** (`veyltrace_gateway.audit`). `${VEYLTRACE_DATA}/gateway/audit.log`: JSON lines, opened for append only, rotated to `audit.1.log` at `security.audit_max_mb`.
 - Events: `pairing_code_created`, `pairing_claimed`, `pairing_refused`, `pairing_cancelled`, `device_revoked`, `auth_failed`, `rate_limited`, `cross_site_refused`, `diagnose_requested` (POST runs, replay, live diagnose and snapshot) and `tls_certificate_created`.
@@ -413,6 +415,7 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | `security.rate_limits.claim` | `{per_min: 6, burst: 5}` | requests per address | a priori; `POST /pairing/claim` |
 | `security.rate_limits.auth_failures` | `{per_min: 20, burst: 10}` | requests per address | a priori; requests refused for their token |
 | `security.rate_limits.writes` | `{per_min: 60, burst: 20}` | requests per address | a priori; state-changing requests: far above a person clicking, far below a script |
+| `security.rate_limits.audit_refusals` | `{per_min: 30, burst: 30}` | audit lines per address | a priori; refusals without a token cannot flood the audit log |
 | `mcp.transport` | `stdio` | enum | §4; `stdio` (local agents) or `streamable-http`; `--transport` overrides |
 | `mcp.diagnose_timeout_s` | 600 | s | a priori; covers a CPU AI run (§8); how long a tool call waits for its run or replay |
 | `mcp.http_host` / `mcp.http_port` | `127.0.0.1` / 8001 | — | a priori; streamable HTTP listener, loopback only (no auth); `--port` overrides |

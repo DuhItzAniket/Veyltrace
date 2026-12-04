@@ -9,11 +9,12 @@ The guards decide per listener: the token is always required on `lan`, and on `l
 `api.auth_required` or a forwarded name in `api.allowed_hosts` (as in v1.0).
 
 **Rate limits.** `RateLimiter` holds token buckets keyed by (bucket name, client address), in memory:
-`burst` requests at once, refilled at `per_min` per minute. Buckets that are full again are dropped,
-and at most `MAX_KEYS` are kept (the oldest goes first), so a flood of addresses cannot grow memory
-without bound. A request over the limit gets 429 `rate_limited` with `Retry-After`. Clients behind
-`tailscale serve` or a reverse proxy all have the proxy's address and share its buckets;
-`X-Forwarded-For` is not trusted, since any client can send it.
+`burst` requests at once, refilled at `per_min` per minute. At most `MAX_KEYS` buckets are kept,
+the least recently used dropped first, so a flood of addresses cannot grow memory without bound (it
+can reset other addresses' buckets; pairing stays bounded by the code failure counter). A request
+over the limit gets 429 `rate_limited` with `Retry-After`. Clients behind `tailscale serve` or a
+reverse proxy all have the proxy's address and share its buckets; `X-Forwarded-For` is not trusted,
+since any client can send it, and uvicorn runs with `proxy_headers=False` (`__main__.py`).
 
 **Scope keys** the guards set for the routes: `veyltrace.device` (the `Device` whose token was
 presented, or None) and `veyltrace.admin` (may manage devices and pairing: an admin token, or the
@@ -30,7 +31,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
-from veyltrace_gateway.audit import AuditLog
+from veyltrace_gateway.audit import AuditLog, Event
 from veyltrace_gateway.devices import Device, DeviceRegistry
 from veyltrace_gateway.pairing import PairingCodes
 from veyltrace_gateway.settings import GatewaySettings, RateLimit, is_loopback, loopback_auth
@@ -143,6 +144,13 @@ class Security:
 
     def is_admin(self, scope: Scope) -> bool:
         return bool(scope.get(ADMIN_KEY))
+
+    def audit_refusal(self, event: Event, address: str, **details: str | int | bool | None) -> None:
+        """Audit a refusal anyone can provoke, at most `security.rate_limits.audit_refusals` lines
+        per address (module docstring of `audit.py`)."""
+        limit = self.settings.security.audit_refusal_limit
+        if self.limiter.take("audit_refusals", address, limit) is None:
+            self.audit.write(event, client=address, **details)
 
     def device(self, scope: Scope) -> Device | None:
         value = scope.get(DEVICE_KEY)

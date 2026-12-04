@@ -99,6 +99,8 @@ class SecuritySettings:
     claim_limit: RateLimit
     auth_failure_limit: RateLimit
     write_limit: RateLimit
+    #: Audit lines a refusal without a token may cause per address (flood guard of the log).
+    audit_refusal_limit: RateLimit
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,7 @@ def _security(body: Mapping[str, Any]) -> SecuritySettings:
         claim_limit=_limit(body, "security.rate_limits.claim"),
         auth_failure_limit=_limit(body, "security.rate_limits.auth_failures"),
         write_limit=_limit(body, "security.rate_limits.writes"),
+        audit_refusal_limit=_limit(body, "security.rate_limits.audit_refusals"),
     )
 
 

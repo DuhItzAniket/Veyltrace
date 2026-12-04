@@ -149,6 +149,9 @@ security:
     # State-changing requests (runs, replays, snapshots, pairing, revoke): far above a person
     # clicking, far below a script.
     writes: {per_min: 60, burst: 20}
+    # Audit-log lines that refusals without a token (cross-site requests, bad tokens, wrong codes)
+    # may write per address, so a flood cannot rotate the history of pairings and revokes away.
+    audit_refusals: {per_min: 30, burst: 30}
 
 watcher:
   # The live alert watcher (06 §3.4): every interval it calls Anomara's detect_alert on the buffer;

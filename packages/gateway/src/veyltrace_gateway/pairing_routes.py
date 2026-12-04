@@ -112,11 +112,7 @@ def pairing_router(security: Security) -> APIRouter:
         listener = security.listener(http.scope)
         limit = security.settings.security.claim_limit
         wait = security.limiter.take("claim", address, limit)
-        if wait is not None:
-            security.audit.write(
-                "rate_limited", client=address, listener=listener, route="/api/v1/pairing/claim",
-                reason="claim",
-            )  # fmt: skip
+        if wait is not None:  # an ongoing lockout: its line was written when it began
             raise ApiError(
                 429,
                 "rate_limited",
@@ -125,7 +121,9 @@ def pairing_router(security: Security) -> APIRouter:
             )
         result = security.codes.claim(request.code)
         if result.outcome != "ok" or result.scope is None:
-            security.audit.write("pairing_refused", client=address, listener=listener, outcome=result.outcome)
+            security.audit_refusal("pairing_refused", address, listener=listener, outcome=result.outcome)
+            if security.limiter.check("claim", address, limit) is not None:
+                security.audit.write("rate_limited", client=address, listener=listener, reason="claim")
             if result.outcome == "cancelled":
                 security.audit.write("pairing_cancelled", client=address, listener=listener,
                                      reason="too_many_wrong_codes")  # fmt: skip
