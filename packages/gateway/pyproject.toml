@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veyltrace-gateway"
-version = "1.0.0"
+version = "1.0.1"
 description = "Veyltrace gateway: local HTTP API, live OTLP receiver and MCP server."
 readme = "README.md"
 requires-python = ">=3.12"

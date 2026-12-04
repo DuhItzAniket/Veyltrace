@@ -4173,7 +4173,7 @@
   },
   "info": {
     "title": "Veyltrace gateway",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   "openapi": "3.1.0",
   "paths": {

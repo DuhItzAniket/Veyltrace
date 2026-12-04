@@ -1,6 +1,6 @@
 [package]
 name = "veyltrace-app"
-version = "1.0.0"
+version = "1.0.1"
 description = "Veyltrace desktop and mobile shells: the console UI over a local (desktop) or paired (mobile) gateway"
 license = "Apache-2.0"
 edition = "2021"
