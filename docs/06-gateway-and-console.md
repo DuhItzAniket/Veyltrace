@@ -1,6 +1,6 @@
 # 06 · Gateway, MCP server and console
 
-> Status: built for v1.0.0 (#679), checked against the integrated code; not-built items are marked · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-12-04 (#685: jobs run in a worker process; `/health` degrades only when the AI is needed, with a `reason`)
+> Status: built for v1.0.0 (#679), checked against the integrated code; not-built items are marked · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-12-04 (#685: jobs run in a worker process; `/health` degrades only when the AI is needed, with a `reason`; the live profile, §3.4; a link to the customer [live setup guide](guide/live-setup.md), §3.6)
 
 ---
 
@@ -220,7 +220,7 @@ The gateway and console read these artifacts for display only and never write th
 - the stamp is the commit's sha only if the tree was clean, else `<sha>+dirty.<hex>`, so a bundle reports clean exactly when its build was;
 - inside a git checkout, git always wins, so `results-v1` runs keep their commit.
 
-**Live demo.** The Collector inside kind reaches the loopback-bound OTLP listener through `host.docker.internal` on Docker Desktop, so the live demo needs no `--allow-lan` (OQ-7, measured on 2026-11-24 for #489).
+**Live demo.** The Collector inside kind reaches the loopback-bound OTLP listener through `host.docker.internal` on Docker Desktop, so the live demo needs no `--allow-lan` (OQ-7, measured on 2026-11-24 for #489). The customer-facing [live setup guide](guide/live-setup.md) gives the endpoint for each place a Collector can run, Linux Docker Engine included, where no such route exists, and a Collector config checked against the receiver (#685).
 
 ## 4. MCP server
 

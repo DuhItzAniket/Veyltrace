@@ -91,12 +91,19 @@ uv run python -m veyltrace_gateway          # http://127.0.0.1:8000/
 
 **MCP:** `uv run python -m veyltrace_gateway.mcp` serves `diagnose`, `verify_hypothesis` and `get_receipt` over stdio to other agents ([docs/06 §4](docs/06-gateway-and-console.md#4-mcp-server)).
 
-**Your own system (live):** Veyltrace is not limited to the benchmark datasets. Any system that emits OpenTelemetry can be diagnosed:
-1. Set `live.enabled: true` in `config/gateway.yaml`.
-2. Point your OpenTelemetry Collector's OTLP/HTTP exporter at the gateway (`127.0.0.1:4319`, JSON or protobuf).
-3. The gateway keeps the last 30 minutes. Its alert watcher diagnoses a snapshot when the entry service breaks its error or latency SLO, or you click **Diagnose now** in the Live view.
+**Your own system (live):** Veyltrace can also watch a running system that sends OpenTelemetry. The [live setup guide](docs/guide/live-setup.md) has every step, a Collector config to paste, troubleshooting and the limits.
+1. **Turn the receiver on.** In `config/gateway.yaml`, set `live.enabled: true` and `live.system: other`, and `live.ai_modes: ["off"]` unless a local model runtime runs. In the desktop app, the file is `<app data>/config/gateway.yaml`; then use Engine > Restart engine.
+2. **Add an OTLP/HTTP exporter to your OpenTelemetry Collector,** in every traces, metrics and logs pipeline. Its type is `otlp_http` (`otlphttp` in older Collectors).
+   - The gateway's receiver listens on `127.0.0.1:4319` (`live.otlp_port`) and accepts loopback connections only.
+   - `live.otlp_host` must stay a loopback address, even with `--allow-lan`, because the receiver has no authentication.
 
-Every live verdict is saved as a snapshot and replays like an offline case. The lab's demo system is wired up by `lab/up.py --profile ob --live-export` ([docs/06-live-demo.md](docs/06-live-demo.md)). Limits: it is proven live only on the lab's demo system, and the automatic alert needs traces from the entry services ([#571](https://github.com/DuhItzAniket/Veyltrace/issues/571)).
+   So the exporter's endpoint depends on where the Collector runs:
+   - **On this machine, as a program:** `http://127.0.0.1:4319`.
+   - **In a container or a kind cluster on Docker Desktop:** `http://host.docker.internal:4319`. Docker Desktop forwards that name to the host's loopback, so the default settings work, with no `--allow-lan` and no token (tested on Windows).
+   - **In a container on Linux with Docker Engine:** neither address works. Inside a container, `127.0.0.1` is the container itself. `host.docker.internal`, added with `--add-host=host.docker.internal:host-gateway`, points at the Docker bridge, where the receiver does not listen. Run the Collector with host networking (`network_mode: host`) and `http://127.0.0.1:4319`, or run it on the host (not tested).
+3. **Wait until the gateway holds 20 minutes of data.** Its alert watcher then diagnoses a snapshot when an entry service breaks its latency or error SLO. You can also click **Diagnose now** in the Live view, about 90 to 120 s after a problem starts.
+
+Every live verdict is saved as a snapshot and replays like an offline case. Live verdicts are uncalibrated. Live mode has no change feed yet, so deploys and flag flips are not evidence there. In a one-laptop trial of v1.0.0 on the OpenTelemetry Demo, Veyltrace named the right service for one severe outage, but for none of 7 injected faults ([limits](docs/guide/live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict)). The lab's own demo is wired up by `lab/up.py --profile ob --live-export` ([docs/06-live-demo.md](docs/06-live-demo.md)).
 
 ### Remote access and shared use
 
