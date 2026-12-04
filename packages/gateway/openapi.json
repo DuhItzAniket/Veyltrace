@@ -2197,6 +2197,7 @@
           "incident_ns": {
             "anyOf": [
               {
+                "maximum": 9.222372036854776e+18,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -5739,7 +5740,7 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "another import is running (`import_busy`); try again after it"
           },
           "413": {
             "content": {
@@ -8968,6 +8969,7 @@
             "name": "q",
             "required": true,
             "schema": {
+              "maxLength": 200,
               "minLength": 1,
               "title": "Q",
               "type": "string"

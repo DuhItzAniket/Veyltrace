@@ -198,6 +198,10 @@ def _devices(args: argparse.Namespace, out: TextIO) -> int:
     registry = DeviceRegistry(data_root() / "gateway", flush_s=settings.security.last_seen_flush_s)
     if args.action == "rename":
         return _rename(args, registry, settings, out)
+    if args.action != "rename" and args.name:
+        # Only rename takes words after the id: a stray word after a revoke is a mistake, not a name.
+        print(f"error: devices {args.action} takes no name: {' '.join(args.name)}", file=sys.stderr)
+        return _USAGE_EXIT
     if args.action == "revoke":
         if args.device_id is None:
             print("error: devices revoke needs a device id (see `devices list`)", file=sys.stderr)

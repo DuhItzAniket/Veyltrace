@@ -114,6 +114,7 @@ _LEAVES: Final = {
 }
 #: OTLP metric kinds whose `dataPoints` are a metric's points (opentelemetry-proto metrics.proto).
 _METRIC_KINDS: Final = ("gauge", "sum", "histogram", "exponentialHistogram", "summary")
+_TOO_DEEP: Final = "JSON nested too deeply to read (an OTLP request nests a few levels)"
 _UNNAMED_HINT: Final = (
     "set the service.name resource attribute in the SDK (OTEL_SERVICE_NAME) or with the "
     "Collector's resource processor"
@@ -124,11 +125,14 @@ _UNUSABLE_HINT: Final = (
 )
 _CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
 _LOCK: Final = threading.Lock()
+#: One import at a time: each holds a worker thread and several times its size in RAM (#685 review).
+_BUSY: Final = threading.Lock()
 _LOG: Final = get_logger(__name__)
 
 #: The 413 and 422 answers of `POST /imports` in OpenAPI.
 _IMPORT_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
     201: {"model": ImportResult, "description": "the case was written (or the same one existed)"},
+    409: {"model": ErrorBody, "description": "another import is running (`import_busy`); try again after it"},
     413: {"model": ErrorBody, "description": "the files are larger than imports.max_mb together"},
     422: {
         "model": ImportRejected,
@@ -281,6 +285,9 @@ def _requests(content: str, sheet: _File, cap: int) -> Iterator[tuple[int | None
         return
     try:
         whole: object = json.loads(text)
+    except RecursionError:
+        sheet.problem(None, _TOO_DEEP, cap)
+        return
     except json.JSONDecodeError as exc:
         # A pretty-printed object starts with a line of its own brace: report the file as a whole.
         pretty = text.lstrip().split("\n", 1)[0].strip() in ("{", "[")
@@ -300,13 +307,35 @@ def _requests(content: str, sheet: _File, cap: int) -> Iterator[tuple[int | None
         return
     for number, line in _lines(text):
         try:
-            yield number, json.loads(line)
+            parsed: object = json.loads(line)
+        except RecursionError:
+            sheet.problem(number, f"line {number}: {_TOO_DEEP}", cap)
+            continue
         except json.JSONDecodeError as exc:
             sheet.problem(number, f"line {number} is not JSON ({exc.msg} at column {exc.colno})", cap)
+            continue
+        yield number, parsed
 
 
 def _where(line: int | None) -> str:
     return "the file" if line is None else f"line {line}"
+
+
+@dataclass
+class _Budget:
+    """Export requests the whole import may still read (`imports.max_requests`)."""
+
+    limit: int
+    used: int = 0
+
+
+def _unicode_problem(content: str) -> str | None:
+    """Why `content` cannot be stored as UTF-8 (a lone surrogate from a `\ud800` escape), or None."""
+    try:
+        content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        return f"the file holds text that is not valid Unicode (character {exc.start + 1})"
+    return None
 
 
 def _read_file(
@@ -315,10 +344,24 @@ def _read_file(
     functions: Mapping[str, Converts],
     convert_settings: Mapping[str, Any],
     cap: int,
+    budget: _Budget,
 ) -> _File:
-    """Convert one file through Infralume's converter, collecting its problems (module docstring)."""
+    """Convert one file through Infralume's converter, collecting its problems (module docstring).
+    Once the file has a problem nothing more is converted (the import is refused anyway, so only
+    its problems matter), and past the import's request budget reading stops."""
     sheet = _File(name)
+    unicode = _unicode_problem(content)
+    if unicode is not None:
+        sheet.problem(None, unicode, cap)
+        return sheet
     for line, request in _requests(content, sheet, cap):
+        budget.used += 1
+        if budget.used > budget.limit:
+            sheet.problem(
+                line, f"the import holds more than {budget.limit} export requests (imports.max_requests); "
+                "import a shorter stretch around the problem", cap,
+            )  # fmt: skip
+            break
         if not isinstance(request, Mapping):
             sheet.problem(line, f"{_where(line)} is not a JSON object", cap)
             continue
@@ -334,6 +377,8 @@ def _read_file(
             continue
         top = tops[0]
         sheet.requests += 1
+        if sheet.problems or sheet.more:
+            continue  # refused anyway: keep finding problems, convert nothing more
         counted = _census(body, top)
         for attr in ("records", "named", "timed"):
             setattr(sheet.census[top], attr, getattr(sheet.census[top], attr) + getattr(counted, attr))
@@ -556,6 +601,14 @@ def import_router(
 
     @router.post("/imports", status_code=201, response_model=ImportResult, responses=_IMPORT_RESPONSES)
     def post_import(request: ImportRequest) -> JSONResponse:
+        if not _BUSY.acquire(blocking=False):
+            raise ApiError(409, "import_busy", "another import is running; try again when it is done")
+        try:
+            return run_import(request)
+        finally:
+            _BUSY.release()
+
+    def run_import(request: ImportRequest) -> JSONResponse:
         if converter is None:
             raise ApiError(503, "converter_missing", "Infralume's OTLP converter (O-07) is not installed")
         if len(request.files) > limits.max_files:
@@ -567,8 +620,11 @@ def import_router(
             "spans": converter.spans, "metrics": converter.metrics, "logs": converter.logs,
         }  # fmt: skip
         cap = limits.max_problems_per_file
+        budget = _Budget(limits.max_requests)
         files = [
-            _read_file(_clean_name(f.name, FILE_NAME_MAX), f.content, functions, convert_settings, cap)
+            _read_file(
+                _clean_name(f.name, FILE_NAME_MAX), f.content, functions, convert_settings, cap, budget
+            )
             for f in request.files
         ]
         broken = [f for f in files if f.problems or f.more]
@@ -602,6 +658,9 @@ def import_router(
                 f"{_duration(windows.incident_s[1])} after it"
             )
         tables = {s: distinct_rows(s, table) for s, table in cut.items()}
+        # Everything the record needs, before anything is written: a failure after write_tables would
+        # leave a case in the index with no import record (#685 review).
+        imported = [_imported(f.name, raw.content) for f, raw in zip(files, request.files, strict=True)]
         data = data_root()
         try:
             known = {r.case_id for r in read_records(data)}
@@ -618,7 +677,7 @@ def import_router(
             case_id=snap.case_id, dataset=LIVE_DATASET, snapshot_id=snap.snapshot_id, name=name,
             incident_ns=t, incident_given=request.incident_ns is not None, data_start_ns=kept[0],
             data_end_ns=kept[1], rows=snap.rows,
-            files=[_imported(f.name, raw.content) for f, raw in zip(files, request.files, strict=True)],
+            files=imported,
             imported_at=_now_iso(clock),
         )  # fmt: skip
         with _LOCK:

@@ -129,6 +129,8 @@ class ImportSettings:
     max_files: int
     #: Problems reported per file at most; the rest are counted, not listed.
     max_problems_per_file: int
+    #: Export requests (lines) one import may carry, all files together; past it the import stops.
+    max_requests: int
 
     @property
     def max_bytes(self) -> int:
@@ -283,6 +285,7 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
             max_mb=_positive(body, "imports.max_mb"),
             max_files=_positive(body, "imports.max_files"),
             max_problems_per_file=_positive(body, "imports.max_problems_per_file"),
+            max_requests=_positive(body, "imports.max_requests"),
         ),
     )
 

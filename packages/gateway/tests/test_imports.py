@@ -254,7 +254,9 @@ def test_each_file_problem_is_named(tmp_path: Path, data: Path) -> None:
 
 
 def test_problems_are_capped_per_file(tmp_path: Path, data: Path) -> None:
-    settings = _settings(imports=ImportSettings(max_mb=64, max_files=20, max_problems_per_file=2))
+    settings = _settings(
+        imports=ImportSettings(max_mb=64, max_files=20, max_problems_per_file=2, max_requests=20000)
+    )
     status, body = _import(_app(tmp_path, settings), [{"name": "x.jsonl", "content": "x\n" * 7}])
     assert status == 422
     report = body["files"][0]
@@ -285,7 +287,9 @@ def test_an_incident_time_in_a_gap_of_the_data(tmp_path: Path, data: Path) -> No
 
 
 def test_size_and_file_limits(tmp_path: Path, data: Path) -> None:
-    settings = _settings(imports=ImportSettings(max_mb=1, max_files=2, max_problems_per_file=20))
+    settings = _settings(
+        imports=ImportSettings(max_mb=1, max_files=2, max_problems_per_file=20, max_requests=20000)
+    )
     app = _app(tmp_path, settings)
     big = [{"name": "big.jsonl", "content": "x" * (1024 * 1024)}]
     status, body = _import(app, big)
@@ -294,6 +298,50 @@ def test_size_and_file_limits(tmp_path: Path, data: Path) -> None:
     status, body = _import(app, _good_files())
     assert status == 422 and body["error"]["code"] == "too_many_files"
     assert _import(app, [])[0] == 422  # at least one file
+
+
+def test_inputs_that_once_gave_500_are_named_problems(tmp_path: Path, data: Path) -> None:
+    # #685 review: a lone surrogate (it failed after the case was written), deep nesting, an int64
+    # overflow of the incident time. Each is a 422 now, and nothing is written.
+    app = _app(tmp_path)
+    # The file's own text holds a lone surrogate (the request body's JSON spells it as an escape).
+    lone = _jsonl([_spans(T0, 3)]).replace("{", '{"note": "' + chr(0xD800) + '", ', 1)
+    status, body = _import(app, [{"name": "odd.jsonl", "content": lone}])
+    assert status == 422 and "not valid Unicode" in _problems(body)["odd.jsonl"][0][1]
+    deep = "[" * 100_000 + "]" * 100_000
+    files = [{"name": "deep.json", "content": deep}, {"name": "deep.jsonl", "content": "{}\n" + deep}]
+    status, body = _import(app, files)
+    assert status == 422
+    assert "nested too deeply" in _problems(body)["deep.json"][0][1]
+    assert _problems(body)["deep.jsonl"][-1][0] == 2
+    status, body = _import(app, _good_files(), incident_ns=2**63)
+    assert status == 422 and body["error"]["code"]
+    assert not (data / "live").exists() and not (data / "index").exists()
+
+
+def test_an_import_reads_at_most_max_requests(tmp_path: Path, data: Path) -> None:
+    limits = ImportSettings(max_mb=64, max_files=20, max_problems_per_file=20, max_requests=3)
+    lines = _jsonl([_spans(T0 + i * MIN, 1) for i in range(5)])
+    status, body = _import(
+        _app(tmp_path, _settings(imports=limits)), [{"name": "many.jsonl", "content": lines}]
+    )
+    assert status == 422
+    assert _problems(body)["many.jsonl"] == [
+        (4, "the import holds more than 3 export requests (imports.max_requests); import a shorter "
+         "stretch around the problem")
+    ]  # fmt: skip
+
+
+def test_one_import_at_a_time(tmp_path: Path, data: Path) -> None:
+    from veyltrace_gateway import imports
+
+    held = imports._BUSY  # pyright: ignore[reportPrivateUsage] -- stands for an import in progress
+    assert held.acquire(blocking=False)
+    try:
+        status, body = _import(_app(tmp_path), _good_files())
+    finally:
+        held.release()
+    assert status == 409 and body["error"]["code"] == "import_busy"
 
 
 def test_no_converter_is_503(tmp_path: Path, data: Path) -> None:

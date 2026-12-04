@@ -532,6 +532,9 @@ def test_devices_cli_lists_without_secrets(data: Path) -> None:
     assert rows[0]["device_id"] == device.device_id and token not in out.getvalue()
     assert token_sha256(token) not in out.getvalue()
     assert pair.main(["devices", "revoke", "0000000000000000"], out=io.StringIO()) == 1
+    # Words after a revoke are a mistake, not a name: refused before anything is revoked.
+    assert pair.main(["devices", "revoke", device.device_id, "extra"], out=io.StringIO()) == 2
+    assert registry.get(device.device_id) is not None
 
 
 def test_pair_payload_is_compact_and_sorted() -> None:

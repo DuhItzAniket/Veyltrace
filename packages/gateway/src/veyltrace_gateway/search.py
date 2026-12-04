@@ -77,7 +77,8 @@ def _run_fields(r: SearchRun) -> list[str | None]:
 def search(query: str, limit: int, cases: Iterable[SearchCase], runs: Iterable[SearchRun]) -> SearchResults:
     """The best `limit` of `cases` and of `runs` for `query` (module docstring), with the totals.
     A query of only spaces finds nothing."""
-    terms = query.casefold().split()
+    # Each distinct word once: a query of one word repeated is no more work than the word.
+    terms = list(dict.fromkeys(query.casefold().split()))
     found_cases: list[tuple[int, str, str, SearchCase]] = []
     found_runs: list[tuple[int, str, str, str, SearchRun]] = []
     if terms:
@@ -130,18 +131,31 @@ def _read_facts(run_dir: Path) -> RunFacts | None:
     )
 
 
+#: Longest query read, in characters (a priori: a few ids and words; bounds the work per request).
+SEARCH_QUERY_MAX: Final = 200
+
+
+def _mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 class _Memory:
     """Facts of finished runs and the system of each case, read once (module docstring). Two
     requests that read the same run at once both store the same value, so no lock is needed."""
 
     def __init__(self) -> None:
-        self._runs: dict[Path, RunFacts | None] = {}
+        # Keyed on the receipt's mtime too: a run recorded again (`--force-record`) is read again.
+        self._runs: dict[tuple[Path, int | None], RunFacts | None] = {}
         self._systems: dict[Path, System | None] = {}
 
     def run(self, run_dir: Path) -> RunFacts | None:
-        if run_dir not in self._runs:
-            self._runs[run_dir] = _read_facts(run_dir)
-        return self._runs[run_dir]
+        key = (run_dir, _mtime_ns(io.path_of("receipt", run_dir)))
+        if key not in self._runs:
+            self._runs[key] = _read_facts(run_dir)
+        return self._runs[key]
 
     def system(self, runs: list[Path]) -> System | None:
         """The case's system from its newest readable case manifest; `runs` sorted, not empty."""
@@ -192,7 +206,7 @@ def search_router(settings: GatewaySettings, runs_root: Path, runner: JobRunner 
 
     @router.get("/search", response_model=SearchResults)
     def get_search(
-        q: Annotated[str, Query(min_length=1)],
+        q: Annotated[str, Query(min_length=1, max_length=SEARCH_QUERY_MAX)],
         limit: Annotated[int, Query(ge=1, le=settings.page_limit_max)] = settings.search_limit,
     ) -> SearchResults:
         cases, runs = everything()

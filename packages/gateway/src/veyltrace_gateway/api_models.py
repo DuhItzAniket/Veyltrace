@@ -442,6 +442,9 @@ class PairingClaim(_Envelope):
 IMPORT_NAME_MAX = 64
 #: Longest file name kept in a report (a priori: a path's last part, never more).
 FILE_NAME_MAX = 255
+#: The latest incident time an import accepts (Unix ns): int64 with room for the windows added to it,
+#: so arithmetic in Arrow's int64 never overflows (#685 review). About the year 2262.
+INCIDENT_NS_MAX = 2**63 - 1 - 10**15
 
 
 class ImportFile(_Envelope):
@@ -459,7 +462,7 @@ class ImportRequest(_Envelope):
 
     files: list[ImportFile] = Field(min_length=1)
     name: str | None = Field(default=None, max_length=IMPORT_NAME_MAX)
-    incident_ns: int | None = Field(default=None, ge=1)
+    incident_ns: int | None = Field(default=None, ge=1, le=INCIDENT_NS_MAX)
 
 
 class ImportProblem(_Envelope):

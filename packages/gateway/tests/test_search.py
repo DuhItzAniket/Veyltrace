@@ -177,8 +177,12 @@ def test_every_case_of_a_dataset_in_id_order_with_the_limit(runs: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "query", ["", "q=", "q=synth&limit=0", f"q=synth&limit={load_settings(CONFIG).page_limit_max + 1}"]
-)
+    "query",
+    [
+        "", "q=", "q=synth&limit=0", f"q=synth&limit={load_settings(CONFIG).page_limit_max + 1}",
+        "q=" + "a" * 201,  # longer than SEARCH_QUERY_MAX (#685 review)
+    ],
+)  # fmt: skip
 def test_a_missing_query_or_a_bad_limit_is_422(runs: Path, query: str) -> None:
     status, body = _get(_app(runs), f"/api/v1/search?{query}")
     assert status == 422 and body["error"]["code"]
