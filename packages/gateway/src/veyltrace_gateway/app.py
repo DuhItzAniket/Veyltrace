@@ -8,7 +8,8 @@ created, from config and the code commit; only `ai.reachable` (and so `status` a
 refreshed in a background thread) and the live buffer. An unreachable runtime degrades `status`
 only when the configured defaults need the model (`ai_needed`, #685): with AI off it is a
 `reason`, not a degraded gateway. A request handler never calls an LLM, waits on the network or
-starts a run.
+starts a run. The lifespan starts the probe and the alert watcher, and at shutdown stops the
+watcher, then closes the job runner, which kills a run in progress (`JobRunner.close`).
 
 Middleware, outermost first: the Host-header allowlist (loopback binds only), the Origin guard
 (state-changing requests from another site), the console's static files, CORS, then the bearer
@@ -199,7 +200,8 @@ def create_app(
     watcher: bool | None = None,
 ) -> FastAPI:
     """The ASGI app; `settings` default to `config/gateway.yaml`, `runs` to core's runs root (the
-    directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root.
+    directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root;
+    the app's shutdown closes that runner, given or its own (`JobRunner.close`).
     `live` is the OTLP receiver's buffer when `live.enabled` (06 §3.4) and `counters` its request
     counts; without a buffer the `/live/*` routes answer 503. `token_sha256` turns the bearer check
     on (`veyltrace_gateway.auth.resolve_token`); settings that need auth without one are a
@@ -243,7 +245,8 @@ def create_app(
             yield
         finally:
             if alerts is not None:
-                alerts.stop()
+                alerts.stop()  # first, so it queues no run into a closed runner
+            runner.close()  # kills a run in progress; queued jobs end failed (cancelled)
 
     app = FastAPI(
         title="Veyltrace gateway", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan

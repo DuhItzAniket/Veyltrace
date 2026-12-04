@@ -10,7 +10,7 @@ Adds to the root [AGENTS.md](../../AGENTS.md) and never overrides it.
 
 ## Package rules
 
-1. No analysis logic. Every verdict comes from `veyltrace_core.pipeline.run_case` on files on disk.
+1. No analysis logic. Every verdict comes from `veyltrace_core.pipeline.run_case` on files on disk, called in the job's worker process (`veyltrace_gateway.worker`), never in the gateway process (06 §2, #685).
 2. Artifact routes return contract objects unchanged (generated Pydantic models). Gateway-only envelopes live in `api_models.py`.
 3. Regenerate and commit `openapi.json` with every API change; the console gets types only through `contracts/generated/ts`.
 4. Bind `127.0.0.1` by default; a non-loopback bind needs `--allow-lan` and the per-install bearer token (`auth.py`, 06 §3.6), and so does any non-loopback name in `api.allowed_hosts`. Store only the token's SHA-256, compare with `hmac.compare_digest`, and never log the token or put it in a URL.

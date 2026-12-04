@@ -1,4 +1,5 @@
-"""Test helpers for the live path: OTLP/JSON request builders and a stub converter (tests only).
+"""Test helpers (tests only): OTLP/JSON request builders and a stub converter for the live path, and
+an in-process job worker.
 
 Why a stub: Infralume's converter (`veyltrace_infralume.otlp`, O-07) does not exist yet, and the
 gateway must not implement it (06 §3.3). `StubConverter` maps only the few OTLP fields the tests
@@ -10,18 +11,26 @@ Why in `src/`: the integration test (`tests/integration/test_explain_live.py`) n
 under pytest's importlib mode a module in a package's `tests/` folder cannot be imported from
 there. `veyltrace_core.testing` sets the precedent. No runtime module may import this one, and
 `test_live_buffer.py` checks that, so it can never become a fallback converter.
+
+`InlineWorker` runs the job runner's requests in the test's own process, through the very
+`veyltrace_gateway.worker.handle` the child process calls. Tests that patch `run_case` or the
+replay entry point need it, because a child process would not see their patches; every other
+test runs jobs in real child processes (`ChildWorker`, the runner's default).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final, cast
 
 import pyarrow as pa
 
 from veyltrace_core.io import TELEMETRY, arrow_schema
+from veyltrace_gateway import worker
+from veyltrace_gateway.jobs import WorkerStopped
 
-__all__ = ["StubConverter", "otlp_gauge", "otlp_spans"]
+__all__ = ["InlineWorker", "StubConverter", "otlp_gauge", "otlp_spans"]
 
 _KINDS: Final = {1: "internal", 2: "server", 3: "client", 4: "producer", 5: "consumer"}
 _STATUS_ERROR: Final = 2  # OTLP STATUS_CODE_ERROR
@@ -100,3 +109,22 @@ class StubConverter:
     ) -> tuple[pa.Table, Mapping[str, int]]:
         _ = request["resourceLogs"]  # a malformed request still fails, as the real converter would
         return arrow_schema(TELEMETRY["logs"]).empty_table(), _SCRUB
+
+
+class InlineWorker:
+    """The job worker protocol in this process (module docstring): `worker.handle` on the request
+    after a JSON round trip, so a request that could not cross the pipe fails here too. Nothing
+    stops a call in flight; `cancel` refuses later ones."""
+
+    def __init__(self) -> None:
+        self._cancelled = False
+
+    def run(
+        self, request: Mapping[str, Any], progress: Callable[[Mapping[str, Any]], None]
+    ) -> Mapping[str, Any]:
+        if self._cancelled:
+            raise WorkerStopped("the inline worker was cancelled")
+        return worker.handle(json.loads(json.dumps(request)), progress)
+
+    def cancel(self) -> None:
+        self._cancelled = True

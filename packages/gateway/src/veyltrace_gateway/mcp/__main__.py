@@ -8,8 +8,10 @@ transport has no auth, and the SDK's DNS-rebinding guard accepts only the loopba
 `api.allowed_hosts` (a forwarded name such as a tailnet one is the API's, which has a token).
 
 Runs go to core's runs root (`config/core.yaml` paths.runs), the one the gateway serves, through a
-job runner of this process. `diagnose({window_min})` asks the gateway at `mcp.gateway_url`, which
-holds the live buffer. Exit code 4 is a config error, as for the gateway.
+job runner of this process, whose jobs run in child processes (`veyltrace_gateway.worker`) that log
+in this server's JSON format; the runner is closed when the server stops, so no run outlives it.
+`diagnose({window_min})` asks the gateway at `mcp.gateway_url`, which holds the live buffer. Exit
+code 4 is a config error, as for the gateway.
 
 The thread pins come first, as in `python -m veyltrace_gateway`: runs started here must match
 `veyltrace diagnose` (core cli.py; M0 lead decision 2026-11-06 §2.12).
@@ -32,8 +34,8 @@ from typing import Final  # noqa: E402
 from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
 
 from veyltrace_core.errors import ConfigError  # noqa: E402
+from veyltrace_core.log import LogFormat, get_logger  # noqa: E402
 from veyltrace_core.log import configure as configure_logging  # noqa: E402
-from veyltrace_core.log import get_logger  # noqa: E402
 from veyltrace_core.pipeline import runs_root  # noqa: E402
 from veyltrace_gateway.jobs import JobRunner  # noqa: E402
 from veyltrace_gateway.mcp.live_client import GatewayLive  # noqa: E402
@@ -43,6 +45,8 @@ from veyltrace_gateway.settings import MCP_TRANSPORTS, GatewaySettings, is_loopb
 
 _EXIT_CONFIG: Final = 4
 _PATH: Final = "/mcp"
+#: Log lines as JSON on stderr (core's default), the server's and its workers' alike.
+_LOG_FORMAT: Final[LogFormat] = "json"
 _LOG: Final = get_logger(__name__)
 
 
@@ -70,7 +74,7 @@ def http_security(settings: GatewaySettings, port: int) -> TransportSecuritySett
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse(argv)
-    configure_logging()
+    configure_logging(fmt=_LOG_FORMAT)
     try:
         settings = load_settings()
         transport = args.transport or settings.mcp.transport
@@ -83,24 +87,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:
         sys.stderr.write(f"config error: {exc}\n")
         return _EXIT_CONFIG
+    runner = JobRunner(root, log_format=_LOG_FORMAT)
     tools = McpTools(
         settings,
         root,
-        JobRunner(root),
+        runner,
         GatewayLive(settings.mcp.gateway_url, timeout_s=settings.mcp.gateway_timeout_s),
     )
     server = create_server(tools)
     _LOG.info("mcp_start", transport=transport, runs_root=str(root))
-    if transport == "stdio":
-        server.run("stdio")
-    else:
-        server.run(
-            "streamable-http",
-            host=settings.mcp.http_host,
-            port=port,
-            streamable_http_path=_PATH,
-            transport_security=http_security(settings, port),
-        )
+    try:
+        if transport == "stdio":
+            server.run("stdio")
+        else:
+            server.run(
+                "streamable-http",
+                host=settings.mcp.http_host,
+                port=port,
+                streamable_http_path=_PATH,
+                transport_security=http_security(settings, port),
+            )
+    finally:
+        runner.close()
     return 0
 
 

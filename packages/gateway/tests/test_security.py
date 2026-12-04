@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import importlib
 import io
 import json
 import os
@@ -17,6 +18,7 @@ from typing import Any, cast
 
 import pytest
 
+from veyltrace_core import cli as core_cli
 from veyltrace_core.config import DATA_ENV, load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.testing import repo_root
@@ -392,6 +394,7 @@ def test_allow_lan_with_a_token_serves_with_auth(
     seen = _capture_uvicorn(monkeypatch)
     assert cli.main(["--host", "0.0.0.0", "--port", "8101", "--allow-lan"]) == 0
     assert (seen["host"], seen["port"]) == ("0.0.0.0", 8101) and "ssl_certfile" not in seen
+    assert seen["timeout_graceful_shutdown"] == cli.SHUTDOWN_GRACE_S  # so the job runner is closed
     assert "plain HTTP" in capsys.readouterr().err
     assert _request(seen["app"], "/api/v1/datasets")[0] == 401
     assert _request(seen["app"], "/api/v1/datasets", [_bearer()])[0] == 200
@@ -426,12 +429,15 @@ def test_console_dist_flag_overrides_the_config(
     assert b"from flag" in _request(seen["app"], "/")[2]
 
 
-def test_gateway_entry_pins_blas_threads() -> None:
+@pytest.mark.parametrize("module", ["veyltrace_gateway.__main__", "veyltrace_gateway.worker"])
+def test_gateway_entries_pin_blas_threads(module: str) -> None:
+    """The gateway and its analysis worker (#685), which runs every job, pin as core's CLI does."""
     env = {k: v for k, v in os.environ.items() if k not in cli.THREAD_ENV}
     env["MKL_NUM_THREADS"] = "3"  # an explicit value wins (setdefault)
-    code = "import os, veyltrace_gateway.__main__ as m; print([os.environ[v] for v in m.THREAD_ENV])"
+    code = f"import os, {module} as m; print([os.environ[v] for v in m.THREAD_ENV])"
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "['1', '1', '3']"
+    assert importlib.import_module(module).THREAD_ENV == core_cli.THREAD_ENV
 
 
 # --- pairing ----------------------------------------------------------------------------------

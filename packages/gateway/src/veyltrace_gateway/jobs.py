@@ -1,58 +1,103 @@
-"""The job runner (06 §2): one worker thread and a FIFO queue in front of `run_case`.
+"""The job runner (06 §2): one worker thread and a FIFO queue; every job runs in a child process.
 
-One worker: a run may use 3 GB of RAM and the LLM runtime has one slot (02 §9). The run id is
+One job at a time: a run may use 3 GB of RAM and the LLM runtime has one slot (02 §9). The run id is
 computed first with core's `plan_run_id` (02 §4.1), so `POST /runs` is idempotent. A job is
 `run_case` on disk (package rule 1); a finished run is its directory.
 
-A replay is Causivra's command with `--report` and `--keep` into a temp directory: the report's
-detail goes into the job (06 §3.2 `replay_report`), and the kept card is compared field by field
-with the run's card, so a narrative-only mismatch says which fields differ (10 §3.9). The temp
-directory is deleted when the replay ends; replay results stay in memory.
+Where a job runs (#685): never in the gateway process. A run is CPU-bound Python, and in the
+gateway it held the GIL against the OTLP receiver, the alert watcher and the API. `ChildWorker`
+starts a fresh `python -I -m veyltrace_gateway.worker` per job (protocol in
+`veyltrace_gateway.worker`), and the worker thread here only reads the child's progress lines. So
+`/runs/{run_id}`, the event streams and the listeners see the same step events as before. The run
+directory is byte for byte what `veyltrace diagnose` writes, because the child pins BLAS/OpenMP
+threads as the CLI does. `-I` keeps the child to the installed packages, which is also how the
+desktop app starts the gateway. Tests that patch `run_case` pass `veyltrace_gateway.testing.InlineWorker`,
+which handles the same requests in this process.
 
-Listeners (`listen`) see every job event after it is recorded, in the worker thread; the live
+`close` (the app's shutdown) stops the runner: no new job starts, and the running child is killed.
+Every queued or running job then ends `failed` with `CANCELLED` as its error, so its waiters (MCP
+tools, event streams) are released. A killed run leaves its directory without a receipt. Such a
+directory is never served, and the next run of that id clears it. The run's lock dies with the
+process.
+
+A replay is Causivra's command with `--report` and `--keep` into a temp directory, also run in the
+child. The report's detail goes into the job (06 §3.2 `replay_report`), and the kept card is
+compared field by field with the run's card, so a narrative-only mismatch says which fields differ
+(10 §3.9). The temp directory is deleted when the replay ends; replay results stay in memory.
+
+Listeners (`listen`) see every job event after it is recorded, in the worker thread. The live
 session forwards its runs' events to `/live/events` this way (06 §3.4). A listener that raises is
 logged and never fails the run.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import queue
+import subprocess
+import sys
 import tempfile
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, Literal, cast
+from typing import IO, Any, Final, Literal, Protocol, cast
 
 from pydantic import ValidationError
 
 from veyltrace_core.ids import AIMode
-from veyltrace_core.log import get_logger
-from veyltrace_core.pipeline import StepEvent, plan_run_id, run_case
+from veyltrace_core.log import NAMESPACE, LogFormat, LogLevel, get_logger
+from veyltrace_core.pipeline import plan_run_id
 from veyltrace_core.steps import STEPS
 from veyltrace_gateway.api_models import ReplayCardDiff, ReplayCheck, ReplayHash
+from veyltrace_gateway.worker import MODULE as WORKER_MODULE
+from veyltrace_gateway.worker import encode_plan
 
 __all__ = [
+    "CANCELLED",
     "NARRATIVE_CARD_FIELDS",
+    "REPLAY_COMMAND",
+    "ChildWorker",
     "Job",
     "JobListener",
     "JobRunner",
     "JobState",
     "ReplayJob",
+    "Worker",
+    "WorkerStopped",
     "card_diff",
     "report_detail",
+    "worker_command",
 ]
 
 JobState = Literal["queued", "running", "done", "failed"]
 #: Card fields (03 §11.1) a model may change: the prose and how it was produced (10 §3.9).
 NARRATIVE_CARD_FIELDS: Final = frozenset({"summary", "narrator"})
+#: The error of a job that `close` stopped or never started.
+CANCELLED: Final = "cancelled: the gateway shut down before the job finished"
+#: Causivra's replay entry point, by name (`veyltrace.commands:replay`, as core's CLI uses).
+REPLAY_COMMAND: Final = "replay"
+#: How long a child that sent its result may take to exit before it is killed, and how long `close`
+#: waits for the worker thread to mark the jobs (s; a priori: an interpreter exits in well under 1 s).
+EXIT_GRACE_S: Final = 10.0
+CLOSE_WAIT_S: Final = 10.0
 _SELF_HASH: Final = "card_hash"
 _CARD: Final = "card.json"
 _HASHES: Final = ("verdict_hash", "card_hash", "agent_trace_head")
+_KINDS: Final = frozenset({"progress", "result"})
+#: The worker's log level: the gateway's own, rounded to the levels core's log knows.
+_LEVELS: Final[tuple[tuple[int, LogLevel], ...]] = (
+    (logging.DEBUG, "debug"),
+    (logging.INFO, "info"),
+    (logging.WARNING, "warning"),
+)
 _LOG: Final = get_logger(__name__)
 #: Called with the job and one event it just recorded (`JobRunner.listen`).
 JobListener = Callable[["Job", dict[str, Any]], None]
+#: Called with each progress message of a request (`Worker.run`).
+Progress = Callable[[Mapping[str, Any]], None]
 
 
 @dataclass
@@ -86,6 +131,115 @@ class ReplayJob:
     #: `replay_report` fields from Causivra's report and the card comparison (`report_detail`).
     detail: dict[str, Any] = field(default_factory=lambda: {})
     finished: threading.Event = field(default_factory=threading.Event)
+
+
+class WorkerStopped(Exception):
+    """The worker ended without a result: it crashed, was killed or was cancelled."""
+
+
+class Worker(Protocol):
+    """Where a job's request runs: `ChildWorker`, or `veyltrace_gateway.testing.InlineWorker`."""
+
+    def run(self, request: Mapping[str, Any], progress: Progress) -> Mapping[str, Any]:
+        """Run one request (`veyltrace_gateway.worker` protocol), call `progress` with each
+        progress message and return the result message; WorkerStopped when there is none."""
+        ...
+
+    def cancel(self) -> None:
+        """Stop the request running now, if any, and refuse every later one."""
+        ...
+
+
+def worker_command() -> list[str]:
+    """`python -I [-X utf8] [-B] -m veyltrace_gateway.worker` with this interpreter. `-I` ignores
+    PYTHONPATH, the user site and the current directory, as in the desktop app's own start, and
+    also PYTHONUTF8 and PYTHONDONTWRITEBYTECODE, so their effects are passed on as flags."""
+    if not sys.executable:
+        raise RuntimeError("sys.executable is empty: no interpreter to start the analysis worker with")
+    flags = ["-I"]
+    if sys.flags.utf8_mode:
+        flags += ["-X", "utf8"]
+    if sys.flags.dont_write_bytecode:
+        flags.append("-B")
+    return [sys.executable, *flags, "-m", WORKER_MODULE]
+
+
+def _message(raw: bytes) -> dict[str, Any] | None:
+    """One protocol line, or None (logged) for anything else on the pipe."""
+    try:
+        found: object = json.loads(raw)
+    except ValueError:
+        found = None
+    if isinstance(found, dict) and cast(dict[str, Any], found).get("kind") in _KINDS:
+        return cast(dict[str, Any], found)
+    _LOG.warning("worker_stray_output", line=raw[:200].decode("utf-8", "replace"))
+    return None
+
+
+class ChildWorker:
+    """Each request in a fresh `python -I -m veyltrace_gateway.worker` (module docstring).
+
+    The request goes in on stdin, which stays open until the child has exited: the child treats
+    EOF as "the gateway is gone" and exits. The child's stderr is this process's, so its log lines
+    land in the gateway's log. `command` replaces `worker_command()` (tests start fake workers).
+    """
+
+    def __init__(self, command: Sequence[str] | None = None) -> None:
+        self._command = list(command) if command is not None else None
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._cancelled = False
+
+    def run(self, request: Mapping[str, Any], progress: Progress) -> Mapping[str, Any]:
+        command = self._command if self._command is not None else worker_command()
+        with self._lock:  # so `cancel` either sees this child or stops it from starting
+            if self._cancelled:
+                raise WorkerStopped("the analysis worker was cancelled before it started")
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._proc = proc
+        stdin, stdout = cast(IO[bytes], proc.stdin), cast(IO[bytes], proc.stdout)
+        result: dict[str, Any] | None = None
+        try:
+            try:
+                stdin.write(json.dumps(request, ensure_ascii=True, sort_keys=True).encode("ascii") + b"\n")
+                stdin.flush()
+            except OSError:  # the child already ended (start-up failure); its exit code says so
+                pass
+            for raw in stdout:
+                message = _message(raw)
+                if message is not None and message["kind"] == "progress":
+                    progress(message)
+                elif message is not None:
+                    result = message
+                    break
+            try:
+                proc.wait(EXIT_GRACE_S)
+            except subprocess.TimeoutExpired:
+                _LOG.warning("worker_exit_slow", pid=proc.pid, effect="killed")
+                proc.kill()
+                proc.wait()
+        finally:
+            with self._lock:
+                self._proc = None
+            for pipe in (stdin, stdout):
+                with contextlib.suppress(OSError):
+                    pipe.close()
+            if proc.poll() is None:  # an exception above (a listener cannot raise here): no orphan
+                proc.kill()
+                proc.wait()
+        if result is None:
+            raise WorkerStopped(
+                f"the analysis worker stopped (exit code {proc.returncode}) before it reported a "
+                "result; the gateway's log has its error output"
+            )
+        return result
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            proc = self._proc
+        if proc is not None and proc.poll() is None:
+            proc.kill()
 
 
 def report_detail(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -124,17 +278,57 @@ def card_diff(recorded: Path, replayed: Path) -> ReplayCardDiff | None:
     )
 
 
-class JobRunner:
-    """FIFO runner with one worker thread, started on the first submit."""
+def _step_record(message: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A progress message as the job's event record, or None when it is malformed."""
+    step, name, event = message.get("step"), message.get("step_name"), message.get("event")
+    if isinstance(step, bool) or not isinstance(step, int) or not isinstance(name, str):
+        return None
+    if not isinstance(event, str):
+        return None
+    return {"step": step, "step_name": name, "event": event}
 
-    def __init__(self, runs_root: Path, *, commit: str | None = None, config_dir: Path | None = None) -> None:
+
+def _run_outcome(result: Mapping[str, Any], planned: str) -> tuple[bool, str | None]:
+    ok, error, run_id = result.get("ok") is True, result.get("error"), result.get("run_id")
+    if ok and run_id != planned:  # the id contract of 02 §4.1 broke: say so
+        return False, f"run id {run_id} differs from the planned {planned}"
+    return ok, None if ok else (str(error) if error else None)
+
+
+def _replay_outcome(result: Mapping[str, Any]) -> tuple[int | None, str | None]:
+    code, error = result.get("exit_code"), result.get("error")
+    exit_code = code if isinstance(code, int) and not isinstance(code, bool) else None
+    return exit_code, str(error) if error is not None else None
+
+
+def _ignore(_: Mapping[str, Any]) -> None:
+    """A replay reports no step events."""
+
+
+class JobRunner:
+    """FIFO runner with one worker thread, started on the first submit. Jobs run in `worker`
+    (default `ChildWorker`, a fresh process per job). `log_format` is the format of the worker's
+    log lines, the one the gateway's entry point configured (its level is read at each job)."""
+
+    def __init__(
+        self,
+        runs_root: Path,
+        *,
+        commit: str | None = None,
+        config_dir: Path | None = None,
+        worker: Worker | None = None,
+        log_format: LogFormat = "text",
+    ) -> None:
         self._root, self._commit, self._config_dir = runs_root, commit, config_dir
-        self._queue: queue.Queue[Callable[[], None]] = queue.Queue()  # runs and replays, in order
+        self._worker: Worker = worker if worker is not None else ChildWorker()
+        self._log_format: LogFormat = log_format
+        self._queue: queue.Queue[Callable[[], None] | None] = queue.Queue()  # runs, replays, stop
         self._jobs: dict[str, Job] = {}
         self._replays: dict[str, ReplayJob] = {}
         self._lock = threading.Lock()
-        self._worker: threading.Thread | None = None
+        self._thread: threading.Thread | None = None
         self._listeners: list[JobListener] = []
+        self._closed = False
 
     def listen(self, listener: JobListener) -> None:
         """Call `listener(job, event)` after each run event is recorded (module docstring)."""
@@ -163,6 +357,14 @@ class JobRunner:
             plan["code_commit"] = self._commit
         return plan
 
+    def _log(self) -> dict[str, str]:
+        """The worker's log settings: this process's `veyltrace` level and the runner's format."""
+        level = logging.getLogger(NAMESPACE).getEffectiveLevel()
+        for threshold, name in _LEVELS:
+            if level <= threshold:
+                return {"level": name, "format": self._log_format}
+        return {"level": "error", "format": self._log_format}
+
     def get(self, run_id: str) -> Job | None:
         with self._lock:
             return self._jobs.get(run_id)
@@ -182,52 +384,92 @@ class JobRunner:
     ) -> Job:
         """Queue a run, or return the job already queued or running under `run_id`. An ended job is
         replaced: the caller found no finished run, so it failed or its directory lost the receipt.
-        `plan` adds `run_case` plan fields to the runner's own (`Job.plan`)."""
+        `plan` adds `run_case` plan fields to the runner's own (`Job.plan`). After `close` the job
+        ends at once, `failed` with CANCELLED."""
         with self._lock:
             job = self._jobs.get(run_id)
             if job is not None and job.state in ("queued", "running"):
                 return job
             job = Job(run_id, dataset, case_id, ai_mode, dict(overrides or {}), dict(plan or {}))
             self._jobs[run_id] = job
-            self._start()
-        self._queue.put(lambda: self._run(job))
+            closed = self._closed
+            if not closed:
+                self._start()
+        if closed:
+            self._end(job, False, CANCELLED)
+        else:
+            self._queue.put(lambda: self._run(job))
         return job
 
     def replay(self, run_id: str) -> ReplayJob | None:
         with self._lock:
             return self._replays.get(run_id)
 
-    def submit_replay(self, run_id: str, receipt: Path, command: Callable[[list[str]], int]) -> ReplayJob:
-        """Queue the replay entry point on `receipt` unless one is queued or running; it gets
-        `[receipt, --report, <file>, --keep, <dir>]` (Causivra's `replay.main` arguments)."""
+    def submit_replay(self, run_id: str, receipt: Path, command: str = REPLAY_COMMAND) -> ReplayJob:
+        """Queue the `veyltrace.commands` entry point `command` on `receipt` unless a replay is
+        queued or running; it gets `[receipt, --report, <file>, --keep, <dir>]` (Causivra's
+        `replay.main` arguments) in the worker."""
         with self._lock:
             job = self._replays.get(run_id)
             if job is not None and job.state in ("queued", "running"):
                 return job
             job = ReplayJob(run_id=run_id)
             self._replays[run_id] = job
-            self._start()
-        self._queue.put(lambda: self._replay(job, receipt, command))
+            closed = self._closed
+            if not closed:
+                self._start()
+        if closed:
+            self._end_replay(job, None, CANCELLED, {})
+        else:
+            self._queue.put(lambda: self._replay(job, receipt, command))
         return job
 
+    def close(self, timeout_s: float = CLOSE_WAIT_S) -> None:
+        """Stop for shutdown (module docstring): later submits end at once, the running job's
+        worker is cancelled, and queued jobs end `failed` with CANCELLED. Waits up to `timeout_s`
+        for the worker thread to mark them. Calling it again does nothing."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            thread = self._thread
+        self._worker.cancel()
+        if thread is not None:
+            self._queue.put(None)  # after every queued job, so each is marked first
+            thread.join(timeout_s)
+
     def _start(self) -> None:
-        if self._worker is None:  # caller holds the lock
-            self._worker = threading.Thread(target=self._work, name="veyltrace-jobs", daemon=True)
-            self._worker.start()
+        if self._thread is None:  # caller holds the lock
+            self._thread = threading.Thread(target=self._work, name="veyltrace-jobs", daemon=True)
+            self._thread.start()
 
     def _work(self) -> None:
-        while True:
-            self._queue.get()()
+        while (item := self._queue.get()) is not None:
+            item()
 
-    def _replay(self, job: ReplayJob, receipt: Path, command: Callable[[list[str]], int]) -> None:
+    def _begin(self, job: Job | ReplayJob) -> bool:
+        """Mark `job` running unless the runner is closed; True when it should run."""
         with self._lock:
+            if self._closed:
+                return False
             job.state = "running"
+            return True
+
+    def _replay(self, job: ReplayJob, receipt: Path, command: str) -> None:
+        if not self._begin(job):
+            self._end_replay(job, None, CANCELLED, {})
+            return
         detail: dict[str, Any] = {}
         with tempfile.TemporaryDirectory(prefix="veyltrace-replay-", ignore_cleanup_errors=True) as tmp:
             report, kept = Path(tmp) / "report.json", Path(tmp) / "rerun"
+            request = {
+                "kind": "replay", "command": command, "log": self._log(),
+                "argv": [str(receipt), "--report", str(report), "--keep", str(kept)],
+            }  # fmt: skip
             try:
-                code = int(command([str(receipt), "--report", str(report), "--keep", str(kept)]))
-                error = None
+                code, error = _replay_outcome(self._worker.run(request, _ignore))
+            except WorkerStopped as exc:
+                code, error = None, CANCELLED if self._closed else str(exc)
             except Exception as exc:  # any failure is the replay's, never the worker thread's
                 code, error = None, f"{type(exc).__name__}: {exc}"
             if report.is_file():
@@ -236,31 +478,45 @@ class JobRunner:
                 except (OSError, ValueError) as exc:  # a bad report must not strand the job
                     error = error or f"unreadable replay report: {exc}"
             detail["card_diff"] = card_diff(receipt.parent / _CARD, kept / _CARD)
+        self._end_replay(job, code, error, detail)
+
+    def _end_replay(
+        self, job: ReplayJob, code: int | None, error: str | None, detail: dict[str, Any]
+    ) -> None:
         with self._lock:
             job.state, job.exit_code, job.error = ("done" if code is not None else "failed"), code, error
             job.detail = detail
         job.finished.set()
 
     def _run(self, job: Job) -> None:
-        def progress(event: StepEvent) -> None:
-            record: dict[str, Any] = {"step": event.index, "step_name": event.name, "event": event.event}
+        def progress(message: Mapping[str, Any]) -> None:
+            record = _step_record(message)
+            if record is None:
+                _LOG.warning("worker_bad_progress", run_id=job.run_id, message=dict(message))
+                return
             with self._lock:
-                job.step, job.step_name = event.index, event.name
+                job.step, job.step_name = record["step"], record["step_name"]
                 job.events.append(record)
             self._emit(job, record)
 
-        with self._lock:
-            job.state = "running"
+        if not self._begin(job):
+            self._end(job, False, CANCELLED)
+            return
         try:
-            summary = run_case(
-                job.dataset, job.case_id, job.ai_mode, job.overrides, progress=progress,
-                **(self._plan() | job.plan),
-            )  # fmt: skip
-            ok, error = summary.outcome == "ok", summary.reason
-            if ok and summary.run_id != job.run_id:  # the id contract of 02 §4.1 broke: say so
-                ok, error = False, f"run id {summary.run_id} differs from the planned {job.run_id}"
+            request = {
+                "kind": "run", "dataset": job.dataset, "case_id": job.case_id, "ai_mode": job.ai_mode,
+                "overrides": dict(job.overrides), "plan": encode_plan(self._plan() | job.plan),
+                "log": self._log(),
+            }  # fmt: skip
+            ok, error = _run_outcome(self._worker.run(request, progress), job.run_id)
+        except WorkerStopped as exc:
+            ok, error = False, CANCELLED if self._closed else str(exc)
         except Exception as exc:  # any failure is the job's, never the worker thread's
             ok, error = False, f"{type(exc).__name__}: {exc}"
+        self._end(job, ok, error)
+
+    def _end(self, job: Job, ok: bool, error: str | None) -> None:
+        """Record the job's final state and event, tell the listeners, then release its waiters."""
         with self._lock:
             job.state, job.error = ("done", None) if ok else ("failed", error or "the run failed")
             final: dict[str, Any] = {"step": job.step, "step_name": job.step_name, "event": job.state}

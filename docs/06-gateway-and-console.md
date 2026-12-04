@@ -1,6 +1,6 @@
 # 06 · Gateway, MCP server and console
 
-> Status: built for v1.0.0 (#679), checked against the integrated code; not-built items are marked · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-12-04 (#685: `/health` degrades only when the AI is needed, with a `reason`)
+> Status: built for v1.0.0 (#679), checked against the integrated code; not-built items are marked · Lane: Explain · Master: [02 §3](02-architecture.md#3-the-ten-engines) (non-engine components), [§5](02-architecture.md#5-execution-modes) (live mode), [§8](02-architecture.md#8-technology-stack-pinned-at-m0-recorded-in-adrs) (API, UI rows), [§9](02-architecture.md#9-cross-cutting-rules), [§10](02-architecture.md#10-deployment-shapes) (demo shapes), [§11](02-architecture.md#11-out-of-scope-for-v10-do-not-build) · Contracts: [03](03-contracts.md) §2.1, §2.6, §3, §6–12, §14 · Roadmap: X-00, X-04, X-05, X-10, X-12, X-13 · Last updated: 2026-12-04 (#685: jobs run in a worker process; `/health` degrades only when the AI is needed, with a `reason`)
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Component | Package | Job |
 |---|---|---|
-| Gateway | `packages/gateway` (`veyltrace_gateway`) | FastAPI HTTP API over run directories; a job runner that calls `veyltrace_core.pipeline.run_case`; the live OTLP receiver (JSON and protobuf), buffer, snapshot, alert watcher, display series and live event stream; and the MCP server `veyltrace_gateway.mcp` (X-12, §4) |
+| Gateway | `packages/gateway` (`veyltrace_gateway`) | FastAPI HTTP API over run directories; a job runner that runs `veyltrace_core.pipeline.run_case` in a worker process per job (§2); the live OTLP receiver (JSON and protobuf), buffer, snapshot, alert watcher, display series and live event stream; and the MCP server `veyltrace_gateway.mcp` (X-12, §4) |
 | Console | `console/` | React + TypeScript UI over the gateway API, served by the gateway (§3.6) |
 | Apps | `apps/veyltrace` | Tauri 2 shell around the console: the desktop app starts the bundled gateway on loopback; the phone app connects to a paired gateway ([README](../apps/veyltrace/README.md)) |
 
@@ -20,7 +20,7 @@ flowchart LR
   RX --> CONV[Infralume otlp converter] --> BUF[LiveBuffer: Arrow, 30 min]
   BUF --> W[Alert watcher: Anomara detect_alert] -- breach + settle --> SNAP
   UI[Console] -- Diagnose now --> SNAP[Snapshot: Parquet + snapshot.json]
-  SNAP --> JOB[Job runner: run_case]
+  SNAP --> JOB[Job runner: run_case in a worker process]
   API[HTTP API /api/v1] --> JOB
   JOB --> RUNS[(runs/dataset/case_id/run_id)]
   RUNS --> API --> UI
@@ -31,9 +31,25 @@ flowchart LR
 
 ## 2. Runtime model
 
-- One Python process: `uv run python -m veyltrace_gateway` (the `veyltrace` CLI belongs to core; the gateway ships its own module entry). Two listeners: the API (`api.host:api.port`, default `127.0.0.1:8000`) and the OTLP receiver (`live.otlp_host:live.otlp_port`, default `127.0.0.1:4319`, enabled only with `live.enabled`). `--host` and `--port` override `api.host` and `api.port`, and `--console-dist` overrides `api.console_dist`. `--fixtures [DIR]` serves captured responses instead of runs (§5.5). The same listener serves the built console at `/` (§3.6). `python -m veyltrace_gateway pair` mints the bearer token and prints the pairing details (§3.6). The MCP server is a separate process, `python -m veyltrace_gateway.mcp` (stdio by default, §4), with its own job runner over the same runs root.
+- One gateway process, `uv run python -m veyltrace_gateway` (the `veyltrace` CLI belongs to core; the gateway ships its own module entry), plus one analysis worker process while a job runs (below). Two listeners: the API (`api.host:api.port`, default `127.0.0.1:8000`) and the OTLP receiver (`live.otlp_host:live.otlp_port`, default `127.0.0.1:4319`, enabled only with `live.enabled`). `--host` and `--port` override `api.host` and `api.port`, and `--console-dist` overrides `api.console_dist`. `--fixtures [DIR]` serves captured responses instead of runs (§5.5). The same listener serves the built console at `/` (§3.6). `python -m veyltrace_gateway pair` mints the bearer token and prints the pairing details (§3.6). The MCP server is a separate process, `python -m veyltrace_gateway.mcp` (stdio by default, §4), with its own job runner over the same runs root, whose jobs also run in worker processes.
 - **Job runner:** one worker thread and a FIFO queue (`jobs.workers = 1`), because each run may use up to 3 GB RAM ([02 §9](02-architecture.md#9-cross-cutting-rules)) and the LLM runtime has one slot. `run_id` is computed before the run from (`case_id`, config hash, code commit, `ai.mode`) ([02 §4.1](02-architecture.md#41-run-directory)), so `POST /runs` is idempotent.
-- Run directories are the only state. Restarting the gateway loses only queued jobs and the live buffer.
+- **Worker process (#685).** Every run and replay executes in a child process, never in the gateway: a fresh `python -I -m veyltrace_gateway.worker` per job, started with the gateway's own interpreter (`jobs.ChildWorker`; `-X utf8` and `-B` are passed on when the gateway runs with them, because `-I` ignores the variables that set them). Why: a run is CPU-bound Python, and inside the gateway it held the GIL against the OTLP receiver, the alert watcher and the API. In the customer trial, watcher checks grew from 16 ms to 13 s, OTLP answers passed the Collector's 5 s export timeout, and a "Diagnose now" POST did not answer within 120 s. Measured effect: §8.
+  - **Protocol** (`veyltrace_gateway.worker`): one JSON line per message on each pipe.
+    - stdin carries the request: dataset, case, AI mode, overrides, the `run_case` plan and the gateway's log level and format. A locked config crosses as its lock bytes; a path or JSON value crosses tagged.
+    - stdout carries one line per step event and then one result line: `{ok, run_id, error}` for a run, `{exit_code, error}` for a replay.
+    - The worker thread turns these lines into the job's state and events exactly as before, so `/runs/{run_id}`, `/runs/{run_id}/events`, `/live/events` and the MCP tools are unchanged.
+  - **The child's rules.**
+    - It sets the BLAS/OpenMP thread pins of core's CLI before numpy loads, so a run's directory is byte for byte what an in-process run writes (`test_jobs.py`) and what `veyltrace diagnose` writes (synth-01 to synth-05, all 25 files of each, checked by hand on 4 Dec 2026).
+    - It points its own file descriptor 1 at stderr, so nothing but protocol lines reach the pipe. Causivra's replay prints its report, and that report now lands in the log.
+    - It ignores Ctrl+C.
+    - It exits at once when its stdin closes. The gateway keeps stdin open while it waits, so stdin closes only when the gateway stopped, crashed or was killed, and no run outlives the gateway.
+    - It waits for that on a private copy of the pipe and gives its own subprocesses the null device as stdin. On Windows a pending read on the pipe stalled the start of core's `git` calls (the code commit of every run) until the gateway went away; a test covers it.
+    - Its stderr is the gateway's, so its log lines land in the same log.
+  - **Shutdown.** uvicorn gives open requests (the console's event streams never end by themselves) 5 s (`SHUTDOWN_GRACE_S`), then the app's lifespan stops the alert watcher and closes the runner: the running child is killed, and the running job and every queued one end `failed` with `cancelled: the gateway shut down before the job finished`. A later submit fails the same way at once. A killed run leaves its directory without a receipt; such a directory is never served (§3.2) and the next run of that id clears it. The run's lock dies with the process.
+  - **Failures.** A child that ends without a result (a crash, or a start-up error such as a broken install) fails its job with its exit code; its error output is in the gateway's log.
+  - **Cost.** The interpreter and imports start once per job. A worker sends its first step event about 0.8 s after it starts, and a synth-01 run takes 2.6 s against 1.4 s warm in process (§8). In return the run's memory goes back to the system when the job ends.
+  - The desktop app starts the bundled gateway with `python -I -m veyltrace_gateway`, so its worker starts from the same bundled interpreter and site-packages, with no checkout.
+- Run directories are the only state. Restarting the gateway loses only the running and queued jobs and the live buffer.
 
 ## 3. HTTP API
 
@@ -319,7 +335,7 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | `api.series_max_points` | 2,000 | points | a priori; chart size |
 | `api.page_limit_max` | 1,000 | rows | a priori |
 | `api.evidence_limit` | 200 | rows | a priori; the evidence route's default page (§3.2) |
-| `jobs.workers` | 1 | threads | RAM and single LLM slot; any other value is refused |
+| `jobs.workers` | 1 | jobs at a time | RAM and single LLM slot; one worker thread, one worker process at a time (§2); any other value is refused |
 | `api.events_poll_s` | 0.2 | s | a priori; how often `/runs/{run_id}/events` checks its job |
 | `api.health_probe` | `true` | bool | §3.2; `false` reports `ai.reachable` as null |
 | `api.health_probe_timeout_s` | 2 | s | a priori; connect and read timeout of the probe's GET, at most 60 |
@@ -352,7 +368,7 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 
 - The gateway is not analysis code: it may read the clock. On `main` it does so for the buffer's future limit and "seconds since the last batch", and for the "Diagnose now" click time; retention uses the newest data time, not the clock. The only clock value that enters analysis is the live trigger time, and it enters as a recorded file (`snapshot.json`) hashed into the case inputs, so live verdicts replay like offline ones.
 - The gateway imports `veyltrace_llm` ([02 §9](02-architecture.md#9-cross-cutting-rules)) only for the health probe (`veyltrace_gateway.probe`): its settings, localhost guard and stdlib transport, for one GET that sends no prompt. The probe reads the monotonic clock for its cache age. All LLM calls happen inside Relentra and Causivra during runs.
-- It writes only snapshots and `index/live.json` under the data root; run directories are written by `run_case` in its job thread, and replay reports stay in memory. It has no Kubernetes or Docker client.
+- It writes only snapshots and `index/live.json` under the data root; run directories are written by `run_case` in the job's worker process (§2), and replay reports stay in memory. It has no Kubernetes or Docker client.
 
 ## 8. Performance budget
 
@@ -364,6 +380,24 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 | Live end-to-end, AI off | detection ≈ 20–60 s after onset (10 s buckets × `slo.persist_steps`, plus the 10 s watcher interval) + settle 120 s + snapshot ≤ 5 s + deterministic path ≤ 30 s ([02 §9](02-architecture.md#9-cross-cutting-rules)) ≈ 3–3.6 min | *estimate*; M3 target ≤ 5 min. "Diagnose now" skips detection and the settle |
 | Live end-to-end, AI on, CPU | add Relentra ≤ 180 s and narration ≤ 60 s ([08](engines/08-relentra.md), [10](engines/10-causivra.md)) ≈ 7–8 min | *estimate*; exceeds the 5-minute target, hence the AI-off run first; the M3 target is AI-off only, and the AI-on result is shown on the split or cassette demo ([02 §10](02-architecture.md#10-deployment-shapes)) |
 
+**Responsiveness while a job runs (#685).** Measured on 4 Dec 2026, one-off, on the dev laptop (Windows 11, 24 logical CPUs). The numbers depend on the machine and are not a paper result. Command: `uv run python scripts/explain/gateway_load.py --label <label> --repo <checkout> [--spans 200]`. "Before" is a v1.0.0 checkout (jobs in the gateway process); "after" is this change (jobs in a worker process).
+
+- **Setup.** A live gateway, AI off, watcher every 2 s. Every 0.1 s it receives one OTLP/JSON trace batch of two services, with 20 spans each (light, 400 spans/s) or 200 spans each (heavy, 4,000 spans/s).
+- **Phases.** 45 s of warm-up, 30 s idle, then a busy phase: synth-01 to synth-05 (AI off) and two replays of each, one after another.
+- **Measured.** Every OTLP request, as the sender saw it. Every watcher check (`last_check_ms`, from the monotonic clock, whose step on Windows is about 16 ms). A `/live/status` poll every 0.25 s. Values are p50 / p95 / max.
+
+| Load, phase | OTLP request, before → after (ms) | Watcher check, before → after (ms) | `/live/status`, before → after (ms) |
+|---|---|---|---|
+| light, idle | 36 / 54 / 88 → 32 / 46 / 79 | 15 / 16 / 32 → 8 / 16 / 16 | 18 / 26 / 39 → 14 / 26 / 37 |
+| light, busy | 43 / 160 / 229 → 33 / 47 / 80 | 16 / 47 / 47 → 16 / 16 / 16 | 18 / 43 / 95 → 16 / 27 / 33 |
+| heavy, idle | 33 / 58 / 156 → 34 / 60 / 173 | 102 / 140 / 157 → 109 / 125 / 125 | 17 / 47 / 100 → 18 / 57 / 126 |
+| heavy, busy | 59 / 273 / 558 → 37 / 59 / 293 | 188 / 422 / 422 → 165 / 203 / 235 | 18 / 148 / 252 → 17 / 114 / 187 |
+
+- **What changed.** During an analysis the gateway now answers OTLP about as fast as when idle (heavy-load p95 59 ms, against 273 ms before). The heavy-load watcher checks stay within about 2× of idle (before: 3×). Part of the busy-phase check time is the larger buffer by then: the buffer grows through the session in both arms.
+- **No failures.** No request failed in either arm.
+- **The trial's stall is not reproduced here.** Synth runs are small (about 1.5 s each, much of it in C code that releases the GIL), so they do not reproduce the trial's 13 s checks. Those came from a live run that spent 25 min in Python.
+- **The cost.** The busy phase took longer after the change: 34.5 s against 18.8 s (light) and 31.8 s against 24.6 s (heavy), for 15 jobs. A worker sends its first step event about 0.8 s after it starts, and a whole synth-01 run takes 2.6 s in a worker against 1.4 s warm in process.
+
 ## 9. Gateway tests
 
 - Contract tests: every artifact route returns JSON that validates against the generated schema, on synth fixtures.
@@ -371,6 +405,18 @@ Every key the gateway and its MCP server read is required (no hidden defaults).
 - OTLP round trip (`tests/integration/test_explain_live.py`): OTLP/JSON requests → receiver with the test stub converter → buffer → "Diagnose now" → snapshot → runs queued with `dataset = live`. Until the `otlp_live` adapter lands (#508) the test checks that the runs fail at the adapter; protobuf requests built with `opentelemetry-proto` (`packages/gateway/tests/test_live_protobuf.py`): a protobuf request decodes to its JSON mapping, protobuf and JSON bodies buffer identical rows through the real converter, protobuf responses (full and partial success), malformed protobuf is 400.
 - Watcher, series and events (`packages/gateway/tests/test_live_watcher.py`): synthetic span streams without a breach (no alert) and with one (alert at the breach start, settling until `live.settle_s` of data, snapshot with `trigger: watcher` and the settled window, two runs queued, events in order); the wall-time settle fallback without the adapter; the cooldown (a second breach inside it is held, one after it fires); a failing detector reported in `last_error`; the thread running only with `live.enabled`; `/live/series` signals, thinning and 422; the event log's ids, bound and `Last-Event-ID` resume; live run step events forwarded.
 - Idempotent `POST /runs`; 404 on malformed ids (path traversal attempts).
+- Worker processes (`packages/gateway/tests/test_jobs.py`, #685). Real synth runs and replays go through child processes. One test patches `run_case` in the test process, which the child cannot see, and still gets the run, with the same step events and the same bytes in every file as the same run in process. The other tests cover:
+  - a worker that dies (its exit code in the job's error);
+  - stray output on the pipe, which is skipped;
+  - `close`: the running child is killed, the running and queued jobs end cancelled, the queued job never starts, and a later submit fails at once;
+  - the app's shutdown closing its runner;
+  - the worker exiting at once, with no receipt written, when its stdin closes mid-run;
+  - a run that asks git for its code commit, as every gateway run does, finishing (on Windows it hung before the worker gave git the null device as stdin);
+  - the refusal of a missing or unknown request;
+  - the `-I` command line;
+  - the plan encoding (paths, JSON, a lock-built config; anything else refused).
+
+  Tests that patch `run_case` or the replay entry point run the same requests in process through `veyltrace_gateway.testing.InlineWorker`. `test_security.py` checks the worker's thread pins next to the gateway's.
 - Health (`packages/gateway/tests/test_probe.py`): the probe's cache and background thread. `degraded` only when the defaults need the model: default AI mode not `off`, or live on with `record`. Otherwise `ok` with `ai.reachable` false and a `reason`; `reason` is null once the runtime answers.
 - Security and serving (`packages/gateway/tests/test_security.py`): the bearer token (health exempt, 401 envelope, CORS preflight with `Authorization`), the token file (hash only, rotation, malformed file), `--allow-lan` without a token exits 4, TLS keys passed to uvicorn, the Host allowlist, the served console (SPA fallback, content types, traversal, missing `dist`), `pair` (stored hash, QR payload, no token in a URL) and the thread pins. The build stamp is covered in `packages/core/tests/test_pipeline.py` and `tests/test_stamp_build_commit.py`.
 - MCP (`packages/gateway/tests/test_mcp.py`): an in-process MCP client (the SDK's `Client` on the server object) calls `diagnose` and `get_receipt` (with replay, exit 0) on synth, and the finished run is reused. `verify_hypothesis` writes the derived run next to its source with an external `proposals.json`, leaves every source file's hash unchanged, reports `holds` for every claim-pass candidate and reuses the derived run. It rejects unknown services, a `subject` key, out-of-range args, unknown signals and unknown `other_service` without writing a run directory, and the input schema refuses unknown predicates, fault classes, derived source ids and malformed ids. Also covered: the live path against a fake gateway and the HTTP client (URL, header token, error envelope, unreachable gateway), the `mcp.*` key checks, and the stdio entry point launched as a subprocess (tools listed, a refused call).
