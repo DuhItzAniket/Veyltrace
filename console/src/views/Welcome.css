@@ -1,6 +1,8 @@
 /* First-run guide (views/Welcome.tsx). Tokens from styles.css, so light and dark both work. */
+/* One centred column: the guide reads top to bottom, with no empty half on a wide screen. */
 .welcome {
-  max-width: 52rem;
+  max-width: 47.5rem;
+  margin: 0 auto;
 }
 .welcome-steps {
   display: grid;
@@ -53,6 +55,13 @@
 .welcome-card {
   display: grid;
   gap: 0.75rem;
+}
+.welcome-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: -0.25rem 0 -0.25rem;
 }
 .welcome-count {
   margin: 0;
@@ -151,9 +160,26 @@
   border-top: 1px solid var(--border);
   padding-top: 0.75rem;
 }
+/* On a phone the stepper is one row: a numbered mark per step, and the current step's name. */
 @media (max-width: 440px) {
   .welcome-steps {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    display: flex;
+  }
+  .welcome-steps li {
+    flex: none;
+    padding: 0.4rem;
+  }
+  .welcome-steps li.current {
+    flex: 1 1 auto;
+    padding: 0.4rem 0.6rem;
+  }
+  .welcome-steps li:not(.current) > span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .welcome-nav .btn {
     flex: 1 1 auto;

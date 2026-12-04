@@ -18,6 +18,7 @@ import type { Health } from "../../../contracts/generated/ts/api";
 import { ApiError, api, connection, isUnreachable, phoneLink, resolvedOrigin } from "../api";
 import { loadOnboarded, saveOnboarded, usedBefore } from "../prefs";
 import { shellAction, shellInfo } from "../shell";
+import { useDocumentTitle } from "../title";
 import { PhoneAlerts } from "./PhoneAlerts";
 import { Chip, ErrorDetails, Failure } from "./ui";
 
@@ -459,6 +460,7 @@ function PhonePair({ here }: { here: string }) {
 }
 
 export function Welcome() {
+  useDocumentTitle("Welcome");
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -535,15 +537,6 @@ export function Welcome() {
               : "A few steps to check your setup and see a first analysis."}
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => {
-            finish();
-          }}
-        >
-          Skip setup
-        </button>
       </div>
       <ol className="welcome-steps" aria-label="Setup steps">
         {steps.map((label, i) => {
@@ -563,9 +556,20 @@ export function Welcome() {
         })}
       </ol>
       <div className="card welcome-card">
-        <p className="muted small welcome-count">
-          Step {step} of {steps.length}
-        </p>
+        <div className="welcome-card-top">
+          <p className="muted small welcome-count">
+            Step {step} of {steps.length}
+          </p>
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={() => {
+              finish();
+            }}
+          >
+            Skip setup
+          </button>
+        </div>
         <h3 ref={heading} tabIndex={-1} className="welcome-step-heading">
           {steps[step - 1]}
         </h3>
