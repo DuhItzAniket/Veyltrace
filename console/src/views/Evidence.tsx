@@ -3,9 +3,10 @@
 // replacing the history entry (Back leaves the run, not the last filter); the drawer is pushed, so
 // Back closes it. On a phone each page starts with its first rows and "Show more" adds the next ones
 // (the 50 rows of a page were four phone screens; v1.0 Android audit AND-05); "Next page" there moves
-// on from the last row shown, so no atom is skipped. With no candidate chosen, the table reads the
-// whole (filtered) evidence once and puts the candidate set first, then the ranked services, then the
-// rest (v1.0 W-22: atom-id order opened on services outside the candidate set). Display order only.
+// on from the last row shown and "Previous page" steps back by 10 rows, so no atom is skipped. With
+// no candidate chosen, the table reads the whole (filtered) evidence once and puts the candidate set
+// first, then the ranked services, then the rest (v1.0 W-22: atom-id order opened on services outside
+// the candidate set). Display order only.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -149,10 +150,9 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
   );
   // A candidate chosen, too many atoms to reorder, or a gateway whose page limit is lower (422):
   // the gateway's pages, in atom-id order.
+  const limitRefused = whole.error instanceof ApiError && whole.error.status === 422;
   const serverPaged =
-    filter.candidate !== undefined ||
-    (whole.data !== undefined && ordered === null) ||
-    (whole.error instanceof ApiError && whole.error.status === 422);
+    filter.candidate !== undefined || (whole.data !== undefined && ordered === null) || limitRefused;
   const page = useQuery({
     queryKey: ["evidence", runId, filter, offset],
     queryFn: () => api.evidence(runId, { ...filter, limit: PAGE, offset }),
@@ -224,9 +224,11 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
       </div>
       {data !== undefined && error === null && rows.length > 0 && filter.candidate === undefined && (
         <p className="muted small">
-          {serverPaged
-            ? "In atom order: too many atoms to put the candidate set first. Choose a candidate to see its atoms."
-            : "Candidate set first, then the other services by rank."}
+          {!serverPaged
+            ? "Candidate set first, then the other services by rank."
+            : limitRefused
+              ? "In atom order: this gateway's page limit is too low to put the candidate set first. Choose a candidate to see its atoms."
+              : "In atom order: too many atoms to put the candidate set first. Choose a candidate to see its atoms."}
         </p>
       )}
       <div className="filters">
@@ -286,10 +288,13 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
               <span className="muted small">{hidden} more on this page</span>
             </div>
           )}
-          {/* On a phone a page step is the rows shown, so Next goes on from the last row seen. */}
+          {/* On a phone Next goes on from the last row seen, and Previous steps back by the 10 rows
+              a page opens with: by the rows shown it skipped atoms after "Show more" (31–50, then
+              11–20). Each way the new page meets the rows seen, so no atom is skipped. */}
           <Pager
             offset={data.offset}
             limit={narrow && rows.length > 0 ? rows.length : data.limit}
+            back={narrow ? PHONE_ROWS : data.limit}
             total={data.total}
             onPage={(next) => {
               set("ev_offset", String(next));

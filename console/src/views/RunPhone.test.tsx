@@ -182,6 +182,25 @@ describe("evidence on a phone", () => {
     expect(await evidence.findByText("235 atoms, showing 21–30")).toBeTruthy();
   });
 
+  it("steps back by 10 rows with Previous page after Show more, so no atom is skipped going back", async () => {
+    // v1.0.1 final review: at 31–40, Show more gave 31–50 and Previous went to 11–20 (by the 20 rows
+    // shown), skipping 21–30.
+    phoneScreen();
+    stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = await screen.findByRole("region", { name: "Evidence" });
+    const evidence = within(region);
+    expect(await evidence.findByText("235 atoms, showing 1–10")).toBeTruthy();
+    for (const shown of ["11–20", "21–30", "31–40"]) {
+      fireEvent.click(evidence.getByRole("button", { name: "Next page" }));
+      expect(await evidence.findByText(`235 atoms, showing ${shown}`)).toBeTruthy();
+    }
+    fireEvent.click(evidence.getByRole("button", { name: "Show more" }));
+    expect(await evidence.findByText("235 atoms, showing 31–50")).toBeTruthy();
+    fireEvent.click(evidence.getByRole("button", { name: "Previous page" }));
+    expect(await evidence.findByText("235 atoms, showing 21–30")).toBeTruthy();
+  });
+
   it("shows the whole page of 50 on a wider screen", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}`);

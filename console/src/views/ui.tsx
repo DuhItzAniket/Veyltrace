@@ -360,13 +360,19 @@ export function Drawer(props: { label: string; title: ReactNode; onClose: () => 
   );
 }
 
+/**
+ * Previous and Next for a paged list. `limit` is the forward step; `back`, the step of "Previous
+ * page", defaults to it. A page that can show more rows than it opens with (the phone evidence
+ * table) steps back by the rows it opens with, which is never more than the previous page showed.
+ */
 export function Pager(props: {
   offset: number;
   limit: number;
   total: number;
   onPage: (offset: number) => void;
+  back?: number;
 }) {
-  const { offset, limit, total, onPage } = props;
+  const { offset, limit, total, onPage, back = limit } = props;
   if (offset === 0 && limit >= total) return null; // one page: nothing to move to
   return (
     <nav aria-label="Pages" className="pager">
@@ -376,7 +382,7 @@ export function Pager(props: {
           className="btn btn-small"
           disabled={offset === 0}
           onClick={() => {
-            onPage(Math.max(0, offset - limit));
+            onPage(Math.max(0, offset - back));
           }}
         >
           Previous page

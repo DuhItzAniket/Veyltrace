@@ -11,6 +11,7 @@ import {
   NO_FAULT,
   Raw,
   confirmedConfigLock,
+  confirmedEvidence,
   confirmedRunManifest,
   confirmedStatus,
   confirmedVerdict,
@@ -315,6 +316,38 @@ describe("run view: evidence table", () => {
       ).toBe(true);
     });
     expect(await region.findByText("5000 atoms")).toBeTruthy();
+  });
+
+  it("says the gateway's page limit, not too many atoms, when it refuses a page of 1,000", async () => {
+    // A gateway with a lower api.page_limit_max answers 422 for limit=1000, whatever the run's size.
+    const refused = new Raw(
+      () =>
+        new Response(
+          JSON.stringify({ error: { code: "validation_error", message: "limit is above 200." } }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        ),
+    );
+    const calls = stubGateway({
+      [`/runs/${CONFIRMED}/evidence`]: (url: URL) => {
+        const limit = Number(url.searchParams.get("limit"));
+        const offset = Number(url.searchParams.get("offset"));
+        if (limit > 200) return refused;
+        const items = confirmedEvidence.items.slice(offset, offset + limit);
+        return { items, total: confirmedEvidence.items.length, limit, offset };
+      },
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = within(await screen.findByRole("region", { name: "Evidence" }));
+    expect(await region.findByText("235 atoms, showing 1–50")).toBeTruthy();
+    expect(
+      region.getByText(
+        "In atom order: this gateway's page limit is too low to put the candidate set first. Choose a candidate to see its atoms.",
+      ),
+    ).toBeTruthy();
+    expect(region.queryByText(/too many atoms/)).toBeNull();
+    expect(
+      calls.some((c) => c.url.pathname.endsWith("/evidence") && c.url.searchParams.get("limit") === "50"),
+    ).toBe(true);
   });
 
   it("orders rows by a service list, stable within each service", () => {
