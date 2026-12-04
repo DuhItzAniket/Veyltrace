@@ -315,6 +315,26 @@ async function post<P extends Route<"post">>(
   return json<Ok<Operation<P, "post">>>(await send(path, {}, init, c), c);
 }
 
+/** POST a body serialised by `jsonBody`, so a large one is measured and sent without another copy. */
+async function postJson<P extends Route<"post">>(
+  route: P,
+  params: PathParams<Operation<P, "post">>,
+  body: string,
+  c: Connection = current,
+): Promise<Ok<Operation<P, "post">>> {
+  const path = fill(route, params as Record<string, string>);
+  return json<Ok<Operation<P, "post">>>(await send(path, {}, { method: "POST", body }, c), c);
+}
+
+declare const jsonOf: unique symbol;
+/** The JSON text of a `T`, made only by `jsonBody`: the type keeps which request it is. */
+export type JsonBody<T> = string & { readonly [jsonOf]: T };
+
+/** Serialise a request once (Import.tsx measures the bytes the gateway will count, then sends it). */
+export function jsonBody<T>(value: T): JsonBody<T> {
+  return JSON.stringify(value) as JsonBody<T>;
+}
+
 export interface EvidenceQuery {
   candidate?: string | undefined;
   kind?: string | undefined;
@@ -379,7 +399,8 @@ export const api = {
    * Turn exported OTLP/JSON files into a case (201). 422 `import_invalid` (and the time refusals)
    * carry every file's report in `ApiError.body` (`ImportRejected`); 413 when the files are too big.
    */
-  importTelemetry: (request: ImportRequest) => post("/api/v1/imports", {}, request),
+  /** The body is serialised by the caller (`jsonBody`), which checks its size against the cap first. */
+  importTelemetry: (body: JsonBody<ImportRequest>) => postJson("/api/v1/imports", {}, body),
   /** Run an imported case with the live alert protocol, as "Diagnose now" would (06 §3.7). */
   diagnoseImport: (caseId: string, aiMode?: "off" | "record") =>
     post(

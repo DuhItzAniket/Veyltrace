@@ -149,3 +149,9 @@
 .import-item p {
   margin: 0.15rem 0 0;
 }
+
+/* While an import is on its way the choice is fixed (Import.tsx): the chooser looks unavailable. */
+.import-drop[data-busy] label.btn {
+  cursor: not-allowed;
+  opacity: 0.55;
+}

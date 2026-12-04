@@ -20,7 +20,7 @@ import type {
   ImportRequest,
   ImportResult,
 } from "../../../contracts/generated/ts/api";
-import { ApiError, api, pageHasNoGateway } from "../api";
+import { ApiError, type JsonBody, api, jsonBody, pageHasNoGateway } from "../api";
 import { useDocumentTitle } from "../title";
 import { Failure, Skeleton, shownError } from "./ui";
 
@@ -80,6 +80,29 @@ export function rejection(error: unknown): ImportRejected | null {
   return body as ImportRejected;
 }
 
+/**
+ * The bytes of `text` as UTF-8, what the gateway's cap counts (its Content-Length), without making an
+ * encoded copy of a body that may be tens of MB. JSON.stringify leaves no lone surrogates.
+ */
+export function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) bytes += 1;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+      bytes += 4; // a surrogate pair: one character outside the BMP
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+/** The plain message for files over the import cap (the local check and the request's real size). */
+function tooBigText(bytes: number, maxBytes: number): string {
+  return `The files are ${sizeText(bytes)} together; one import takes at most ${sizeText(maxBytes)}. Import fewer or shorter files.`;
+}
+
 /** "2 spans, 10 metric points, no log records". */
 function rowsText(rows: Record<string, number>): string {
   const part = (n: number | undefined, one: string, many: string) =>
@@ -110,10 +133,7 @@ function localProblems(
       );
   }
   const total = chosen.reduce((sum, c) => sum + c.file.size, 0);
-  if (maxBytes !== undefined && total > maxBytes)
-    problems.push(
-      `The files are ${sizeText(total)} together; one import takes at most ${sizeText(maxBytes)}. Import fewer or shorter files.`,
-    );
+  if (maxBytes !== undefined && total > maxBytes) problems.push(tooBigText(total, maxBytes));
   if (maxFiles !== undefined && chosen.length > maxFiles)
     problems.push(`That is ${String(chosen.length)} files; one import takes at most ${String(maxFiles)}.`);
   return problems;
@@ -217,6 +237,28 @@ function Imported({ result }: { result: ImportResult }) {
   );
 }
 
+/**
+ * The import request as the JSON text that is sent: the files are read one by one (`onRead` before
+ * each) and serialised once; the list of their contents is dropped when this returns, so only the
+ * body (and the copy fetch makes of it) stays in memory.
+ */
+async function requestBody(
+  chosen: Chosen[],
+  incident: number | null,
+  name: string,
+  onRead: (done: number) => void,
+): Promise<JsonBody<ImportRequest>> {
+  const files: ImportRequest["files"] = [];
+  for (const [i, { file }] of chosen.entries()) {
+    onRead(i);
+    files.push({ name: file.name, content: await file.text() });
+  }
+  const request: ImportRequest = { files };
+  if (incident !== null) request.incident_ns = incident;
+  if (name !== "") request.name = name;
+  return jsonBody(request);
+}
+
 type Stage =
   | { kind: "idle" }
   | { kind: "reading"; done: number; total: number }
@@ -233,9 +275,13 @@ function ImportFlow({ maxBytes, maxFiles }: { maxBytes: number | undefined; maxF
   const [name, setName] = useState("");
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [error, setError] = useState<Error | null>(null);
+  // The request as sent is larger than the files (JSON escapes their contents): over the cap.
+  const [tooBig, setTooBig] = useState<string | null>(null);
+  const busy = stage.kind === "reading" || stage.kind === "sending";
 
   const add = (list: FileList | null) => {
-    if (list === null) return;
+    // While an import is on its way the choice is fixed: a new file would re-enable the button.
+    if (list === null || busy) return;
     const added = Array.from(list).map((file) => ({
       key: `${file.name}|${String(file.size)}|${String(file.lastModified)}`,
       file,
@@ -243,29 +289,32 @@ function ImportFlow({ maxBytes, maxFiles }: { maxBytes: number | undefined; maxF
     setChosen((before) => [...before, ...added.filter((a) => !before.some((b) => b.key === a.key))]);
     setStage({ kind: "idle" });
     setError(null);
+    setTooBig(null);
   };
   const drop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
+    e.preventDefault(); // also while busy: the browser must not open the dropped file instead
     setOver(false);
     add(e.dataTransfer.files);
   };
   const local = localProblems(chosen, maxBytes, maxFiles);
   const incident = incidentNs(when);
-  const busy = stage.kind === "reading" || stage.kind === "sending";
 
   const run = async () => {
     setError(null);
-    const files: ImportRequest["files"] = [];
+    setTooBig(null);
     try {
-      for (const [i, { file }] of chosen.entries()) {
-        setStage({ kind: "reading", done: i, total: chosen.length });
-        files.push({ name: file.name, content: await file.text() });
+      const total = chosen.length;
+      const body = await requestBody(chosen, incident, name.trim(), (done) => {
+        setStage({ kind: "reading", done, total });
+      });
+      const bytes = utf8Length(body);
+      if (maxBytes !== undefined && bytes > maxBytes) {
+        setStage({ kind: "idle" });
+        setTooBig(tooBigText(bytes, maxBytes));
+        return;
       }
       setStage({ kind: "sending" });
-      const request: ImportRequest = { files };
-      if (incident !== null) request.incident_ns = incident;
-      if (name.trim() !== "") request.name = name.trim();
-      const result = await api.importTelemetry(request);
+      const result = await api.importTelemetry(body);
       setStage({ kind: "done", result });
       void client.invalidateQueries({ queryKey: ["imports"] });
       void client.invalidateQueries({ queryKey: ["datasets"] });
@@ -289,9 +338,10 @@ function ImportFlow({ maxBytes, maxFiles }: { maxBytes: number | undefined; maxF
         <h3>2. Choose the files</h3>
         <div
           className={`import-drop ${over ? "import-drop-over" : ""}`}
+          data-busy={busy ? "" : undefined}
           onDragOver={(e) => {
             e.preventDefault();
-            setOver(true);
+            if (!busy) setOver(true);
           }}
           onDragLeave={() => {
             setOver(false);
@@ -308,6 +358,7 @@ function ImportFlow({ maxBytes, maxFiles }: { maxBytes: number | undefined; maxF
             type="file"
             multiple
             accept={ACCEPT}
+            disabled={busy}
             onChange={(e) => {
               add(e.target.files);
               e.target.value = ""; // choosing the same file again still counts
@@ -333,6 +384,7 @@ function ImportFlow({ maxBytes, maxFiles }: { maxBytes: number | undefined; maxF
                   onClick={() => {
                     setChosen((before) => before.filter((b) => b.key !== c.key));
                     setError(null);
+                    setTooBig(null);
                   }}
                 >
                   Remove
@@ -349,6 +401,15 @@ function ImportFlow({ maxBytes, maxFiles }: { maxBytes: number | undefined; maxF
             {p}
           </p>
         ))}
+        {tooBig !== null && (
+          // Found only after "Check and import" was pressed, so it is announced.
+          <p role="alert" className="notice notice-warn">
+            <span className="shape" aria-hidden="true">
+              ▲
+            </span>{" "}
+            {tooBig}
+          </p>
+        )}
       </li>
       <li className="card import-step">
         <h3>3. When did the problem start? (optional)</h3>
@@ -396,7 +457,7 @@ function ImportFlow({ maxBytes, maxFiles }: { maxBytes: number | undefined; maxF
         <button
           type="button"
           className="btn btn-primary"
-          disabled={chosen.length === 0 || local.length > 0 || busy}
+          disabled={chosen.length === 0 || local.length > 0 || tooBig !== null || busy}
           onClick={() => {
             void run();
           }}

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ImportList, ImportRejected, ImportResult } from "../../../contracts/generated/ts/api";
 import { type Call, Raw, present, renderAt, stubGateway } from "../test/gateway";
-import { incidentNs, rejection, sizeText } from "./Import";
+import { incidentNs, rejection, sizeText, utf8Length } from "./Import";
 
 const phone = vi.hoisted(() => ({ on: false }));
 vi.mock("../api", async (importOriginal) => {
@@ -180,6 +180,65 @@ describe("import telemetry", () => {
     expect(JSON.parse(present(sent.body))).not.toHaveProperty("incident_ns");
   });
 
+  it("checks the size of the request as sent, not of the files, before sending it", async () => {
+    // Before: the files' bytes were compared with the cap, but the gateway caps the JSON body, in
+    // which every quote and line break of the contents is escaped: such an import passed here and
+    // then got 413.
+    const calls = stubImports(json({}, 500), { ...EMPTY, max_bytes: 100 });
+    renderAt("/import");
+    await screen.findByText("Up to 20 files and 100 bytes together.");
+    choose(new File(['"\n'.repeat(30)], "quotes.jsonl")); // 60 bytes, 120 once escaped
+    const button = screen.getByRole("button", { name: "Check and import" });
+    expect((button as HTMLButtonElement).disabled).toBe(false); // the files alone fit
+    fireEvent.click(button);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(
+      /The files are 1\d\d bytes together; one import takes at most 100 bytes\. Import fewer or shorter files\./,
+    );
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Remove quotes.jsonl" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the chosen files while an import is on its way, so it cannot be sent twice", async () => {
+    // Before: a file chosen or dropped during the POST set the page back to idle, which enabled
+    // "Check and import" again.
+    const result: ImportResult = {
+      case: RECORD,
+      already_imported: false,
+      rows_outside: 0,
+      warnings: [],
+      files: [],
+    };
+    const calls = stubImports(json(result, 201));
+    const gateway = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+      init?.method === "POST" ? held.then(() => gateway(input, init)) : gateway(input, init),
+    );
+    renderAt("/import");
+    await screen.findByText("Up to 20 files and 64.0 MB together.");
+    choose(traces());
+    fireEvent.click(screen.getByRole("button", { name: "Check and import" }));
+    const importing = await screen.findByRole("button", { name: "Importing…" });
+    const input = present(document.querySelector<HTMLInputElement>('input[type="file"]'), "the file input");
+    expect(input.disabled).toBe(true);
+    choose(new File(["{}"], "late.jsonl"));
+    const drop = present(document.querySelector(".import-drop"), "the drop zone");
+    fireEvent.drop(drop, { dataTransfer: { files: [new File(["{}"], "dropped.jsonl")] } });
+    expect(screen.queryByText("late.jsonl")).toBeNull();
+    expect(screen.queryByText("dropped.jsonl")).toBeNull();
+    expect((importing as HTMLButtonElement).disabled).toBe(true);
+    release();
+    expect(await screen.findByRole("status")).toBeTruthy();
+    expect(calls.filter((c) => c.method === "POST" && c.url.pathname === "/api/v1/imports")).toHaveLength(1);
+    expect(input.disabled).toBe(false);
+  });
+
   it("tells a phone that importing is done on the computer, and lists earlier imports", async () => {
     phone.on = true;
     stubImports(json({}, 500), { ...EMPTY, items: [RECORD] });
@@ -198,6 +257,13 @@ describe("import telemetry", () => {
     const ns = incidentNs("2026-12-05T10:42:07");
     expect(ns !== null && ns % 1_000_000_000 === 0).toBe(true);
     expect(rejection(new Error("x"))).toBeNull();
+    // The UTF-8 bytes the gateway counts: 1, 2, 3 and 4 bytes per character.
+    expect(utf8Length("a")).toBe(1);
+    expect(utf8Length("é")).toBe(2);
+    expect(utf8Length("€")).toBe(3);
+    expect(utf8Length("😀")).toBe(4);
+    const text = JSON.stringify({ content: 'é€😀"\n' });
+    expect(utf8Length(text)).toBe(new TextEncoder().encode(text).length);
   });
 
   it("is reachable from the case list", async () => {
