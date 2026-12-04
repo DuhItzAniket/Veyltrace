@@ -39,13 +39,28 @@ export function queryTerms(query: string): string[] {
     .filter((t) => t !== "");
 }
 
-/** `text` cut into marked and unmarked pieces: every place any of `terms` occurs is marked. */
+/**
+ * `text` cut into marked and unmarked pieces: every place any of `terms` occurs is marked. Lower
+ * case can be longer than the text ("İ" becomes "i" and a combining dot), so each character is
+ * lowered alone and every position of the lowered text keeps the span of its original character.
+ */
 export function matchParts(text: string, terms: readonly string[]): Part[] {
-  const lower = text.toLowerCase();
+  let lower = "";
+  const from: number[] = []; // per code unit of `lower`: where its character starts in `text`
+  const to: number[] = []; // ... and where it ends
+  let i = 0;
+  for (const char of text) {
+    const low = char.toLowerCase();
+    from.push(...new Array<number>(low.length).fill(i));
+    to.push(...new Array<number>(low.length).fill(i + char.length));
+    lower += low;
+    i += char.length;
+  }
   const marked = new Array<boolean>(text.length).fill(false);
   for (const term of terms) {
+    if (term === "") continue;
     for (let at = lower.indexOf(term); at !== -1; at = lower.indexOf(term, at + 1)) {
-      marked.fill(true, at, at + term.length);
+      marked.fill(true, from[at] ?? 0, to[at + term.length - 1] ?? text.length);
     }
   }
   const parts: Part[] = [];

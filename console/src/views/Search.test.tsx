@@ -67,6 +67,15 @@ describe("matching words", () => {
     ]);
     expect(matchParts("checkout", ["out", "check"])).toEqual([{ text: "checkout", hit: true }]);
     expect(matchParts("frontend", [])).toEqual([{ text: "frontend", hit: false }]);
+    // Before: "İ" lowers to two characters, which shifted every mark after it by one.
+    expect(matchParts("İstanbul-pay", ["pay"])).toEqual([
+      { text: "İstanbul-", hit: false },
+      { text: "pay", hit: true },
+    ]);
+    expect(matchParts("İstanbul", ["i"])).toEqual([
+      { text: "İ", hit: true },
+      { text: "stanbul", hit: false },
+    ]);
   });
 });
 
