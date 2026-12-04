@@ -432,6 +432,17 @@ pub fn run_capture(spec: &LaunchSpec, timeout: Duration) -> io::Result<(Option<i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// Held by a test while it starts a process, and by the test that closes a port and binds it
+    /// again. A fork copies every open socket into the child until the child execs (`spawn`
+    /// returns only after that), so a child another test starts at that moment can hold the
+    /// closed port for a while, and the bind fails.
+    static FORKS: Mutex<()> = Mutex::new(());
+
+    fn no_forks() -> MutexGuard<'static, ()> {
+        FORKS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn env() -> EngineEnv {
         EngineEnv {
@@ -510,6 +521,7 @@ mod tests {
 
     #[test]
     fn lan_mode_keeps_the_paired_port_or_fails() {
+        let _forks = no_forks();
         let held = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         let taken = held.local_addr().unwrap().port();
         if taken >= MIN_PREFERRED_PORT {
@@ -557,6 +569,7 @@ mod tests {
     /// again, the network toggle and a new pairing do.
     fn start_on_a_short_thread(log: &Path) -> Engine {
         let (spec, log) = (sleeper(), log.to_path_buf());
+        let _forks = no_forks();
         thread::spawn(move || Engine::spawn(&spec, &log).unwrap()).join().unwrap()
     }
 
@@ -605,7 +618,9 @@ mod tests {
     fn the_parent_death_signal_is_armed() {
         use std::os::unix::process::ExitStatusExt;
         let spec = sleeper();
+        let forks = no_forks();
         let mut child = thread::spawn(move || command(&spec).spawn().unwrap()).join().unwrap();
+        drop(forks);
         let deadline = Instant::now() + Duration::from_secs(10);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
@@ -619,6 +634,7 @@ mod tests {
 
     #[test]
     fn capture_returns_code_and_output_and_times_out() {
+        let _forks = no_forks();
         let (program, ok_args, slow_args): (&str, Vec<&str>, Vec<&str>) = if cfg!(windows) {
             ("cmd", vec!["/C", "echo hello & exit 3"], vec!["/C", "ping -n 30 127.0.0.1 >NUL"])
         } else {
