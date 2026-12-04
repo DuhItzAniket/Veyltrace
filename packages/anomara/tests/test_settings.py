@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from veyltrace_anomara.settings import NS_PER_S, anomara_config
-from veyltrace_core.config import load_section_file
+from veyltrace_anomara.settings import NS_PER_S, GridConfig, anomara_config
+from veyltrace_core.config import load_config, load_section_file
 from veyltrace_core.errors import ConfigError
 
 
@@ -87,6 +87,12 @@ def test_grid_bucket_matches_signalyth_when_it_declares_one() -> None:
         (("bocpd", "lambda"), 1),
         (("bocpd", "threshold"), 0.0),
         (("bocpd", "prior", "mu0"), "x"),
+        (("grid", "min_metric_step_s"), 0),
+        (("grid", "min_metric_step_s"), 0.5),
+        (("grid", "min_metric_step_s"), True),
+        (("grid", "max_steps"), 0),
+        (("grid", "max_steps"), "10000"),
+        (("grid", "max_step"), 10000),  # a misspelt guard must not pass silently
     ],
 )
 def test_malformed_values_are_config_errors(path: tuple[str, ...], value: object) -> None:
@@ -97,3 +103,26 @@ def test_malformed_values_are_config_errors(path: tuple[str, ...], value: object
     node[path[-1]] = value
     with pytest.raises(ConfigError):
         anomara_config(section)
+
+
+def test_the_grid_guards_are_off_unless_set() -> None:
+    """#685: the default file leaves both guards out, so the floor is the old 1 ns and nothing is
+    capped; the live profile sets them (config/profiles/live/anomara.yaml)."""
+    grid = anomara_config(SECTION).grid
+    assert "min_metric_step_s" not in SECTION["grid"] and "max_steps" not in SECTION["grid"]
+    assert (grid.min_metric_step_ns, grid.max_steps) == (1, None)
+    section = copy.deepcopy(SECTION)
+    section["grid"].update(min_metric_step_s=None, max_steps=None)  # null reads as absent
+    assert anomara_config(section).grid == grid
+    section["grid"].update(min_metric_step_s=2, max_steps=500)
+    assert anomara_config(section).grid == GridConfig(10 * NS_PER_S, 2 * NS_PER_S, 500)
+
+
+def test_the_live_profile_sets_both_guards() -> None:
+    live = anomara_config(load_config("anomara", dataset="live"))
+    assert (live.grid.bucket_ns, live.grid.min_metric_step_ns, live.grid.max_steps) == (
+        10 * NS_PER_S,
+        NS_PER_S,
+        10000,
+    )
+    assert anomara_config(load_config("anomara", dataset="synth")).grid == anomara_config(SECTION).grid

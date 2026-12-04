@@ -3,10 +3,13 @@ routes of finished runs (X-04, `veyltrace_gateway.runs`), the built console on t
 the request guards of 06 §3.6.
 
 The gateway holds no analysis logic (package rule 1). Health is computed once, when the app is
-created, from config and the code commit; only `ai.reachable` (and so `status`) and
+created, from config and the code commit; only `ai.reachable` (and so `status` and `reason`) and
 `live.receiving` change, from the LLM runtime probe's cached answer (`veyltrace_gateway.probe`,
-refreshed in a background thread) and the live buffer. A request handler never calls an LLM,
-waits on the network or starts a run.
+refreshed in a background thread) and the live buffer. An unreachable runtime degrades `status`
+only when the configured defaults need the model (`ai_needed`, #685): with AI off or replay it is
+a `reason`, not a degraded gateway. A request handler never calls an LLM, waits on the network or
+starts a run. The lifespan starts the probe and the alert watcher, and at shutdown stops the
+watcher, then closes the job runner, which kills a run in progress (`JobRunner.close`).
 
 Middleware, outermost first: the Host-header allowlist (loopback binds only), the Origin guard
 (state-changing requests from another site), the console's static files, CORS, then the bearer
@@ -51,6 +54,7 @@ __all__ = [
     "ERRORS",
     "HEALTH_PATH",
     "add_guards",
+    "ai_needed",
     "build_health",
     "console_dist_path",
     "cors_allowed",
@@ -84,16 +88,49 @@ def build_health(settings: GatewaySettings, llm: Mapping[str, Any], commit: str)
         status="ok",
         version=__version__,
         code_commit=commit,
+        reason=None,
         ai=HealthAI(default_mode=settings.default_ai_mode, provider=provider, model=name, reachable=None),
         live=HealthLive(enabled=settings.live_enabled, receiving=False),
     )
 
 
-def health_now(health: Health, reachable: bool | None, receiving: bool) -> Health:
-    """`health` with the probe's answer and the live buffer's state; unreachable is `degraded`."""
+def ai_needed(settings: GatewaySettings) -> bool:
+    """Whether the configured defaults call the model: new runs record by default
+    (`jobs.default_ai_mode: record`), or a live receiver whose snapshots also queue a `record` run
+    (`live.ai_modes`). AI `replay` reads the run's cassette and never calls the model (08 §5.2)."""
+    live_record = settings.live_enabled and "record" in settings.live.ai_modes
+    return settings.default_ai_mode == "record" or live_record
+
+
+def _reason(health: Health, settings: GatewaySettings) -> str:
+    """One plain sentence on an unreachable model runtime, and on what it means here."""
+    runtime = f"its model runtime ({health.ai.provider}) does not answer"
+    if settings.default_ai_mode == "record":
+        return (
+            f"AI is on by default (jobs.default_ai_mode: record), but {runtime}; AI-off runs and "
+            "replays still work."
+        )
+    if ai_needed(settings):
+        return (
+            f"Live diagnoses include an AI run (live.ai_modes: record), but {runtime}; AI-off runs "
+            "and replays still work."
+        )
+    if settings.default_ai_mode == "replay":
+        return (
+            f"AI replays recorded answers by default (jobs.default_ai_mode: replay); {runtime}, which "
+            "only AI record runs need."
+        )
+    return f"AI is off; {runtime}, which only AI record runs need."
+
+
+def health_now(health: Health, reachable: bool | None, receiving: bool, settings: GatewaySettings) -> Health:
+    """`health` with the probe's answer and the live buffer's state. An unreachable runtime is
+    `degraded` only when `ai_needed(settings)`; it always sets `reason`."""
+    unreachable = reachable is False
     return health.model_copy(
         update={
-            "status": "degraded" if reachable is False else "ok",
+            "status": "degraded" if unreachable and ai_needed(settings) else "ok",
+            "reason": _reason(health, settings) if unreachable else None,
             "ai": health.ai.model_copy(update={"reachable": reachable}),
             "live": health.live.model_copy(update={"receiving": receiving}),
         }
@@ -169,7 +206,8 @@ def create_app(
     watcher: bool | None = None,
 ) -> FastAPI:
     """The ASGI app; `settings` default to `config/gateway.yaml`, `runs` to core's runs root (the
-    directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root.
+    directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root;
+    the app's shutdown closes that runner, given or its own (`JobRunner.close`).
     `live` is the OTLP receiver's buffer when `live.enabled` (06 §3.4) and `counters` its request
     counts; without a buffer the `/live/*` routes answer 503. `token_sha256` turns the bearer check
     on (`veyltrace_gateway.auth.resolve_token`); settings that need auth without one are a
@@ -213,7 +251,8 @@ def create_app(
             yield
         finally:
             if alerts is not None:
-                alerts.stop()
+                alerts.stop()  # first, so it queues no run into a closed runner
+            runner.close()  # kills a run in progress; queued jobs end failed (cancelled)
 
     app = FastAPI(
         title="Veyltrace gateway", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
@@ -223,7 +262,7 @@ def create_app(
     @app.get(HEALTH_PATH, response_model=Health)
     def get_health() -> Health:
         receiving = live is not None and live.receiving(resolved.live.receiving_s)
-        return health_now(health, probe.reachable() if probe is not None else None, receiving)
+        return health_now(health, probe.reachable() if probe is not None else None, receiving, resolved)
 
     app.include_router(case_router(resolved, root), prefix=API_PREFIX, responses=ERRORS)
     app.include_router(submit_router(resolved, root, runner), prefix=API_PREFIX, responses=ERRORS)

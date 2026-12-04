@@ -116,3 +116,8 @@ def test_otlp_json_to_snapshot_and_queued_live_runs(tmp_path: Path, monkeypatch:
             assert job.state == "failed" and "adapter" in (job.error or ""), job.error
         elif job.ai_mode == "off":
             assert job.state == "done", job.error
+            # The live profile reaches the run and is locked with it (ADR 20261204-ak-live-profile).
+            (lock,) = (tmp_path / "runs").glob(f"live/*/{rid}/config.lock.json")
+            sections = json.loads(lock.read_bytes())["sections"]
+            assert sections["core"]["profile"] == "live"
+            assert sections["anomara"]["grid"]["min_metric_step_s"] == 1

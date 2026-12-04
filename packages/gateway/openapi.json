@@ -1640,7 +1640,7 @@
       },
       "Health": {
         "additionalProperties": false,
-        "description": "`GET /api/v1/health` (06 §3.2). `degraded` when the LLM runtime is unreachable: AI-off runs\nand replays still work, AI-on (`record`) runs would not.",
+        "description": "`GET /api/v1/health` (06 §3.2). `degraded` when the LLM runtime is unreachable and the\nconfigured defaults need it (`jobs.default_ai_mode` is `record`, or live is on with `record`\nin `live.ai_modes`): AI-off runs and replays still work, AI-on (`record`) runs would not. With\nAI off or replay an unreachable runtime leaves `status` `ok`. `reason`: one plain sentence for\npeople while the runtime is unreachable, whether or not that degrades `status`; null otherwise.",
         "properties": {
           "ai": {
             "$ref": "#/components/schemas/HealthAI"
@@ -1651,6 +1651,17 @@
           },
           "live": {
             "$ref": "#/components/schemas/HealthLive"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "status": {
             "enum": [
@@ -1669,6 +1680,7 @@
           "status",
           "version",
           "code_commit",
+          "reason",
           "ai",
           "live"
         ],

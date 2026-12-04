@@ -686,6 +686,9 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
 
 // ---------- disabled ----------
 
+/** The customer guide to live mode (docs/guide/live-setup.md, #685), where the setup details live. */
+const LIVE_GUIDE = "https://github.com/DuhItzAniket/Veyltrace/blob/main/docs/guide/live-setup.md";
+
 function LiveOff() {
   return (
     <section aria-labelledby="live-off-heading" className="card">
@@ -707,9 +710,19 @@ function LiveOff() {
         </li>
         <li>
           Point an OpenTelemetry Collector&apos;s <code>otlphttp</code> exporter, or an SDK, at{" "}
-          <code>http://127.0.0.1:4319</code>. Spans, metrics and logs are accepted as JSON or protobuf.
+          <code>http://127.0.0.1:4319</code>. Spans, metrics and logs are accepted as JSON or protobuf. A
+          Collector in a container cannot use 127.0.0.1, which is the container itself: use{" "}
+          <code>http://host.docker.internal:4319</code> on Docker Desktop, or host networking on Linux Docker
+          Engine.
         </li>
       </ol>
+      <p>
+        The{" "}
+        <a href={LIVE_GUIDE} target="_blank" rel="noreferrer">
+          live setup guide
+        </a>{" "}
+        has a Collector config to paste, the warm-up and when to click Diagnose now.
+      </p>
       <p className="muted small">
         This page then shows the buffer, the entry services&apos; rate, errors and latency, the watcher, an
         event feed and a Diagnose now button.

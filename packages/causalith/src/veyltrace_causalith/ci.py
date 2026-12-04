@@ -49,7 +49,8 @@ Floats = npt.NDArray[np.float64]
 @dataclass(frozen=True)
 class CIConfig:
     """`causalith.ci.*` plus Anomara's robust_z floor terms (03-anomara §3.2), so the scale matches,
-    and its grid bucket (03-anomara §3.1), the step of traces and logs series."""
+    its grid bucket (03-anomara §3.1), the step of traces and logs series, and its optional metric
+    step floor `grid.min_metric_step_s` (absent: 1 ns; the live profile sets it, #685)."""
 
     max_parents: int
     ridge: float
@@ -61,6 +62,7 @@ class CIConfig:
     eta: float
     epsilon: Mapping[str, Mapping[str, float]]
     bucket_ns: int
+    min_metric_step_ns: int = 1
 
     def epsilon_for(self, family: str, unit: str | None) -> float:
         """ε(family, unit) with Anomara's fallbacks: the unit, the family's `*`, then `other.*`."""
@@ -76,6 +78,7 @@ class CIConfig:
             ci = cast("Mapping[str, Any]", causalith["ci"])
             rz = cast("Mapping[str, Any]", anomara["robust_z"])
             grid = cast("Mapping[str, Any]", anomara["grid"])
+            floor_s = grid.get("min_metric_step_s")
             return cls(
                 max_parents=int(ci["max_parents"]),
                 ridge=float(ci["ridge"]),
@@ -89,9 +92,10 @@ class CIConfig:
                     str(f): {str(u): float(e) for u, e in units.items()} for f, units in rz["epsilon"].items()
                 },
                 bucket_ns=int(grid["bucket_s"]) * 1_000_000_000,
+                min_metric_step_ns=1 if floor_s is None else int(floor_s) * 1_000_000_000,
             )
         except (KeyError, TypeError, ValueError) as exc:
-            msg = f"causalith.ci / anomara.robust_z keys missing or malformed: {exc}"
+            msg = f"causalith.ci / anomara.robust_z / anomara.grid keys missing or malformed: {exc}"
             raise ConfigError(msg) from exc
 
 
@@ -189,25 +193,31 @@ def target_of(service: str, series: Mapping[str, CISeries]) -> CISeries | None:
     return None
 
 
-def effective_step(s: CISeries, bucket_ns: int) -> int:
-    """Effective step `g` (03-anomara §3.1, as `veyltrace_anomara.series.effective_step`): for
-    metrics, the median run of equal values, at least the median spacing; for traces and logs, and
-    a metric with fewer than two points, the Signalyth bucket. The run rule on a bucketed series
-    would coarsen the grid whenever buckets repeat a value (an error_rate of 0)."""
-    if s.source != "metrics" or s.t.size < 2:
+def effective_step(s: CISeries, bucket_ns: int, min_metric_step_ns: int = 1) -> int:
+    """Effective step `g` (03-anomara §3.1, as `veyltrace_anomara.series.effective_step`).
+
+    Metrics: the median run of equal values, at least the median spacing; a metric with fewer than
+    two points takes the Signalyth bucket; every metric step is at least `min_metric_step_ns`
+    (Anomara's `grid.min_metric_step_s`, #685: a microsecond step makes a grid of millions of rows).
+    Traces and logs: the Signalyth bucket, because the run rule on a bucketed series would coarsen
+    the grid whenever buckets repeat a value (an error_rate of 0)."""
+    if s.source != "metrics":
         return bucket_ns
+    if s.t.size < 2:
+        return max(bucket_ns, min_metric_step_ns)
     spacing = float(np.median(np.diff(s.t)))
     starts = np.concatenate(([0], np.flatnonzero(s.x[1:] != s.x[:-1]) + 1))
     runs = np.diff(s.t[starts])
-    return max(int(np.rint(max(float(np.median(runs)), spacing) if runs.size else spacing)), 1)
+    step = max(float(np.median(runs)), spacing) if runs.size else spacing
+    return max(int(np.rint(step)), min_metric_step_ns, 1)
 
 
 def grid_matrix(
-    columns: Sequence[CISeries], span: tuple[int, int], bucket_ns: int
+    columns: Sequence[CISeries], span: tuple[int, int], bucket_ns: int, min_metric_step_ns: int = 1
 ) -> tuple[npt.NDArray[np.int64], Floats, int]:
     """Bucket starts, a (buckets × columns) matrix (last value per bucket, rows all observed) and
     the grid step, the largest effective step of the columns."""
-    step = max(effective_step(s, bucket_ns) for s in columns)
+    step = max(effective_step(s, bucket_ns, min_metric_step_ns) for s in columns)
     first = -(-span[0] // step)
     count = max(-(-span[1] // step) - first, 0)
     matrix = np.full((count, len(columns)), np.nan)
@@ -312,7 +322,9 @@ def intervention_test(
     if not parents:
         return _untestable(candidate, target.series_id, (), "no_parents")
     baseline, incident = alert.windows.baseline, alert.windows.incident
-    starts, matrix, step = grid_matrix([target, *parents], (baseline[0], incident[1]), config.bucket_ns)
+    starts, matrix, step = grid_matrix(
+        [target, *parents], (baseline[0], incident[1]), config.bucket_ns, config.min_metric_step_ns
+    )
     base = (starts >= baseline[0]) & (starts < baseline[1])
     inc = (starts >= incident[0]) & (starts < incident[1])
     n_b, n_i = int(base.sum()), int(inc.sum())

@@ -5,9 +5,9 @@ finished record run's cassette is 409. "Finished" means the run has its receipt 
 # No `from __future__ import annotations`: FastAPI reads the route annotations at creation.
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Final, cast
+from typing import Final
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -20,15 +20,13 @@ from veyltrace_core.pipeline import CASSETTE_DIR, is_finished, run_dir_for
 from veyltrace_gateway.api_models import ReplayReport, RunRequest, RunStatus
 from veyltrace_gateway.cases import check_dataset
 from veyltrace_gateway.errors import ApiError
-from veyltrace_gateway.jobs import Job, JobRunner, ReplayJob
+from veyltrace_gateway.jobs import REPLAY_COMMAND, Job, JobRunner, ReplayJob
 from veyltrace_gateway.runs import finished_run, finished_status, job_status
 from veyltrace_gateway.settings import GatewaySettings
 
-__all__ = ["submit_router"]
+__all__ = ["REPLAY_COMMAND", "submit_router"]
 
 _FINAL: Final = frozenset({"done", "failed"})
-#: The replay entry point Causivra registers (`veyltrace.commands:replay`, as core's CLI uses).
-REPLAY_COMMAND: Final = "replay"
 #: Both answers of `POST /runs` carry a `run_status`, so OpenAPI (and the generated `paths` map)
 #: types the 200 like the 202 (C-17).
 _RUN_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
@@ -83,10 +81,9 @@ def submit_router(settings: GatewaySettings, runs_root: Path, runner: JobRunner)
         found = finished_run(runs_root, run_id)  # a replay needs the receipt it replays
         if found is None:
             raise ApiError(404, "run_not_found", f"no finished run {run_id!r}")
-        if REPLAY_COMMAND not in plugins.names(plugins.COMMANDS):
+        if REPLAY_COMMAND not in plugins.names(plugins.COMMANDS):  # the worker loads it by name
             raise ApiError(503, "replay_unavailable", "Causivra's replay command is not installed yet")
-        command = cast(Callable[[list[str]], int], plugins.load_one(plugins.COMMANDS, REPLAY_COMMAND))
-        return _report(runner.submit_replay(run_id, found / "receipt.json", command))
+        return _report(runner.submit_replay(run_id, found / "receipt.json", REPLAY_COMMAND))
 
     @router.get("/runs/{run_id}/replay", response_model=ReplayReport)
     def get_replay(run_id: str) -> ReplayReport:

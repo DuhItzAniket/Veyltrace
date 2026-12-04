@@ -14,6 +14,10 @@ grid:
   # 02-signalyth §3.1 buckets.traces_s = buckets.logs_s = 10 s). Also the step of a metric series
   # with fewer than two points, whose step cannot be inferred from t_ns (03 §3.1).
   bucket_s: 10
+  # Two optional keys are left out here, so no benchmark run reads them and the lock is unchanged;
+  # the live profile sets them (config/profiles/live/anomara.yaml; 03-anomara §3.1 and §4, #685):
+  # min_metric_step_s, the floor of a metric's effective step in whole seconds (absent: 1 ns), and
+  # max_steps, the grid size over which a series is not scored (absent: no cap).
 
 robust_z:
   # 03-anomara §3.2: s_B = max(mad_factor * MAD, IQR / iqr_divisor, epsilon(family, unit), eta * |median|).

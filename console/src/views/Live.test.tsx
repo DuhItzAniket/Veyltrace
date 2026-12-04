@@ -129,6 +129,10 @@ describe("live view, receiver off", () => {
     renderAt("/live");
     expect(await screen.findByRole("heading", { name: "The live receiver is off" })).toBeTruthy();
     expect(screen.getByText("live.enabled: true")).toBeTruthy();
+    // #685 trial D1: 127.0.0.1 inside a container is the container; the guide has the details.
+    expect(screen.getByText("http://host.docker.internal:4319")).toBeTruthy();
+    const guide = screen.getByRole("link", { name: "live setup guide" });
+    expect(guide.getAttribute("href")).toMatch(/\/docs\/guide\/live-setup\.md$/);
     expect(screen.queryByRole("button", { name: /Diagnose now/ })).toBeNull();
     expect(await screen.findByText(/No live runs yet/)).toBeTruthy();
     expect(calls.some((c) => c.url.pathname.startsWith("/api/v1/live/"))).toBe(false);
