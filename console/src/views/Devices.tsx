@@ -53,7 +53,8 @@ function clock(seconds: number): string {
 type Stage =
   | { kind: "idle" }
   | { kind: "shown"; code: PairingCode; shownAt: number; before: ReadonlySet<string> | null }
-  | { kind: "claimed"; name: string }
+  /** `deviceId` names the claimant in the list's terms, with its id suffix when names repeat. */
+  | { kind: "claimed"; deviceId: string; name: string }
   | { kind: "expired" };
 
 function idsOf(devices: readonly DeviceInfo[]): ReadonlySet<string> {
@@ -157,7 +158,8 @@ function PairingPanel({
     const fresh =
       before === null ? pairedSince(shown.code, devices) : devices.filter((d) => !before.has(d.device_id));
     const claimant = fresh.find((d) => d.scope === shown.code.scope) ?? fresh[0];
-    if (claimant !== undefined) setStage({ kind: "claimed", name: claimant.name });
+    if (claimant !== undefined)
+      setStage({ kind: "claimed", deviceId: claimant.device_id, name: claimant.name });
     else if (remaining === 0) setStage({ kind: "expired" });
   } else if (shown !== null && remaining === 0) {
     setStage({ kind: "expired" });
@@ -268,7 +270,7 @@ function PairingPanel({
               <span className="shape" aria-hidden="true">
                 ✔
               </span>
-              <p>Paired: {stage.name}</p>
+              <p>Paired: {listedNames(devices ?? []).get(stage.deviceId) ?? stage.name}</p>
             </div>
             <div className="actions">
               <button

@@ -424,6 +424,28 @@ describe("pairing code as a secret on screen", () => {
     expect(calls.some((c) => c.url.pathname === "/api/v1/pairing")).toBe(false);
   });
 
+  it("names the claimant with its id suffix when another phone has the same name", async () => {
+    // Final review of #685: "Paired: Moto g35 5G" did not say which of two same-model phones paired,
+    // while the list showed them apart by their id.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const phone = (device_id: string) => ({
+      ...present(deviceList.items[0]),
+      device_id,
+      name: "Moto g35 5G",
+      last_seen_at: null,
+    });
+    let listed = { ...deviceList, items: [...deviceList.items, phone("b7e4af0fb7251c1c")] };
+    const calls = stubGateway({ "/devices": () => listed, "/pairing": answer(201, pairingCode()) });
+    renderAt("/devices");
+    fireEvent.click(await screen.findByRole("button", { name: "Make a pairing code" }));
+    expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
+    await nextDevicePoll(calls);
+    listed = { ...listed, items: [...listed.items, phone("c1d2e3f405162738")] };
+    await untilText("Paired: Moto g35 5G · c1d2");
+    expectNoCode();
+    expect(screen.queryByText("Paired: Moto g35 5G")).toBeNull();
+  });
+
   it("drops the code once a new device shows up in the list, names it, and pairs another on request", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const kitchen = {
@@ -902,11 +924,14 @@ describe("device names (lead decision for #685)", () => {
     });
     renderAt("/connection");
     expect(screen.getByLabelText<HTMLInputElement>("This device's name").value).toBe("Moto g35 5G");
+    // As long as the gateway keeps a name (devices.clean_name, 64 characters), no longer.
+    expect(screen.getByLabelText<HTMLInputElement>("This device's name").maxLength).toBe(64);
     await pairByHand(LAN);
     const confirm = within(await screen.findByRole("group", { name: `Certificate of ${LAN}` }));
     // One name field on screen: the certificate step's.
     expect(screen.getAllByLabelText("This device's name")).toHaveLength(1);
     expect(confirm.getByLabelText<HTMLInputElement>("This device's name").value).toBe("Moto g35 5G");
+    expect(confirm.getByLabelText<HTMLInputElement>("This device's name").maxLength).toBe(64);
     fireEvent.click(confirm.getByRole("button", { name: "It matches, pair" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
     expect(claimedName(calls)).toBe("Moto g35 5G");

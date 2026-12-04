@@ -90,7 +90,7 @@ export interface PhoneLink {
 }
 
 /** As many characters as the gateway keeps of a device name (devices.clean_name). */
-const DEVICE_NAME_MAX = 64;
+export const DEVICE_NAME_MAX = 64;
 
 /** The link's model name: a string, trimmed and at most DEVICE_NAME_MAX characters, else none. */
 function linkDevice(raw: unknown): string | undefined {

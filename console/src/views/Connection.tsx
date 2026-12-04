@@ -22,6 +22,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 import type { Health } from "../../../contracts/generated/ts/api";
 import {
   ApiError,
+  DEVICE_NAME_MAX,
   GatewayUnreachable,
   LinkError,
   type PhoneLink,
@@ -228,7 +229,7 @@ function DeviceNameField({
         id={id}
         type="text"
         autoComplete="off"
-        maxLength={200}
+        maxLength={DEVICE_NAME_MAX}
         value={value}
         aria-describedby={`${id}-help`}
         onChange={(e) => {
