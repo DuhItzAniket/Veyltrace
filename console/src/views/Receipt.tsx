@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ReplayHash, ReplayReport, RunManifest, RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, api } from "../api";
+import { useGatewayAway } from "./away";
 import { Chip, Failure, HashText, RefreshFailure, type Tone, refreshError, shownError } from "./ui";
 
 const REPLAY_POLL_MS = 2000; // replay status refresh while queued or running (as run status, 06 §5.1)
@@ -145,6 +146,8 @@ function ChainStatus({ runId, aiMode }: { runId: string; aiMode: RunStatus["ai_m
 
 /** A value still loading: a grey bar the width of a short hash, never "none" before the answer. */
 function Pending({ label }: { label: string }) {
+  const away = useGatewayAway();
+  if (away) return <span className="muted">waiting for the server</span>;
   return (
     <span className="skeleton-inline">
       <span className="visually-hidden">{label}…</span>
@@ -166,6 +169,11 @@ export function ReceiptPanel(props: {
     queryFn: () => api.receipt(runId),
     staleTime: Infinity,
   });
+  // Asked on every run page, so a replay that another client or an earlier visit started since the
+  // gateway's start shows here. The API has no way to know beforehand: replays live in the gateway's
+  // memory, and neither the run status nor the receipt says whether one was requested. So a run that
+  // was never replayed answers 404 `replay_not_found`, which is "no replay yet" here (`none`), and the
+  // browser logs that 404 in its console by itself; no script can hide it (v1.0 W-19).
   const replay = useQuery({
     queryKey: ["replay", runId],
     queryFn: () => api.replay(runId),

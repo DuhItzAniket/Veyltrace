@@ -6,16 +6,29 @@
 // online ('online'), the window gets the focus ('focus') or the app returns to the foreground
 // ('visibilitychange'). It asks through the header chip's own health query, so the chip and the
 // banner always agree. When the gateway answers, every query that failed or went stale meanwhile
-// loads again.
+// loads again. A part that has no data yet says it waits for the server meanwhile (away.ts). Each
+// try shows "Checking…" for at least a second, then the time of the last try that found no server,
+// so a Retry press never looks ignored (v1.0.1 final review: "Checking…" lasted about 100 ms).
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { GatewayUnreachable, api, isUnreachable } from "../api";
+import { setGatewayAway } from "./away";
 import { errorDetail } from "./ui";
 
 const PROBE_FIRST_MS = 2_000; // a priori: the first new try soon after a failure
 const PROBE_MAX_MS = 30_000; // a priori: then at most twice a minute while the gateway is away
+const CHECKING_MIN_MS = 1_000; // a priori: long enough to read; a refused connection fails in ms
+
+/** "14:32:05": the clock time of the last try, with seconds so two tries a minute apart differ. */
+export function tryTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
 
 /** When the newest data on screen arrived (ms since the epoch), or null when nothing has loaded. */
 export function lastDataAt(client: QueryClient): number | null {
@@ -47,6 +60,8 @@ export function OfflineBanner() {
   const client = useQueryClient();
   const [error, setError] = useState<Error | null>(null);
   const [checking, setChecking] = useState(false);
+  // When the last try found no server (ms since the epoch), while the banner is up.
+  const [failedAt, setFailedAt] = useState<number | null>(null);
   const retry = useRef<() => void>(() => undefined);
   const details = useRef<HTMLDetailsElement>(null);
 
@@ -79,6 +94,7 @@ export function OfflineBanner() {
     let probing = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let wait = PROBE_FIRST_MS;
+    let tries = 0; // so only the newest try ends "Checking…"
 
     const schedule = () => {
       clearTimeout(timer);
@@ -90,6 +106,8 @@ export function OfflineBanner() {
       down = false;
       clearTimeout(timer);
       setError(null);
+      setFailedAt(null);
+      setGatewayAway(false);
       // Outside the cache's own notification, which reported this answer.
       setTimeout(() => {
         if (!closed()) reload(client);
@@ -97,6 +115,7 @@ export function OfflineBanner() {
     };
     const fail = (failure: Error) => {
       setError(failure);
+      setGatewayAway(true);
       if (down) return; // already asking again
       down = true;
       wait = PROBE_FIRST_MS;
@@ -112,6 +131,8 @@ export function OfflineBanner() {
       if (closed() || !down || probing) return;
       probing = true;
       setChecking(true);
+      const started = Date.now();
+      const mine = ++tries;
       try {
         // Through the header chip's health query: its answer or failure shows there too.
         await client.query({
@@ -124,11 +145,18 @@ export function OfflineBanner() {
       } catch (failure) {
         if (closed()) return;
         // Any answer, even an error, means the gateway is back: the pages say what went wrong.
-        if (isUnreachable(failure)) schedule();
-        else up();
+        if (isUnreachable(failure)) {
+          setFailedAt(Date.now());
+          schedule();
+        } else up();
       } finally {
         probing = false;
-        if (!closed()) setChecking(false);
+        const rest = CHECKING_MIN_MS - (Date.now() - started);
+        const done = () => {
+          if (!closed() && mine === tries) setChecking(false);
+        };
+        if (rest > 0) setTimeout(done, rest);
+        else done();
       }
     }
     const now = () => {
@@ -158,6 +186,7 @@ export function OfflineBanner() {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      setGatewayAway(false);
       offQueries();
       offMutations();
       window.removeEventListener("online", now);
@@ -206,7 +235,11 @@ export function OfflineBanner() {
             <div className="offline-actions">
               {/* Visual only: the live region does not repeat "Checking…" on every try. */}
               <span className="offline-checking" aria-hidden="true">
-                {checking ? "Checking…" : ""}
+                {checking
+                  ? "Checking…"
+                  : failedAt === null
+                    ? ""
+                    : `Still can't reach it (${tryTime(failedAt)})`}
               </span>
               <button
                 type="button"

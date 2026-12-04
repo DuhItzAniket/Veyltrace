@@ -14,6 +14,7 @@ import { Failure } from "./ui";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 /** The banner's sentence, or null while it is closed. */
@@ -57,17 +58,61 @@ describe("offline banner", () => {
     await waitFor(() => {
       expect(calls.filter((c) => c.url.pathname === "/api/v1/cases").length).toBeGreaterThan(before);
     });
-    expect(await screen.findByText("Gateway ok")).toBeTruthy();
+    // The fixture gateway never checked its model, so the chip says it is checking, not unreachable.
+    expect(await screen.findByText("Checking AI model…")).toBeTruthy();
   });
 
-  it("has no old data to offer when nothing loaded yet, and shows the page loading", async () => {
+  it("has no old data to offer when nothing loaded yet, and says the page waits for the server", async () => {
+    // Not an endless loading skeleton: nothing is loading while no server answers.
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
     renderAt("/");
     await waitFor(() => {
       expect(bannerText()).toBe("Can't reach your Veyltrace server. Retrying…");
     });
-    expect(screen.getByText("Loading datasets…")).toBeTruthy();
+    expect(
+      screen.getByText("Waiting for your Veyltrace server: this part loads when it answers."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Loading datasets…")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says so on a run page with no saved data, then loads it when the server answers", async () => {
+    const { away } = stubGatewayAway();
+    away.down = true;
+    renderAt(`/runs/${CONFIRMED}`);
+    await waitFor(() => {
+      expect(bannerText()).not.toBeNull();
+    });
+    expect(
+      screen.getAllByText("Waiting for your Veyltrace server: this part loads when it answers.").length,
+    ).toBeGreaterThan(0);
+    away.down = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Verdict" })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByText(/^Waiting for your Veyltrace server/)).toBeNull();
+    });
+  });
+
+  it("keeps Checking… up for a second on Retry, then says when it last tried", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    renderAt("/live");
+    await waitFor(() => {
+      expect(bannerText()).not.toBeNull();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    const checking = () => document.querySelector(".offline-checking")?.textContent ?? "";
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(checking()).toBe("Checking…");
+    });
+    // The refused request fails at once; the word stays long enough to read.
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(checking()).toBe("Checking…");
+    await act(() => vi.advanceTimersByTimeAsync(700));
+    expect(checking()).toMatch(/^Still can't reach it \(.+\)$/);
+    vi.useRealTimers();
   });
 
   it("keeps the browser's words and any CORS hint out of the sentence, under Details", async () => {

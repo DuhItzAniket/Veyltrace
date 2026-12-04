@@ -98,7 +98,7 @@ describe("case list", () => {
   it("defaults the AI mode of a new run to the gateway's default from /health", async () => {
     stubGateway({ "/health": { ...health, ai: { ...health.ai, default_mode: "record" } } });
     renderAt("/");
-    await screen.findByText("Gateway ok");
+    await screen.findByText("Checking AI model…"); // /health answered
     const row = within((await screen.findByText("067c1ba0c360")).closest("tr") as HTMLElement);
     expect(row.getByLabelText<HTMLSelectElement>("AI mode for 067c1ba0c360").value).toBe("record");
   });

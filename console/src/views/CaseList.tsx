@@ -12,6 +12,7 @@ import type { CaseSummary, RunRequest, RunStatus } from "../../../contracts/gene
 import { api } from "../api";
 import { loadDataset, saveDataset } from "../prefs";
 import { SourceChips } from "./Provenance";
+import { useGatewayAway } from "./away";
 import {
   AiModeChip,
   Chip,
@@ -20,6 +21,7 @@ import {
   RefreshFailure,
   RunStateChip,
   StatusChip,
+  WaitingForServer,
   refreshError,
   shownError,
 } from "./ui";
@@ -174,6 +176,8 @@ function CaseRow(props: {
 
 /** The case table's shape while the datasets or the cases load; never an empty or failed list. */
 function CasesSkeleton({ label }: { label: string }) {
+  const away = useGatewayAway();
+  if (away) return <WaitingForServer />;
   return (
     <div className="table-wrap skeleton-table">
       <p className="visually-hidden">{label}</p>

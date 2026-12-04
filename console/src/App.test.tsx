@@ -52,15 +52,15 @@ describe("app shell", () => {
   it("shows gateway health with its version, commit, AI default and live state", async () => {
     stubGateway();
     renderAt("/");
-    expect(await screen.findByText("Gateway ok")).toBeTruthy();
+    // The fixture gateway never checked its model (`reachable` null): the chip waits for that check.
+    expect(await screen.findByText("Checking AI model…")).toBeTruthy();
     const panel = within(present(screen.getByRole("heading", { name: "Gateway health" }).parentElement));
     const item = (title: string) => panel.getByRole("heading", { name: title }).closest("li")?.textContent;
     expect(item("Gateway")).toContain(
       `Connected to ${resolvedOrigin()}: Veyltrace 1.0.0, build b3a368559dc2.`,
     );
-    expect(item("AI model")).toContain("not checked");
     expect(item("AI model")).toContain(
-      "The gateway has not checked ollama qwen3.5:9b. New runs use AI off by default, so they do not need it.",
+      "The gateway is checking whether ollama qwen3.5:9b answers. New runs use AI off by default, so they do not need it.",
     );
     expect(item("Live telemetry")).toContain("This gateway does not receive OpenTelemetry data.");
     expect(panel.getByRole("link", { name: "Live" }).getAttribute("href")).toBe("/live");

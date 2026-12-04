@@ -7,9 +7,12 @@
 // model offline" when the gateway says `degraded`, and a neutral "AI model offline (optional)" when
 // it says `ok`, not an amber warning that every new user learns to ignore; the panel shows the
 // gateway's `reason`. A gateway older than v1.0.1 sends no `reason` and degrades whenever the model
-// does not answer: there only a default AI mode of record makes the model needed.
+// does not answer: there only a default AI mode of record makes the model needed. Right after the
+// gateway starts its first model check has not ended (`ai.reachable` null): the chip then says it is
+// checking and asks again soon, instead of a green "Gateway ok" that turns into "AI model offline"
+// half a minute later with nothing changed (v1.0.1 final review).
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
@@ -17,6 +20,11 @@ import { api, gatewayOrigin, isUnreachable, pageHasNoGateway, resolvedOrigin } f
 import { Chip, Skeleton, type Tone } from "./ui";
 
 const HEALTH_POLL_MS = 30_000; // a priori: notices a stopped gateway within half a minute when idle
+// While `ai.reachable` is null: ask again this soon (a priori: the gateway's first probe ends within
+// api.health_probe_timeout_s, 2 s, per request leg), this many times; after that null means the
+// gateway does not check the model (api.health_probe off, fixture mode) and the chip stops waiting.
+const AI_CHECK_MS = 2_000;
+const AI_CHECK_TRIES = 5;
 
 /** The gateway's sentence on a model that does not answer; undefined from a gateway before v1.0.1. */
 function gatewayReason(h: Health): string | null | undefined {
@@ -52,7 +60,12 @@ export interface ChipState {
  * The header chip for a /health answer (or its failure). `unset`: the phone app's first start, with
  * no gateway saved yet, which is not a failure.
  */
-export function healthChip(h: Health | undefined, error: Error | null, unset: boolean): ChipState {
+export function healthChip(
+  h: Health | undefined,
+  error: Error | null,
+  unset: boolean,
+  aiChecking = false,
+): ChipState {
   if (unset) return { tone: "neutral", shape: "○", label: "No gateway set", word: "not set up" };
   if (error !== null) {
     return isUnreachable(error)
@@ -60,6 +73,10 @@ export function healthChip(h: Health | undefined, error: Error | null, unset: bo
       : { tone: "bad", shape: "✖", label: "Gateway error", word: "error" };
   }
   if (h === undefined) return { tone: "neutral", shape: "○", label: "Checking gateway…", word: "checking" };
+  // `aiChecking`: the gateway's first model check may still be running; its answer decides the chip.
+  if (aiChecking && h.ai.reachable === null && h.status === "ok") {
+    return { tone: "neutral", shape: "○", label: "Checking AI model…", word: "ok, checking the AI model" };
+  }
   if (h.ai.reachable === false) {
     if (aiNeeded(h)) return { tone: "warn", shape: "▲", label: "AI model offline", word: "AI model offline" };
     return {
@@ -175,7 +192,7 @@ function gatewayItem(h: Health | undefined, error: Error | null, unset: boolean,
   };
 }
 
-function aiItem(h: Health): Item {
+function aiItem(h: Health, checking: boolean): Item {
   const model = `${h.ai.provider} ${h.ai.model}`;
   const runtime = RUNTIME[h.ai.provider] ?? h.ai.provider;
   const mode = defaultModeText(h);
@@ -186,6 +203,15 @@ function aiItem(h: Health): Item {
       shape: "●",
       word: "reachable",
       text: `${model} answers. ${mode}`,
+    };
+  }
+  if (h.ai.reachable === null && checking) {
+    return {
+      title: "AI model",
+      tone: "neutral",
+      shape: "○",
+      word: "checking",
+      text: `The gateway is checking whether ${model} answers. ${mode}`,
     };
   }
   if (h.ai.reachable === null) {
@@ -258,11 +284,25 @@ function liveItem(h: Health): Item {
 
 /** Gateway health from GET /health (06 §3.2): status as word and shape, the details in plain words. */
 export function HealthChip() {
+  // Answers in a row with `ai.reachable` null; a failed check starts the count again, so a gateway
+  // that comes back (a restart) gets the quick re-checks too.
+  const [nullAnswers, setNullAnswers] = useState(0);
+  const aiChecking = nullAnswers < AI_CHECK_TRIES;
   const health = useQuery({
     queryKey: ["health"],
-    queryFn: () => api.health(),
+    queryFn: async () => {
+      try {
+        const h = await api.health();
+        setNullAnswers((n) => (h.ai.reachable === null ? n + 1 : 0));
+        return h;
+      } catch (e) {
+        setNullAnswers(0);
+        throw e;
+      }
+    },
     staleTime: HEALTH_POLL_MS,
-    refetchInterval: HEALTH_POLL_MS,
+    refetchInterval: (query) =>
+      query.state.data?.ai.reachable === null && aiChecking ? AI_CHECK_MS : HEALTH_POLL_MS,
   });
   const box = useRef<HTMLDetailsElement>(null);
   const location = useLocation();
@@ -291,11 +331,11 @@ export function HealthChip() {
   const h = health.data;
   // The phone app's first start: nothing is set up yet, which is not a failure (no red ✖).
   const unset = gatewayOrigin() === "" && pageHasNoGateway();
-  const chip = healthChip(h, health.error, unset);
+  const chip = healthChip(h, health.error, unset, aiChecking);
   const address = resolvedOrigin() === "" ? "this page's origin" : resolvedOrigin();
   // A failed check hides the rest: the AI and live parts would be the last answer's, not now's.
   const items = [gatewayItem(h, health.error, unset, address)];
-  if (h !== undefined && health.error === null && !unset) items.push(aiItem(h), liveItem(h));
+  if (h !== undefined && health.error === null && !unset) items.push(aiItem(h, aiChecking), liveItem(h));
   return (
     <details className="health" ref={box}>
       <summary aria-label={`Gateway health: ${chip.word}`}>

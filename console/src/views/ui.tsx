@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { RunStatus, Verdict } from "../../../contracts/generated/ts/api";
 import { ApiError, GatewayUnreachable, isUnreachable } from "../api";
+import { useGatewayAway } from "./away";
 
 /** The technical side of an error, for the Details disclosure: never the first thing a person reads. */
 export function errorDetail(error: Error): string {
@@ -88,12 +89,27 @@ export function RefreshFailure({ error }: { error: Error }) {
   );
 }
 
+/** In place of a loading skeleton while the gateway is away: the part has no data and waits. */
+export function WaitingForServer({ className }: { className?: string | undefined }) {
+  return (
+    <p className={["skeleton-waiting", "muted", className ?? ""].filter((c) => c !== "").join(" ")}>
+      Waiting for your Veyltrace server: this part loads when it answers.
+    </p>
+  );
+}
+
 /**
  * Grey bars where content is still loading, so a slow answer never reads as a missing or failed
  * one. Screen readers get `label`; the bars are decoration. `block` is one tall bar (a chart).
+ * While the gateway is away (the offline banner is up) nothing is loading: the part has no data and
+ * gets it when the server answers, so it says that instead.
  */
 export function Skeleton(props: { label: string; lines?: number; block?: boolean; className?: string }) {
   const { label, lines = 3, block = false, className } = props;
+  const away = useGatewayAway();
+  // A skeleton with no label stands beside one that has it (a row of tiles): one sentence is enough.
+  if (away && label === "") return null;
+  if (away) return <WaitingForServer className={className} />;
   const classes = ["skeleton", block ? "skeleton-block" : "", className ?? ""].filter((c) => c !== "");
   return (
     <div className={classes.join(" ")}>

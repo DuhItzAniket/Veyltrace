@@ -1,7 +1,7 @@
 // Gateway health chip and panel (docs/06 §5.2): the optional AI model being offline is neutral, not
 // "Gateway degraded"; the panel says what each part means and what to do, in plain words. Whether the
 // model is needed is the gateway's call (06 §3.2): `degraded` exactly then, with a `reason`.
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Health } from "../../../contracts/generated/ts/api";
@@ -12,6 +12,7 @@ import { healthChip, healthNote } from "./Health";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const ok = health as Health;
@@ -58,6 +59,10 @@ describe("health chip", () => {
     const label = (h: Health | undefined, error: Error | null = null, unset = false) =>
       healthChip(h, error, unset);
     expect(label(ok)).toMatchObject({ tone: "ok", label: "Gateway ok" });
+    expect(healthChip(ok, null, false, true)).toMatchObject({ tone: "neutral", label: "Checking AI model…" });
+    expect(healthChip(aiOffline("off"), null, false, true)).toMatchObject({
+      label: "AI model offline (optional)",
+    });
     // The gateway stays ok while nothing it is set to do needs the model: neutral, not amber.
     expect(label(aiOffline("off"))).toMatchObject({ tone: "neutral", label: "AI model offline (optional)" });
     expect(label(aiOffline("replay"))).toMatchObject({
@@ -161,6 +166,39 @@ describe("health chip", () => {
     expect(within(panel).getByRole("link", { name: "Connection" }).getAttribute("href")).toBe("/connection");
   });
 
+  it("says it is checking the AI model while the gateway's first check runs, with no ok-then-offline flip", async () => {
+    // Right after a gateway starts, its first model check has not ended (`reachable` null). The chip
+    // used to show a green "Gateway ok" and turn into "AI model offline" half a minute later.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answers = 0;
+    const calls = stubGateway({
+      "/health": () => {
+        answers += 1;
+        return answers < 3 ? ok : aiOffline("off");
+      },
+    });
+    renderAt("/connection");
+    expect(await screen.findByText("Checking AI model…")).toBeTruthy();
+    expect(screen.queryByText("Gateway ok")).toBeNull();
+    expect(await item("AI model")).toContain("The gateway is checking whether ollama qwen3.5:9b answers.");
+    // It asks again within seconds, not at the 30 s poll.
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(await screen.findByText("AI model offline (optional)")).toBeTruthy();
+    expect(screen.queryByText("Gateway ok")).toBeNull();
+    expect(calls.filter((c) => c.url.pathname === "/api/v1/health").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("stops waiting after a few answers from a gateway that does not check the model", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    stubGateway(); // `reachable` null in every answer (api.health_probe off, fixture mode)
+    renderAt("/connection");
+    expect(await screen.findByText("Checking AI model…")).toBeTruthy();
+    for (let i = 0; i < 5; i += 1) await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(await screen.findByText("Gateway ok")).toBeTruthy();
+    expect(await item("AI model")).toContain("The gateway has not checked ollama qwen3.5:9b.");
+  });
+
   it("explains live telemetry that is on but waiting for data", async () => {
     stubGateway({ "/health": { ...ok, live: { enabled: true, receiving: false } } });
     renderAt("/connection");
@@ -172,7 +210,7 @@ describe("health chip", () => {
   it("closes its panel on Escape and gives the focus back to the chip", async () => {
     stubGateway();
     renderAt("/");
-    await screen.findByText("Gateway ok");
+    await screen.findByText("Checking AI model…");
     const box = present(document.querySelector<HTMLDetailsElement>("details.health"));
     box.open = true;
     fireEvent.keyDown(document, { key: "Escape" });

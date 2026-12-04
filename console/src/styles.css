@@ -826,6 +826,14 @@ details.error-details code {
   flex: 1;
   min-width: 0;
 }
+/* In place of the bars while the gateway is away: nothing is loading, the part waits for the server. */
+.skeleton-waiting {
+  margin: 0.2rem 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+}
 .skeleton.trials-line {
   max-width: 30rem;
   margin-top: 0.9rem;
