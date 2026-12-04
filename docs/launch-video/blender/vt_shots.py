@@ -457,7 +457,7 @@ def sh09(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     if not os.path.exists(campus_img):
         campus_img = os.path.join(FRAMES_DIR, "s03_f0001.png")
     mat, fac = vt_stations.screen_dissolve(
-        "screen_dissolve", campus_img, os.path.join(TEX, "console_placeholder.png"), 0.72
+        "screen_dissolve", campus_img, os.path.join(TEX, "console_placeholder.png"), 0.8
     )
     scr = bpy.data.objects["laptop_scr"]
     scr.data.materials[0] = mat

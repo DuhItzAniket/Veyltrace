@@ -436,8 +436,9 @@ def screen_material(name: str, image_path: str | None, strength: float) -> bpy.t
     nt = m.node_tree
     b = nt.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = (0.005, 0.005, 0.008, 1)
-    b.inputs["Roughness"].default_value = 0.08
-    b.inputs["Coat Weight"].default_value = 1.0
+    # matte, like an anti-glare panel: a glossy coat mirrored the studio key across the verdict
+    b.inputs["Roughness"].default_value = 0.45
+    b.inputs["Specular IOR Level"].default_value = 0.1
     b.inputs["Emission Strength"].default_value = strength
     if image_path:
         img = bpy.data.images.load(image_path, check_existing=True)
@@ -874,8 +875,9 @@ def screen_dissolve(
     nt = m.node_tree
     b = nt.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = (0.005, 0.005, 0.008, 1)
-    b.inputs["Roughness"].default_value = 0.08
-    b.inputs["Coat Weight"].default_value = 1.0
+    # matte, like an anti-glare panel: a glossy coat mirrored the studio key across the verdict
+    b.inputs["Roughness"].default_value = 0.45
+    b.inputs["Specular IOR Level"].default_value = 0.1
     b.inputs["Emission Strength"].default_value = strength
     ta = nt.nodes.new("ShaderNodeTexImage")
     ta.image = bpy.data.images.load(img_a, check_existing=True)

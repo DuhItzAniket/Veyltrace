@@ -47,20 +47,35 @@ def logo(d: ImageDraw.ImageDraw, x: float, y: float, s: float) -> None:
         d.ellipse((cx - r * k, cy - r * k, cx + r * k, cy + r * k), fill="white")
 
 
+def dashed_box(d: ImageDraw.ImageDraw, box: tuple[int, int, int, int], col: tuple[int, int, int]) -> None:
+    """The console's untestable badge has a dashed border (styles.css ``.badge.untestable``)."""
+    x0, y0, x1, y1 = box
+    for a in range(x0 + 6, x1 - 6, 10):
+        d.line((a, y0, min(a + 5, x1 - 6), y0), fill=col, width=2)
+        d.line((a, y1, min(a + 5, x1 - 6), y1), fill=col, width=2)
+    for b in range(y0 + 6, y1 - 6, 10):
+        d.line((x0, b, x0, min(b + 5, y1 - 6)), fill=col, width=2)
+        d.line((x1, b, x1, min(b + 5, y1 - 6)), fill=col, width=2)
+
+
 def chip(d: ImageDraw.ImageDraw, x: int, y: int, label: str, state: str) -> int:
+    """One trial badge as Verdict.tsx draws it: a shape (filled dot, cross, hollow dot) then the label."""
     f = font(24)
-    w = int(d.textlength(label, font=f)) + 44
-    fill, out, col = {
-        "P": (SURFACE, BORDER, TEXT),
-        "F": (BAD_WEAK, BAD, BAD),
-        "U": (SURFACE, MUTED, MUTED),
+    w = int(d.textlength(label, font=f)) + 50
+    fill, out, shape, col = {
+        "P": (SURFACE, BORDER, GREEN_STRONG, TEXT),
+        "F": (BAD_WEAK, BAD, BAD, BAD),
+        "U": (SURFACE, MUTED, MUTED, MUTED),
     }[state]
-    d.rounded_rectangle((x, y, x + w, y + 40), radius=8, fill=fill, outline=out, width=2)
-    if state == "U":  # Inter has no white-circle glyph: draw the console's hollow dot
-        d.ellipse((x + 12, y + 14, x + 24, y + 26), outline=col, width=2)
+    if state == "U":
+        d.rounded_rectangle((x, y, x + w, y + 40), radius=8, fill=fill)
+        dashed_box(d, (x, y, x + w, y + 40), out)
+        # Inter has no white-circle glyph: draw the hollow dot, small and clear of the label
+        d.ellipse((x + 13, y + 15, x + 23, y + 25), outline=shape, width=2)
     else:
-        d.text((x + 12, y + 20), {"P": "\u2022", "F": "\u00d7"}[state], font=f, fill=col, anchor="lm")
-    d.text((x + 32, y + 20), label, font=f, fill=col, anchor="lm")
+        d.rounded_rectangle((x, y, x + w, y + 40), radius=8, fill=fill, outline=out, width=2)
+        d.text((x + 12, y + 20), {"P": "\u2022", "F": "\u00d7"}[state], font=f, fill=shape, anchor="lm")
+    d.text((x + 36, y + 20), label, font=f, fill=col, anchor="lm")
     return w + 10
 
 
