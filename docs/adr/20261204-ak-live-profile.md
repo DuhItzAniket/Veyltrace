@@ -49,7 +49,7 @@ We choose **1**. New engine keys stay out of the base files, as `anomara.tsfm` d
 **Resolution** (`veyltrace_core.config.resolve_config`): the base files, then the dataset's profile, then the overrides.
 
 - `profile_for(dataset)` is `live` for the live dataset and None for every other dataset. A folder named after another dataset is not a profile.
-- **Files.** The profile is the folder `<config dir>/profiles/live/`, with one `<section>.yaml` per lock section it changes. Any other `*.yaml` there is a `ConfigError`: `gateway.yaml` never enters a run's config, and a misspelt file must not be ignored. A missing or empty folder merges nothing.
+- **Files.** The profile is the folder `<config dir>/profiles/live/`, with one `<section>.yaml` per lock section it changes. Any other entry there is a `ConfigError` that names the file expected (`causalith.yml`: rename it to `causalith.yaml`): `gateway.yaml` never enters a run's config, and a misspelt name, a `.yml` suffix or a folder must not be ignored. Hidden entries (a leading dot, such as `.DS_Store` or an editor's swap file) are skipped. A missing or empty folder merges nothing.
 - **Merge.** Mappings merge key by key. Any other value replaces the base value, in the base value's type, as an override does (a list is replaced whole). A key the base file leaves out is added.
 - **Limits.** A profile may not set environment keys (`core.paths`, `causivra.signing`, `fetch` at any depth): they would move a live run's files, not its analysis.
 - **The record.** When at least one section file was merged, the resolver sets `core.profile = "live"`. The key is reserved: `config/core.yaml` may not have it, and neither a profile file nor an override may set it.

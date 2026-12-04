@@ -104,7 +104,7 @@ find_config_dir(start=None) -> Path                  # $VEYLTRACE_CONFIG_DIR, el
   - The value keeps the base type (an int may widen to a float) and replaces the old value whole.
 - **Profiles** (ADR [live-profile](../../docs/adr/20261204-ak-live-profile.md), #685). A run of dataset `live` merges `config/profiles/live/<section>.yaml` over the base files, before the overrides. `profile_for(dataset)` names the profile; only `live` has one.
   - Mappings merge key by key. Other values replace the base value in its type, and lists are replaced whole. A key the base file leaves out is added, so live-only engine keys never enter a benchmark lock.
-  - Every `*.yaml` in the folder must be a lock section. A profile cannot set `core.paths`, `causivra.signing`, `fetch` or `core.profile`.
+  - Every entry in the folder but a hidden one must be a `<lock section>.yaml` file: a `.yml` file, another name or a folder is a ConfigError that names the file expected. A profile cannot set `core.paths`, `causivra.signing`, `fetch` or `core.profile`.
   - The lock holds the merged values and `core.profile: live`, so replay needs no profile file. `core.profile` is reserved: no base file, profile or override may set it.
   - Without a `profiles/live/` folder, live runs resolve the base files alone.
 - **`ResolvedConfig`** offers `.sections`, `.calibration`, `.environment`, `.lock_bytes()`, `.engine(name)`, `.with_overrides(...)`, `ResolvedConfig.from_lock(path)` and `.from_lock_bytes(data)`.

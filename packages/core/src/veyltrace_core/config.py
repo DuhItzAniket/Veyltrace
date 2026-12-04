@@ -581,21 +581,53 @@ def _merge_profile(base: dict[str, Any], overlay: Mapping[str, Any], where: str)
             base[key] = value
 
 
+def _stray_profile_entries(folder: Path, label: str) -> list[str]:
+    """The names in a profile folder that are not a `<lock section>.yaml` file, sorted. Hidden
+    entries (a leading dot: `.DS_Store`, an editor's swap file) are skipped; anything else, a
+    `.yml` file or a capitalised name included, must not be silently ignored."""
+    try:
+        return sorted(
+            p.name
+            for p in folder.iterdir()
+            if not p.name.startswith(".")
+            and not (p.suffix == _YAML_SUFFIX and p.stem in LOCK_SECTIONS and p.is_file())
+        )
+    except OSError as exc:
+        msg = f"cannot read {label}: {exc}"
+        raise ConfigError(msg) from exc
+
+
+def _stray_message(label: str, stray: Sequence[str]) -> str:
+    """The error for stray profile entries; it names the expected file when an entry starts with a
+    section name (`causalith.yml` -> `causalith.yaml`)."""
+    renames: list[str] = []
+    for name in stray:
+        section = name.split(".", 1)[0].lower()
+        if section in LOCK_SECTIONS and name != f"{section}{_YAML_SUFFIX}":
+            renames.append(f"{name} to {section}{_YAML_SUFFIX}")
+    verb = "is not a config section file" if len(stray) == 1 else "are not config section files"
+    rename = f"; rename {', '.join(renames)}" if renames else ""
+    return (
+        f"{label}: {', '.join(stray)} {verb}: a profile holds only <section>{_YAML_SUFFIX} files "
+        f"({', '.join(LOCK_SECTIONS)}){rename}"
+    )
+
+
 def _apply_profile(tree: dict[str, Any], directory: Path, profile: str) -> None:
     """Merge `<directory>/profiles/<profile>/<section>.yaml` over `tree` in place and record the
     profile as `core.profile` when it has at least one section file. No folder: nothing to merge.
 
-    Every `*.yaml` in the folder must be named after a lock section: a misspelt file must not be
-    ignored, and gateway.yaml never enters a run's config.
+    Every entry in the folder but a hidden one must be a `<section>.yaml` file named after a lock
+    section: a misspelt or `.yml` file must not be ignored, and gateway.yaml never enters a run's
+    config.
     """
     folder = directory / PROFILES_DIRNAME / profile
     if not folder.is_dir():
         return
     label = f"{CONFIG_DIRNAME}/{PROFILES_DIRNAME}/{profile}"
-    stray = sorted(p.name for p in folder.glob(f"*{_YAML_SUFFIX}") if p.stem not in LOCK_SECTIONS)
+    stray = _stray_profile_entries(folder, label)
     if stray:
-        msg = f"{label}: {', '.join(stray)} is not a config section file ({', '.join(LOCK_SECTIONS)})"
-        raise ConfigError(msg)
+        raise ConfigError(_stray_message(label, stray))
     applied = False
     for section in LOCK_SECTIONS:
         if not (folder / f"{section}{_YAML_SUFFIX}").is_file():

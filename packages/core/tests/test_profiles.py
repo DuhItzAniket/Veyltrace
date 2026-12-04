@@ -10,6 +10,7 @@ replay needs no profile file.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
@@ -208,6 +209,47 @@ def test_bad_profile_files_are_config_errors(cfg_dir: Path, section: str, text: 
 def test_a_profile_file_that_is_not_a_section_is_an_error(cfg_dir: Path, name: str) -> None:
     write_profile(cfg_dir, name, "x: 1\n")
     with pytest.raises(ConfigError, match=rf"profiles/live: {name}\.yaml is not a config section file"):
+        resolve(cfg_dir, dataset=LIVE_DATASET)
+
+
+@pytest.mark.parametrize(
+    ("name", "rename"),
+    [
+        ("causalith.yml", "causalith.yaml"),  # the guide's own Collector file ends in .yml
+        ("anomara.yml", "anomara.yaml"),
+        ("Anomara.yaml", "anomara.yaml"),  # refused on case-insensitive file systems too
+        ("anomara.yaml.txt", "anomara.yaml"),  # an editor's extra suffix, hidden by Windows Explorer
+        ("notes.txt", None),
+    ],
+)
+def test_a_profile_entry_with_another_name_is_refused_with_the_expected_file(
+    cfg_dir: Path, name: str, rename: str | None
+) -> None:
+    """#685 review: a `.yml` profile file used to be skipped without a word, so its entry hint or a
+    misspelt key never applied. Every entry but a hidden one must be a `<section>.yaml` file."""
+    folder = cfg_dir / PROFILES_DIRNAME / LIVE_PROFILE
+    folder.mkdir(parents=True)
+    (folder / name).write_text("entry:\n  hints:\n    other: [api]\n", encoding="utf-8", newline="\n")
+    with pytest.raises(
+        ConfigError, match=rf"profiles/live: {re.escape(name)} is not a config section file"
+    ) as err:
+        resolve(cfg_dir, dataset=LIVE_DATASET)
+    hint = f"rename {name} to {rename}"
+    assert (hint in str(err.value)) if rename is not None else ("rename" not in str(err.value))
+    resolve(cfg_dir, dataset="synth")  # other datasets never read the profile
+
+
+def test_hidden_profile_entries_are_skipped_and_folders_refused(cfg_dir: Path) -> None:
+    """A hidden file (Finder's .DS_Store, an editor's swap file) is not a profile entry; a folder is
+    one, and it is not a section file."""
+    path = write_profile(cfg_dir, "anomara", "nsigma:\n  threshold: 9.0\n")
+    expected = resolve(cfg_dir, dataset=LIVE_DATASET).lock_bytes()
+    (path.parent / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+    (path.parent / ".anomara.yaml.swp").write_bytes(b"b0VIM 9.1")
+    assert resolve(cfg_dir, dataset=LIVE_DATASET).lock_bytes() == expected
+    (path.parent / "old").mkdir()
+    (path.parent / "causync.yml").write_text("x: 1\n", encoding="utf-8", newline="\n")
+    with pytest.raises(ConfigError, match=r"profiles/live: causync\.yml, old are not config section files"):
         resolve(cfg_dir, dataset=LIVE_DATASET)
 
 
