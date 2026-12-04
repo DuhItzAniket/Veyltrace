@@ -11,9 +11,15 @@
 //
 // Needs ANDROID_HOME, NDK_HOME and JAVA_HOME (JDK 17 or 21) in the environment; the README lists
 // the versions used. Prints the APK paths at the end.
+//
+// Release signing (README, "Signing"): Gradle (gen/android/app/build.gradle.kts) reads the upload
+// keystore from VEYLTRACE_ANDROID_KEYSTORE, VEYLTRACE_ANDROID_KEYSTORE_PASSWORD,
+// VEYLTRACE_ANDROID_KEY_ALIAS and optional VEYLTRACE_ANDROID_KEY_PASSWORD, else from
+// gen/android/keystore.properties. This script passes its environment on unchanged and says
+// whether each APK is signed; it never prints a path, alias or password from either source.
 
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,6 +56,49 @@ export function gradleArgs(targets, release) {
     `-PtargetList=${targets.join(",")}`,
     ...skip,
   ];
+}
+
+/** The signing settings, each from the environment first, then from keystore.properties. */
+const SIGNING = [
+  { env: "VEYLTRACE_ANDROID_KEYSTORE", property: "storeFile" },
+  { env: "VEYLTRACE_ANDROID_KEYSTORE_PASSWORD", property: "storePassword" },
+  { env: "VEYLTRACE_ANDROID_KEY_ALIAS", property: "keyAlias" },
+];
+
+/** The keys of a Java .properties text that have a value (`key=value` or `key: value` lines). */
+export function propertyKeys(text) {
+  const keys = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*([^#!\s=:][^=:\s]*)\s*[=:]\s*(\S.*)?$/.exec(line);
+    if (m !== null && m[2] !== undefined) keys.add(m[1]);
+  }
+  return keys;
+}
+
+/**
+ * Where the release build's signing comes from, as Gradle decides it: "environment",
+ * "keystore.properties", "environment and keystore.properties", "partial" (Gradle stops and names
+ * what is missing) or "none" (unsigned). Looks only at which settings are present, never at values.
+ */
+export function signingSource(env, propertiesText) {
+  const fromFile = propertyKeys(propertiesText ?? "");
+  const sources = SIGNING.map(({ env: name, property }) => {
+    if ((env[name] ?? "") !== "") return "environment";
+    return fromFile.has(property) ? "keystore.properties" : null;
+  });
+  const found = sources.filter((s) => s !== null);
+  if (found.length === 0) return "none";
+  if (found.length < SIGNING.length) return "partial";
+  const distinct = [...new Set(found)].sort();
+  return distinct.length === 1 ? distinct[0] : "environment and keystore.properties";
+}
+
+/** How an APK from Gradle is signed, from its name (AGP marks an unsigned release "-unsigned"). */
+export function apkSigning(path) {
+  const name = path.replace(/^.*[\\/]/, "");
+  if (name.endsWith("-unsigned.apk")) return "unsigned: it does not install";
+  if (/-debug\.apk$/.test(name)) return "signed with the debug key";
+  return "signed with the release key";
 }
 
 export function parseArgs(argv) {
@@ -97,6 +146,15 @@ async function main(argv) {
       process.exit(2);
     }
   }
+  if (release) {
+    const props = join(ANDROID, "keystore.properties");
+    const source = signingSource(process.env, existsSync(props) ? readFileSync(props, "utf8") : "");
+    const say = {
+      none: 'no upload keystore is set, so the release APK will be unsigned (README, "Signing").',
+      partial: "the upload keystore is only partly set; Gradle will stop and name what is missing.",
+    };
+    console.log(`android build: ${say[source] ?? `signing the release APK with the upload keystore from ${source}.`}`);
+  }
   const cli = ["tauri", "android", "build", "--apk", "--target", ...targets];
   if (!release) cli.push("--debug");
   const first = await run("pnpm", cli, APP);
@@ -122,7 +180,8 @@ async function main(argv) {
   }
   const out = apks(join(ANDROID, "app", "build", "outputs", "apk"));
   console.log(`\nandroid build: ${out.length} APK(s)`);
-  for (const path of out) console.log(`  ${path} (${(statSync(path).size / 1048576).toFixed(1)} MiB)`);
+  for (const path of out)
+    console.log(`  ${path} (${(statSync(path).size / 1048576).toFixed(1)} MiB, ${apkSigning(path)})`);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
