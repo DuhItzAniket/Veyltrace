@@ -10,6 +10,8 @@ Annapurna left the project on 4 Dec 2026. From that day every Observe item belon
 
 ### What the Observe lane built
 
+These pieces were built in the Observe lane. Part of the engine code was written by the lead while covering the lane (for example #85, #165, #181 and #184); `git log` gives the authorship of each file.
+
 | Piece | Where | Tasks |
 |---|---|---|
 | Infralume (ingest, leakage scrubbing, cache) | `packages/infralume` | O-01, O-09 |
@@ -23,7 +25,7 @@ Annapurna left the project on 4 Dec 2026. From that day every Observe item belon
 | Performance script and the committed runs | `scripts/observe/perf_check.py`, `bench/results/perf-o11/` | O-11 |
 | Engine specs 01–05 and the paper's Observe sections (§3.1, §5.4, §5.5) | `docs/engines/0[1-5]-*.md`, `paper/sections/observe-*` | O-12 |
 
-Cut and recorded: the Anomara TSFM plugin (O-10) and the FSE'26 adapter ([ADR 20261124-as-observe-cuts-v1-1](../adr/20261124-as-observe-cuts-v1-1.md)).
+Cut from this lane's v1.0 work: the Anomara TSFM plugin (O-10) and the `veyllab` adapter ([ADR 20261124-as-observe-cuts-v1-1](../adr/20261124-as-observe-cuts-v1-1.md)). The lead later built both for v1.0.0 (#679, commits `0863a2dd` and `427b3631`); the TSFM plugin is off by default and not evaluated. The FSE'26 TrainTicket adapter stays cut ([ADR 20261121-ak-r16-cut-list](../adr/20261121-ak-r16-cut-list.md), 07 §1.1 cut item 2).
 
 ### Open items and their owner
 
@@ -38,12 +40,12 @@ All six are assigned to `@DuhItzAniket` as of 4 Dec 2026.
 | #245 | Effective step coarsens near-constant series | measured on cpu-fault cases only, not fixed; needs a ceiling key next to `grid.min_metric_step_s`, not that key | none |
 | #540 | RE2-TT is 3 to 5 times over the 30 s budget on the slowest laptop | measured and profiled, no code | none |
 
-The rows marked *to fill* further down (the AI coding agent's version, model and plan) were never filled and will not be.
+All rows marked *to fill* further down were never filled and will not be.
 
 ### macOS arm64: what the lead needs to know
 
-- **This was the only macOS arm64 machine on the team, and the only one that reproduced #256.** After today nobody can reproduce it by hand, so the evidence is in the repository: `packages/anomara/tests/repro_256.py` (the diagnosis), and `tests/integration/test_observe_anomara_portable.py`, which holds the SHA-256 of `synth-01`'s scores on the portable path as this Mac computed them.
-- **Linux agrees with that digest** (CI on #688, 4 Dec). Windows has not been checked.
+- **This was the only macOS arm64 machine on the team, and the only one that reproduced #256.** After today nobody can reproduce it by hand. The evidence is on the branch of draft PR #688 (`observe/256-exact-order`, kept even if the draft is closed), not yet on `main`: `packages/anomara/tests/repro_256.py` (the diagnosis), and `tests/integration/test_observe_anomara_portable.py`, which holds the SHA-256 of `synth-01`'s scores on the portable path as this Mac computed them.
+- **Linux and Windows agree with that digest**: CI on #688 (Linux x64) and the lead's laptop (Windows x64), both on 4 Dec.
 - **On the default path the machines still differ**: 94 of 408 `anomalies` rows on `synth-01`, almost all `bocpd`. Goldens must not be regenerated on an arm64 Mac while the default path is in use.
 - `uv run veyltrace bench tables --check` exits 0 here on `main` (119 files); `scripts/check.py --determinism` passes here.
 - Python 3.12.16 here against 3.12.13 on the recording host; no test has depended on it.
@@ -59,7 +61,7 @@ Nothing here exists only on this laptop, and nothing needs to be copied before i
 | Infralume's conversion cache and the private indexes | 39 MB | rebuilt on first use |
 | Session scratch: the bug-bash run directories behind #514 and two scratch data roots | under 1 GB | temporary files; #514's handover comment says how to reproduce the counts |
 
-The full RE2 and RE3 downloads were never on this machine (disk). No data, cache or run directory was ever committed from it. The two files in the repository that this machine produced are `bench/results/perf-o11/m4-arm64.csv` and the digest named above.
+The full RE2 and RE3 downloads were never on this machine (disk). No data, cache or run directory was ever committed from it. The one file on `main` that this machine produced is `bench/results/perf-o11/m4-arm64.csv`; the digest named above is on the #688 branch.
 
 ## Laptop
 
@@ -96,7 +98,7 @@ Captured 2026-11-24.
 
 ## macOS arm64 notes
 
-- **Golden fixtures are not regenerated here (#256).** Anomara's `bocpd` and `robust_z` scores differ in the last digits between this machine and the one that produced the committed goldens (on `synth-01`, 62 of 284 `anomalies` rows). The golden comparison is tolerant, so every gate passes here; but `--update-golden` on this laptop would write those differences into the fixtures. PRs from this lane that need new goldens ask the lead to regenerate them (as #450 did).
+- **Golden fixtures are not regenerated here (#256).** Anomara's `bocpd` and `robust_z` scores differ in the last digits between this machine and the one that produced the committed goldens (on `synth-01`, 62 of 284 `anomalies` rows on 24 Nov; 94 of 408 on 4 Dec, after the fixture grew). The golden comparison is tolerant, so every gate passes here; but `--update-golden` on this laptop would write those differences into the fixtures. PRs from this lane that need new goldens ask the lead to regenerate them (#450 planned to, then made its keys optional and needed none).
 - **Python differs in the patch version** from the recording host (3.12.16 here, 3.12.13 there). No test has depended on it.
 - **Gates run with `VEYLTRACE_DATA` unset**, so `real_data` tests skip; real-data checks use a scratch data root.
 - **Pipeline speed and memory on this machine** (AI off, one case per RE2 system, warm conversion cache; from #36, 23 Nov, `main` at `9e553e1c`, measured with `scripts/observe/perf_check.py`): RE2-OB 9.2 s and 1,001 MiB peak RSS, RE2-SS 5.4 s and 395 MiB, RE2-TT 18.0 s and 1,740 MiB. One case per system is not a p95.
