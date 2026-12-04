@@ -1,10 +1,13 @@
 // Gateway health in the header (docs/06 §5.2): one chip with a word and a shape from GET /health,
 // and a panel that explains each part (the gateway, the AI model, live telemetry) in plain words with
-// what to do. The gateway reports `degraded` when the AI model does not answer (06 §3.2); that model
-// is optional while new runs use AI off or replay, so then the chip is a neutral "AI model offline
-// (optional)", not an amber warning that every new user learns to ignore. With live telemetry on, a
-// live diagnosis also queues the AI modes of `live.ai_modes` (off and record by default), which
-// /health does not report: then the chip drops "(optional)" and the panel says when it is needed.
+// what to do. Whether an AI model that does not answer matters is the gateway's call (06 §3.2): it
+// reports `degraded` only when what it is set to do needs the model (new runs use AI record by
+// default, or live diagnoses queue an AI record run through `live.ai_modes`, which only it knows),
+// and it sends a `reason` sentence whenever the model does not answer. So the chip is an amber "AI
+// model offline" when the gateway says `degraded`, and a neutral "AI model offline (optional)" when
+// it says `ok`, not an amber warning that every new user learns to ignore; the panel shows the
+// gateway's `reason`. A gateway older than v1.0.1 sends no `reason` and degrades whenever the model
+// does not answer: there only a default AI mode of record makes the model needed.
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
@@ -15,18 +18,19 @@ import { Chip, Skeleton, type Tone } from "./ui";
 
 const HEALTH_POLL_MS = 30_000; // a priori: notices a stopped gateway within half a minute when idle
 
-/** New runs call the model: the gateway's default AI mode is record (replay reads cassettes). */
+/** The gateway's sentence on a model that does not answer; undefined from a gateway before v1.0.1. */
+function gatewayReason(h: Health): string | null | undefined {
+  return (h as Partial<Health>).reason;
+}
+
+/**
+ * Whether what the gateway is set to do needs the AI model. From v1.0.1 the gateway says so: it is
+ * `degraded` exactly then (06 §3.2). An older one is `degraded` whenever the model does not answer,
+ * so there only a default AI mode of record tells (replay reuses recorded answers).
+ */
 function aiNeeded(h: Health): boolean {
-  return h.ai.default_mode === "record";
+  return gatewayReason(h) === undefined ? h.ai.default_mode === "record" : h.status === "degraded";
 }
-
-/** Live diagnoses may call the model: `live.ai_modes` (not in /health) adds record by default. */
-function liveMayNeedAi(h: Health): boolean {
-  return h.live.enabled && !aiNeeded(h);
-}
-
-const LIVE_AI =
-  "A live diagnosis also queues an AI record run when the gateway's live.ai_modes includes record (the default), and that run's AI step fails without the model.";
 
 /** The runtime a person starts to bring the model back, by `llm.provider` (08 §4). */
 const RUNTIME: Record<string, string> = {
@@ -56,12 +60,8 @@ export function healthChip(h: Health | undefined, error: Error | null, unset: bo
       : { tone: "bad", shape: "✖", label: "Gateway error", word: "error" };
   }
   if (h === undefined) return { tone: "neutral", shape: "○", label: "Checking gateway…", word: "checking" };
-  if (h.status === "ok") return { tone: "ok", shape: "●", label: "Gateway ok", word: "ok" };
   if (h.ai.reachable === false) {
     if (aiNeeded(h)) return { tone: "warn", shape: "▲", label: "AI model offline", word: "AI model offline" };
-    // Live diagnoses may need it: not "optional", and not a warning the console cannot back up.
-    if (liveMayNeedAi(h))
-      return { tone: "neutral", shape: "○", label: "AI model offline", word: "AI model offline" };
     return {
       tone: "neutral",
       shape: "○",
@@ -69,16 +69,20 @@ export function healthChip(h: Health | undefined, error: Error | null, unset: bo
       word: "ok, AI model offline (optional)",
     };
   }
+  if (h.status === "ok") return { tone: "ok", shape: "●", label: "Gateway ok", word: "ok" };
   return { tone: "warn", shape: "▲", label: "Gateway degraded", word: "degraded" };
 }
 
-/** One sentence on what the AI model's state means for runs; "" when there is nothing to say. */
+/**
+ * One sentence on what the AI model's state means for runs, "" when there is nothing to say: the
+ * gateway's own `reason` while the model does not answer, and the console's words for an older one.
+ */
 export function healthNote(h: Health): string {
   if (h.ai.reachable !== false) return h.status === "ok" ? "" : "The gateway reports a problem.";
-  if (aiNeeded(h))
-    return "The AI model is offline, and new runs use AI record by default: choose AI off for a run, or start the model.";
-  return liveMayNeedAi(h)
-    ? "The AI model is offline: runs with AI off work, and live diagnoses with AI record (live.ai_modes) need it."
+  const reason = gatewayReason(h);
+  if (typeof reason === "string") return reason;
+  return aiNeeded(h)
+    ? "The AI model is offline, and new runs use AI record by default: choose AI off for a run, or start the model."
     : "The optional AI model is offline: runs with AI off work.";
 }
 
@@ -193,30 +197,31 @@ function aiItem(h: Health): Item {
       text: `The gateway has not checked ${model}. ${mode}`,
     };
   }
-  if (aiNeeded(h))
+  // The gateway's `reason` says why the model matters here or not; the console's own words are only
+  // for a gateway before v1.0.1, which sends none.
+  const reason = gatewayReason(h);
+  if (aiNeeded(h)) {
+    const start = `Start ${runtime} with ${h.ai.model} on the computer that runs Veyltrace`;
     return {
       title: "AI model",
       tone: "warn",
       shape: "▲",
       word: "offline",
-      text: `${model} does not answer, and new runs use AI record by default, so their AI step fails.`,
-      todo: `Start ${runtime} with ${h.ai.model} on the computer that runs Veyltrace, or choose AI off when you start a run.`,
+      text:
+        reason ?? `${model} does not answer, and new runs use AI record by default, so their AI step fails.`,
+      // Needed without AI record by default only because live diagnoses queue it (06 §3.2).
+      todo:
+        h.ai.default_mode === "record"
+          ? `${start}, or choose AI off when you start a run.`
+          : `${start}, or, to diagnose live with AI off only, set live.ai_modes to [off] in the gateway's gateway.yaml.`,
     };
-  if (liveMayNeedAi(h))
-    return {
-      title: "AI model",
-      tone: "neutral",
-      shape: "○",
-      word: "offline",
-      text: `${model} does not answer. ${mode} ${LIVE_AI}`,
-      todo: `Start ${runtime} with ${h.ai.model} on the computer that runs Veyltrace, or, to diagnose live with AI off only, set live.ai_modes to [off] in the gateway's gateway.yaml.`,
-    };
+  }
   return {
     title: "AI model",
     tone: "neutral",
     shape: "○",
     word: "offline (optional)",
-    text: `${model} does not answer. ${mode}`,
+    text: reason ?? `${model} does not answer. ${mode}`,
     todo: `To use AI, start ${runtime} with ${h.ai.model} on the computer that runs Veyltrace.`,
   };
 }

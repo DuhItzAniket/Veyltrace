@@ -54,7 +54,9 @@ describe("case list", () => {
 
   it("warns before an AI record run when the gateway cannot reach the model", async () => {
     // Final review of #679: such a run showed `done` with no sign that the model was unreachable.
-    stubGateway({ "/health": { ...health, status: "degraded", ai: { ...health.ai, reachable: false } } });
+    // AI off by default, so the gateway stays ok and says why in `reason` (06 §3.2, #685).
+    const reason = "AI is off; its model runtime (ollama) does not answer, which only AI record runs need.";
+    stubGateway({ "/health": { ...health, reason, ai: { ...health.ai, reachable: false } } });
     renderAt("/");
     await screen.findByText("AI model offline (optional)");
     const row = within((await screen.findByText("067c1ba0c360")).closest("tr") as HTMLElement);

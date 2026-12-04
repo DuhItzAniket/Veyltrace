@@ -732,11 +732,11 @@ function LiveOff() {
           <code>live.otlp_port</code> (<code>127.0.0.1:4319</code> by default) and the alert watcher starts.
         </li>
         <li>
-          Point an OpenTelemetry Collector&apos;s <code>otlphttp</code> exporter, or an SDK, at{" "}
-          <code>http://127.0.0.1:4319</code>. Spans, metrics and logs are accepted as JSON or protobuf. A
-          Collector in a container cannot use 127.0.0.1, which is the container itself: use{" "}
-          <code>http://host.docker.internal:4319</code> on Docker Desktop, or host networking on Linux Docker
-          Engine.
+          Point an OpenTelemetry Collector&apos;s OTLP/HTTP exporter (<code>otlp_http</code>, or{" "}
+          <code>otlphttp</code> in older Collectors), or an SDK, at <code>http://127.0.0.1:4319</code>. Spans,
+          metrics and logs are accepted as JSON or protobuf. A Collector in a container cannot use 127.0.0.1,
+          which is the container itself: use <code>http://host.docker.internal:4319</code> on Docker Desktop,
+          or host networking on Linux Docker Engine.
         </li>
       </ol>
       <p>

@@ -1,5 +1,6 @@
 // Gateway health chip and panel (docs/06 §5.2): the optional AI model being offline is neutral, not
-// "Gateway degraded"; the panel says what each part means and what to do, in plain words.
+// "Gateway degraded"; the panel says what each part means and what to do, in plain words. Whether the
+// model is needed is the gateway's call (06 §3.2): `degraded` exactly then, with a `reason`.
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,11 +15,35 @@ afterEach(() => {
 });
 
 const ok = health as Health;
-const aiOffline = (mode: Health["ai"]["default_mode"]): Health => ({
-  ...ok,
-  status: "degraded",
-  ai: { ...ok.ai, default_mode: mode, reachable: false },
-});
+/** `reason` as the gateway words it for provider ollama (`_reason` in its app.py; test_probe.py). */
+const REASON = {
+  off: "AI is off; its model runtime (ollama) does not answer, which only AI record runs need.",
+  replay:
+    "AI replays recorded answers by default (jobs.default_ai_mode: replay); its model runtime (ollama) does not answer, which only AI record runs need.",
+  record:
+    "AI is on by default (jobs.default_ai_mode: record), but its model runtime (ollama) does not answer; AI-off runs and replays still work.",
+  live: "Live diagnoses include an AI run (live.ai_modes: record), but its model runtime (ollama) does not answer; AI-off runs and replays still work.",
+};
+/**
+ * The gateway's answer while its model runtime does not answer: `degraded` only when the defaults
+ * need the model, new runs in AI record or (`liveRecord`) live on with record in `live.ai_modes`.
+ */
+const aiOffline = (mode: Health["ai"]["default_mode"], liveRecord = false): Health => {
+  const needed = mode === "record" || liveRecord;
+  return {
+    ...ok,
+    status: needed ? "degraded" : "ok",
+    reason: mode === "record" ? REASON.record : liveRecord ? REASON.live : REASON[mode],
+    ai: { ...ok.ai, default_mode: mode, reachable: false },
+    live: liveRecord ? { enabled: true, receiving: true } : ok.live,
+  };
+};
+/** A gateway before v1.0.1: no `reason`, and `degraded` whenever the model does not answer. */
+const older = (mode: Health["ai"]["default_mode"]): Health => {
+  const answer: Partial<Health> = { ...aiOffline(mode), status: "degraded" };
+  delete answer.reason;
+  return answer as Health;
+};
 
 /** The panel's item under heading `title`, as text. */
 async function item(title: string): Promise<string> {
@@ -33,14 +58,17 @@ describe("health chip", () => {
     const label = (h: Health | undefined, error: Error | null = null, unset = false) =>
       healthChip(h, error, unset);
     expect(label(ok)).toMatchObject({ tone: "ok", label: "Gateway ok" });
-    // The model is optional while new runs use AI off or replay: neutral, not amber.
+    // The gateway stays ok while nothing it is set to do needs the model: neutral, not amber.
     expect(label(aiOffline("off"))).toMatchObject({ tone: "neutral", label: "AI model offline (optional)" });
     expect(label(aiOffline("replay"))).toMatchObject({
       tone: "neutral",
       label: "AI model offline (optional)",
     });
-    // New runs need it under AI record: a warning that names the real problem.
+    // It is degraded when new runs use AI record, or live diagnoses queue it: a warning that names
+    // the real problem.
     expect(label(aiOffline("record"))).toMatchObject({ tone: "warn", label: "AI model offline" });
+    expect(label(aiOffline("off", true))).toMatchObject({ tone: "warn", label: "AI model offline" });
+    expect(label(aiOffline("replay", true))).toMatchObject({ tone: "warn", label: "AI model offline" });
     // A degraded gateway for any other reason stays a warning.
     expect(label({ ...ok, status: "degraded" })).toMatchObject({ tone: "warn", label: "Gateway degraded" });
     expect(label(ok, new GatewayUnreachable("http://x", "Failed to fetch"))).toMatchObject({
@@ -60,9 +88,7 @@ describe("health chip", () => {
     expect(screen.getByLabelText("Gateway health: ok, AI model offline (optional)")).toBeTruthy();
     const ai = await item("AI model");
     expect(ai).toContain("offline (optional)");
-    expect(ai).toContain(
-      "ollama qwen3.5:9b does not answer. New runs use AI off by default, so they do not need it.",
-    );
+    expect(ai).toContain(REASON.off);
     expect(ai).toContain("To use AI, start Ollama with qwen3.5:9b on the computer that runs Veyltrace.");
     expect(await item("Gateway")).toContain("connected");
   });
@@ -72,27 +98,54 @@ describe("health chip", () => {
     renderAt("/");
     expect(await screen.findByText("AI model offline")).toBeTruthy();
     const ai = await item("AI model");
-    expect(ai).toContain("new runs use AI record by default, so their AI step fails.");
+    expect(ai).toContain(REASON.record);
     expect(ai).toContain("or choose AI off when you start a run.");
   });
 
-  it("does not call the model optional while live diagnoses may need it", async () => {
-    // Customer trial D5: with live on, live.ai_modes (off and record by default; not in /health)
-    // also queues AI record runs, so "New runs use AI off ..., so they do not need it" was wrong.
-    const live = { ...aiOffline("off"), live: { enabled: true, receiving: true } };
-    expect(healthChip(live, null, false)).toMatchObject({ tone: "neutral", label: "AI model offline" });
-    expect(healthNote(live)).toBe(
-      "The AI model is offline: runs with AI off work, and live diagnoses with AI record (live.ai_modes) need it.",
-    );
+  it("warns when live diagnoses need the offline model, as the gateway says", async () => {
+    // Customer trial D5: live.ai_modes is not in /health, so only the gateway can tell that live
+    // diagnoses queue an AI record run (#685); it reports degraded and says so in `reason`.
+    const live = aiOffline("off", true);
+    expect(healthNote(live)).toBe(REASON.live);
     stubGateway({ "/health": live });
     renderAt("/");
     expect(await screen.findByText("AI model offline")).toBeTruthy();
     expect(screen.queryByText("AI model offline (optional)")).toBeNull();
     const ai = await item("AI model");
-    expect(ai).toContain("Runs you start use AI off by default, so they do not need it.");
-    expect(ai).toContain("A live diagnosis also queues an AI record run when the gateway's live.ai_modes");
+    expect(ai).toContain(REASON.live);
     expect(ai).toContain("set live.ai_modes to [off] in the gateway's gateway.yaml.");
     expect(ai).not.toContain("optional");
+  });
+
+  it("calls the model optional with live on when live.ai_modes leaves record out", async () => {
+    // The live guide's setting without a model runtime, ai_modes: [off]: the gateway stays ok, so
+    // the panel must not advise setting what is already set (#685 review).
+    const live = { ...aiOffline("off"), live: { enabled: true, receiving: true } };
+    expect(healthChip(live, null, false)).toMatchObject({
+      tone: "neutral",
+      label: "AI model offline (optional)",
+    });
+    stubGateway({ "/health": live });
+    renderAt("/");
+    expect(await screen.findByText("AI model offline (optional)")).toBeTruthy();
+    const ai = await item("AI model");
+    expect(ai).toContain(REASON.off);
+    expect(ai).not.toContain("live.ai_modes");
+  });
+
+  it("reads a gateway before v1.0.1, which degrades whenever the model does not answer", () => {
+    // The phone apps may connect to an older desktop app: its answer has no `reason`.
+    expect(healthChip(older("off"), null, false)).toMatchObject({
+      tone: "neutral",
+      label: "AI model offline (optional)",
+    });
+    expect(healthChip(older("replay"), null, false)).toMatchObject({ tone: "neutral" });
+    expect(healthChip(older("record"), null, false)).toMatchObject({
+      tone: "warn",
+      label: "AI model offline",
+    });
+    expect(healthNote(older("off"))).toBe("The optional AI model is offline: runs with AI off work.");
+    expect(healthNote(older("record"))).toMatch(/^The AI model is offline, and new runs use AI record/);
   });
 
   it("says when it cannot reach the gateway and where to change it, hiding the stale parts", async () => {
@@ -127,9 +180,10 @@ describe("health chip", () => {
     expect(document.activeElement).toBe(box.querySelector("summary"));
   });
 
-  it("adds one plain sentence about the AI model to a successful connection test", () => {
+  it("adds the gateway's sentence about the AI model to a successful connection test", () => {
     expect(healthNote(ok)).toBe("");
-    expect(healthNote(aiOffline("off"))).toBe("The optional AI model is offline: runs with AI off work.");
-    expect(healthNote(aiOffline("record"))).toMatch(/^The AI model is offline, and new runs use AI record/);
+    expect(healthNote(aiOffline("off"))).toBe(REASON.off);
+    expect(healthNote(aiOffline("replay"))).toBe(REASON.replay);
+    expect(healthNote(aiOffline("record"))).toBe(REASON.record);
   });
 });

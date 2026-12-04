@@ -64,7 +64,7 @@ live:
 After the restart, check three things:
 - `GET /api/v1/health` shows `"live": {"enabled": true, "receiving": false}` until data arrives.
 - The console's Live page shows four tiles: Telemetry, Buffer, Alert watcher and Receiver.
-- The header chip says "Gateway ok".
+- The header chip says "Gateway ok", or "AI model offline (optional)" when no model runtime answers, which `ai_modes: ["off"]` does not need.
 
 Other live keys, for reference (`config/gateway.yaml` documents each one):
 
