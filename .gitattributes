@@ -16,5 +16,8 @@
 uv.lock -diff linguist-generated=true
 pnpm-lock.yaml -diff linguist-generated=true
 
+# Generated licence notices of the app's Rust crates: apps/veyltrace/scripts/rust_notices.py.
+apps/veyltrace/THIRD_PARTY_RUST.txt linguist-generated=true -diff
+
 # Generated contract code: regenerate from contracts/schemas, never edit or hand-merge.
 contracts/generated/** linguist-generated=true -diff
