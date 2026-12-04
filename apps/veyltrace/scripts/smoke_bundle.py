@@ -25,6 +25,9 @@ root and is never printed.
 The run ids match only when the runtime's stamp equals this checkout's `code_commit()` (build the
 runtime from the same clean commit, or both from the same dirty tree). Exit 0 when the replay
 passes and every output matches, 1 otherwise; the differences are listed.
+
+This script runs the bundled Python directly, never the Rust shell. smoke_app.py launches the built
+app itself and checks that the app keeps the engine it starts.
 """
 
 from __future__ import annotations

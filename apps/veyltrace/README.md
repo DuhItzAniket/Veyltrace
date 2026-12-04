@@ -25,7 +25,7 @@ in `src-tauri/gen/android/`.
 | Process | `python -I -X utf8 -B -m veyltrace_gateway --port P --console-dist <bundle>/console`, with `VEYLTRACE_CONFIG_DIR`, `VEYLTRACE_DATA`, `VEYLTRACE_CODE_COMMIT` (the build stamp) and `OMP/OPENBLAS/MKL/VECLIB_*_THREADS=1`, the same pins as the CLI. `-I` keeps a user's `PYTHONPATH` and site-packages out. |
 | Port | Free loopback port. The last one is reused when it is still free, so the console keeps its origin, and with it its saved theme and connection, from one launch to the next. With Listen on the local network on, the port is fixed: paired phones saved it, so if another program holds it the error window says so instead of moving to a new port. The port is tested on the address the engine binds (`0.0.0.0` on the network). |
 | Start | A splash window shows progress while the shell polls `/api/v1/health` (timeout 180 s). If the engine exits or never answers, an error window shows the reason, the last 120 lines of `logs/engine.log`, and buttons to try again, open the logs or quit. |
-| Lifetime | The engine runs in a Windows job object, or a Unix process group with a parent-death signal on Linux, so it dies with the app even if the app crashes. If it exits while the app is open, the error window says so. |
+| Lifetime | The engine runs in a Windows job object, or a Unix process group with a parent-death signal on Linux, so it dies with the app even if the app crashes. macOS has no parent-death signal: there a normal quit stops the engine, but a crashed app leaves it running. Linux sends the signal when the *thread* that started the child exits, not the app, so the app starts every child process on one thread that lives as long as the app (`spawner` in `engine.rs`), whichever thread asks: boot, Try again, the network toggle or a new pairing. Version 1.0.0 started the engine on a short-lived thread, so on Linux the engine was stopped about 1 s after it was ready (#685). If the engine exits while the app is open, the error window says so. |
 | Windows | Single instance (a second launch focuses the first). The main window's size and position are remembered. Links to other sites open in the system browser. |
 | Menu | File: Open data folder, Open runs folder, Open logs folder, Quit. Engine: Pair a phone…, Listen on the local network, Restart engine. View: Reload. Help: About (version and engine build). |
 
@@ -124,8 +124,8 @@ target's own interpreter.
 
 | Platform | Where | Output | Status |
 |---|---|---|---|
-| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested at the release commit caf0727d: silent per-user install, splash, console, a synth run with AI off to a verdict, Engine > Pair a phone…, and `smoke_bundle.py` (see [Sizes](#sizes)) |
-| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built at the release commit caf0727d in WSL2 Ubuntu 24.04; `smoke_bundle.py` passes; the .deb was installed and started the engine under WSLg at d3075ad8, and not reinstalled at caf0727d (see [Sizes](#sizes)) |
+| Windows x64 | Windows 10/11 with VS Build Tools and WebView2 | `src-tauri/target/release/bundle/nsis/Veyltrace_1.0.0_x64-setup.exe`, per-user NSIS installer (no admin, no UAC). It downloads the WebView2 bootstrapper only if WebView2 is missing. An update first removes the old `py/` and `console/` (`src-tauri/windows/installer-hooks.nsh`), so no file of the previous runtime, such as an old wheel's dist-info, survives next to the new one. It does so only when `py/BUILD.json` shows the folder holds an earlier Veyltrace install, so a fresh install into a folder that already has its own `py` or `console` folder leaves them alone. Tested: a reinstall of the same version, and the hook on its own against a Veyltrace folder and a foreign one; an update between two different versions is not tested yet. | built and tested at the release commit caf0727d: silent per-user install, splash, console, a synth run with AI off to a verdict, Engine > Pair a phone…, and `smoke_bundle.py` (see [Sizes](#sizes)). With the Linux engine-lifetime fix (#685), a debug build passed `smoke_app.py` as of 67bb5e94 (2026-12-04; not rerun on Windows since) |
+| Linux x64 | Ubuntu 22.04+ (WSL2 works) with `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`; build from a clone in the Linux filesystem, not `/mnt/c` | `src-tauri/target/release/bundle/deb/Veyltrace_1.0.0_amd64.deb` (depends on `libwebkit2gtk-4.1-0`, `libgtk-3-0`) and `bundle/appimage/Veyltrace_1.0.0_amd64.AppImage`: `pnpm bundle --bundles deb,appimage`, with `APPIMAGE_EXTRACT_AND_RUN=1` where there is no FUSE (WSL) | built at the release commit caf0727d in WSL2 Ubuntu 24.04 and `smoke_bundle.py` passes (see [Sizes](#sizes)), but the 1.0.0 .deb and AppImage lose their engine about 1 s after it is ready (#685). The fix, built in WSL2 Ubuntu 24.04 from a clean clone at fb0ebab3 (2026-12-04): `smoke_app.py` passes for the .deb's payload, the AppImage and the release binary under Xvfb, each with a synth case run to a verdict (engine ready in 1.8 to 3.3 s, 30 of 30 health checks in 15 s, the engine gone 0.2 s after the app was killed), and the app kept its engine through Restart engine and Try again. An earlier build of the same Rust code (8c6b5668), installed as a .deb, also kept it through the network toggle on and off and a new pairing, and ran two synth cases from the console. The 1.0.0 .deb and AppImage fail the same check within about a second of `engine ready` |
 | macOS arm64 / x64 | a Mac with Xcode, one build per architecture (pyarrow has no universal2 wheel; macOS 12+) | `.app` and `.dmg` | not built here (no Mac); the `apps` workflow builds both on GitHub macOS runners, see [Building in CI](#building-in-ci); not yet run or tested |
 | Android | Windows, Linux or macOS with the Android SDK, NDK 28.2.13676358 and JDK 17 or 21 | debug APK (installable) and unsigned release APK | debug APK built at the release commit caf0727d, installed and tested on a phone (Android 15) against a loopback gateway with the token required, over `adb reverse` (see [Phone app](#phone-app), [Sizes](#sizes)); no release APK at caf0727d, because no release keystore exists here |
 | iOS | a Mac with Xcode | simulator `.app`, unsigned `.xcarchive` and `.ipa` | not built here (no Mac); the `apps` workflow builds all three (first green run 47174037119, 2026-12-03); not installed or tested on a simulator or device |
@@ -161,6 +161,33 @@ checkout and compares run ids and every output's sha256. The run ids, and `verdi
 carries the run id, match only when the runtime reports the checkout's commit. Inside the
 checkout, git gives it that commit. An installed copy needs core to read the build stamp
 (`VEYLTRACE_CODE_COMMIT` or `_build_commit`).
+
+`smoke_bundle.py` runs the bundled Python itself, so it cannot see what the Rust shell does to
+the engine. `smoke_app.py` launches the built app and checks the engine the app started:
+
+```sh
+uv run python apps/veyltrace/scripts/smoke_app.py [--app <binary or AppImage>] [--screenshots <dir>]
+```
+
+It waits for `engine ready` in the app's `shell.log` and, on Linux, checks that this engine is a
+child of the app. Then it requires `/api/v1/health` to answer every 0.5 s for 15 s (`--hold`),
+runs a synth case with AI off through `POST /api/v1/runs`, and finally kills the app and requires
+the engine to stop within 10 s. After a failed step it waits 3 s for the shell to notice and prints
+what the shell logged. The default `--app` is `src-tauri/target/release/veyltrace-app`; pass
+`/usr/bin/veyltrace-app` for an installed .deb, or an AppImage. The app gets none of your
+`VEYLTRACE_*` variables: `VEYLTRACE_APP_RUNTIME`, for one, would swap the bundled runtime for
+another. On Linux it runs the app under `xvfb-run` (`sudo apt install xvfb`) with the X11 backend,
+a D-Bus session of its own and temporary XDG folders, so it never touches your own Veyltrace or its
+data; `--screenshots` (ImageMagick) saves the screen after the hold, or after a failed step once
+the error window shows. The data root is a temporary folder everywhere, but
+on Windows the app keeps its config, runs and logs in its real folder
+(`%LOCALAPPDATA%\<identifier>`), so test a build with another identifier: build with
+`TAURI_CONFIG={"identifier":"dev.veyltrace.smoke"}` and pass `--identifier dev.veyltrace.smoke`.
+macOS is not supported (no parent-death signal, see Lifetime above).
+
+No CI job runs the Windows or Linux shell, so before a release tag run the cargo checks
+([Developing](#developing)) on Linux and Windows, and `smoke_app.py` against the .deb and the
+AppImage built from the release commit ([docs/10 §8](../../docs/10-sdlc-and-quality.md#8-release-process)).
 
 ## Phone app
 
