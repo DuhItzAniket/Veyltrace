@@ -33,12 +33,35 @@ export function traceReason(lines: { type: string; state?: string | null }[]): s
 /** claim_check atoms; the gateway's largest page (api.page_limit_max). */
 const CLAIM_LIMIT = 1000;
 
-function useClaimChecks(runId: string) {
-  return useQuery({
+/** The run's claim_check atoms, as the claim matrix, the proposals and the report read them. */
+export function claimChecksQuery(runId: string) {
+  return {
     queryKey: ["claim-checks", runId],
     queryFn: () => api.evidence(runId, { origin: "claim_check", limit: CLAIM_LIMIT, offset: 0 }),
     staleTime: Infinity,
-  });
+  } as const;
+}
+
+function useClaimChecks(runId: string) {
+  return useQuery(claimChecksQuery(runId));
+}
+
+/** The label over a proposal's rationale: the model wrote it, and nothing checks it (06 §5.3). */
+export const RATIONALE_LABEL = "Model rationale, not verified";
+/** Said for a run in AI replay mode: the proposals came from the cassette. */
+export const REPLAY_TEXT = "Replayed from cassette: the model was not called.";
+/** Said when Relentra ended without a complete reply. */
+export const SLATE_ALONE_TEXT = "The verdict rests on the statistical slate alone.";
+
+/** What the verdict decided about a proposal (verdict.json proposals_accepted / _rejected). */
+export function decisionText(
+  verdict: Verdict,
+  id: string,
+): { tone: "ok" | "bad" | "off"; shape: string | undefined; text: string } {
+  if (verdict.proposals_accepted.includes(id)) return { tone: "ok", shape: "✔", text: "accepted" };
+  const rejected = verdict.proposals_rejected.find((p) => p.proposal_id === id);
+  if (rejected !== undefined) return { tone: "bad", shape: "✖", text: `rejected: ${rejected.reason}` };
+  return { tone: "off", shape: undefined, text: "not in the verdict" };
 }
 
 /** holds as shape plus word; `compact` uses yes / no / n/a (the matrix header asks "holds?"). */
@@ -139,20 +162,14 @@ export function ClaimMatrix({ runId, verdict }: { runId: string; verdict: Verdic
 }
 
 function Decision({ verdict, id }: { verdict: Verdict; id: string }) {
-  if (verdict.proposals_accepted.includes(id))
-    return (
-      <Chip tone="ok" shape="✔">
-        accepted
-      </Chip>
-    );
-  const rejected = verdict.proposals_rejected.find((p) => p.proposal_id === id);
-  if (rejected !== undefined)
-    return (
-      <Chip tone="bad" shape="✖">
-        rejected: {rejected.reason}
-      </Chip>
-    );
-  return <Chip tone="off">not in the verdict</Chip>;
+  const d = decisionText(verdict, id);
+  return d.shape === undefined ? (
+    <Chip tone={d.tone}>{d.text}</Chip>
+  ) : (
+    <Chip tone={d.tone} shape={d.shape}>
+      {d.text}
+    </Chip>
+  );
 }
 
 export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode: RunStatus["ai_mode"] }) {
@@ -198,9 +215,7 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
       {on && p === undefined && !absent && proposalsError === null && (
         <Skeleton label="Loading the proposals…" lines={4} />
       )}
-      {aiMode === "replay" && (
-        <p className="notice notice-info">Replayed from cassette: the model was not called.</p>
-      )}
+      {aiMode === "replay" && <p className="notice notice-info">{REPLAY_TEXT}</p>}
       {p !== undefined && (
         <>
           <dl className="rows">
@@ -230,7 +245,7 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
                 {reason === undefined
                   ? "."
                   : `: ${TRACE_REASONS[reason] ?? reason} (agent trace: ${reason}).`}{" "}
-                The verdict rests on the statistical slate alone.
+                {SLATE_ALONE_TEXT}
               </p>
             </div>
           )}
@@ -252,7 +267,7 @@ export function ProposalsPanel(props: { runId: string; verdict: Verdict; aiMode:
                     <Decision verdict={verdict} id={prop.proposal_id} />
                   </div>
                   <figure className="rationale">
-                    <figcaption>Model rationale, not verified</figcaption>
+                    <figcaption>{RATIONALE_LABEL}</figcaption>
                     <blockquote>{prop.rationale}</blockquote>
                   </figure>
                   <p className="muted">
