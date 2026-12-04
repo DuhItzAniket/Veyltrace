@@ -45,7 +45,10 @@ val missingSigning = listOf(
     "VEYLTRACE_ANDROID_KEYSTORE_PASSWORD (storePassword)" to releaseStorePassword,
     "VEYLTRACE_ANDROID_KEY_ALIAS (keyAlias)" to releaseKeyAlias,
 ).filter { it.second == null }.map { it.first }
-if (missingSigning.size in 1..2) {
+// Only a release build needs it: a debug build or an IDE sync with a half-filled keystore.properties
+// still works (#685 Phase 3 review).
+val buildsRelease = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+if (missingSigning.size in 1..2 && buildsRelease) {
     throw GradleException("Android release signing is only partly set up; missing: ${missingSigning.joinToString(", ")}")
 }
 

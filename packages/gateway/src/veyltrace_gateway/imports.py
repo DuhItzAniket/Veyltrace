@@ -330,7 +330,8 @@ class _Budget:
 
 
 def _unicode_problem(content: str) -> str | None:
-    """Why `content` cannot be stored as UTF-8 (a lone surrogate from a `\ud800` escape), or None."""
+    """Why `content` cannot be stored as UTF-8 (a lone surrogate such as U+D800, which a JSON escape
+    can spell), or None."""
     try:
         content.encode("utf-8")
     except UnicodeEncodeError as exc:

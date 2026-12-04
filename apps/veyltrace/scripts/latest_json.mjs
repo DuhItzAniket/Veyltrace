@@ -62,6 +62,23 @@ export function parseArgs(argv) {
 }
 
 /**
+ * The version a `.sig` text was signed for: the `version:` field of its minisign trusted comment
+ * (tab-separated fields), as tauri-plugin-updater's `signed_version` reads it; null when it has none.
+ */
+export function signedVersion(signature) {
+  let text;
+  try {
+    text = Buffer.from(signature, "base64").toString("utf8");
+  } catch {
+    return null;
+  }
+  const line = text.split(/\r?\n/).find((l) => l.startsWith("trusted comment: "));
+  if (line === undefined) return null;
+  const field = line.slice("trusted comment: ".length).split("\t").find((f) => f.startsWith("version:"));
+  return field === undefined ? null : field.slice("version:".length);
+}
+
+/**
  * The manifest: version, notes, pub_date and one entry per platform. `readSig(file)` returns the
  * text of `<file>.sig`.
  */
@@ -71,6 +88,12 @@ export function manifest({ version, tag, notes, date, assets }, readSig) {
     const name = basename(file);
     const signature = readSig(file).trim();
     if (signature === "") throw new Error(`${file}.sig is empty`);
+    // The app requires the signed version to match (requireSignedVersion): a mismatch would make
+    // every install fail on users' machines, so it is refused here (#685 Phase 3 review).
+    const signed = signedVersion(signature);
+    if (signed === null) throw new Error(`${file}.sig names no version; sign it with Tauri CLI 2.12.6 or newer`);
+    if (signed.replace(/^v/, "") !== version.replace(/^v/, ""))
+      throw new Error(`${file}.sig was signed for ${signed}, not ${version}`);
     const entry = {
       signature,
       url: `https://github.com/${REPOSITORY}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`,
