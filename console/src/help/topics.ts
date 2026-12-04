@@ -207,11 +207,13 @@ export const TOPICS: readonly HelpTopic[] = [
             page("/", "Cases"),
             ") is where you start. A ",
             b("case"),
-            " is one incident window from one dataset. Choose a dataset at the top; the page opens on the dataset you chose last on this device.",
+            " is one incident window from one dataset. Choose a dataset at the top; the page opens on the dataset you chose last on this device. ",
+            b("Import telemetry"),
+            ", beside the dataset choice, makes a case from your own files.",
           ),
           p("For each case the list shows:"),
           ul(
-            ["its id and the system it comes from;"],
+            ["its id and the system it comes from (the bundled sample cases are marked ", b("Sample"), ");"],
             [
               "which telemetry sources it has (metrics, logs, traces, events), with any missing one marked ",
               b("missing"),
@@ -228,10 +230,10 @@ export const TOPICS: readonly HelpTopic[] = [
         blocks: [
           p(
             "Pick an AI mode next to a case and press Run. The choice starts on your server's default. ",
-            code("off"),
-            " needs no AI model. If you pick ",
-            code("record"),
-            " while the server cannot reach its model, a note under it says that run will fail: see ",
+            code("AI off"),
+            " needs no AI model. If the server cannot reach its model, ",
+            code("AI record"),
+            " reads “(model unreachable)” in the list, and a note under it warns that such a run will fail: see ",
             see("ai-modes", "AI modes"),
             ".",
           ),
@@ -328,6 +330,19 @@ export const TOPICS: readonly HelpTopic[] = [
             b("Proposals"),
             " part before the receipt shows what the AI proposed and what the verifier did with it.",
           ),
+          p(
+            "Once the run is done, ",
+            b("Export report"),
+            ", beside its state and AI mode, saves it as Markdown or PDF: see ",
+            see("reports", "Reports and export"),
+            ". The keys ",
+            kbd("j"),
+            " and ",
+            kbd("k"),
+            " move to the next and previous part, and a ",
+            b("?"),
+            " beside a heading opens its Help topic.",
+          ),
         ],
       },
     ],
@@ -392,8 +407,8 @@ export const TOPICS: readonly HelpTopic[] = [
           ),
           ul(
             [
-              b("Pair a device"),
-              " makes a one-time code and its QR code. It shows the code, the server address, the certificate fingerprint and how long the code has left.",
+              b("Make a pairing code"),
+              ", under Pair a device, makes a one-time code and its QR code. It shows the code, the server address, the certificate fingerprint and how long the code has left.",
             ],
             [
               b("Revoke"),
@@ -401,11 +416,15 @@ export const TOPICS: readonly HelpTopic[] = [
             ],
             [
               b("Rename"),
-              " changes the name a device is listed under. Two devices with the same name are told apart by the first characters of their ids.",
+              " changes the name a device is listed under; type the new name and press ",
+              b("Save name"),
+              ". The device stays paired. Two devices with the same name are told apart by the first characters of their ids.",
             ],
           ),
           p(
-            "Only the computer that runs the engine (the desktop app's window, or a browser on that computer) and devices paired as admin may pair, rename and revoke. Other devices see a note that they may not.",
+            "Only the computer that runs the engine (the desktop app's window, or a browser on that computer) and devices paired as admin may pair, rename and revoke. Other devices see a note that they may not. The Devices card in ",
+            page("/settings", "Settings"),
+            " lists the same devices with the same Rename and Revoke buttons.",
           ),
           warn(
             "Lost or stolen phone: revoke it at once. The audit log then shows what it did: see ",
@@ -419,8 +438,8 @@ export const TOPICS: readonly HelpTopic[] = [
   {
     id: "connection",
     title: "The Connection page",
-    summary: "Which Veyltrace server this device uses, pairing this device, and the appearance choice.",
-    keywords: ["server address", "url", "token", "scan", "pair this device", "theme", "dark", "light"],
+    summary: "Which Veyltrace server this device uses, and pairing this device with it.",
+    keywords: ["server address", "url", "gateway", "token", "scan", "pair this device", "replace token"],
     docs: "docs/guide/connect-devices.md",
     related: ["pairing", "troubleshooting", "settings"],
     sections: [
@@ -429,27 +448,48 @@ export const TOPICS: readonly HelpTopic[] = [
           p(
             "The ",
             page("/connection", "Connection"),
-            " page says which Veyltrace server this device talks to. The desktop app and a browser opened on the server need nothing here.",
+            " page says which Veyltrace server this device talks to. Open it from the Connection card in ",
+            page("/settings", "Settings"),
+            " (",
+            b("Change the connection"),
+            ", ",
+            b("Engine and connection"),
+            " in the desktop app, or ",
+            b("Connect to a server"),
+            " before pairing), or with ",
+            b("Open Connection"),
+            " in the panel of the header's status chip. The desktop app and a browser opened on the server need nothing here.",
           ),
           ul(
             [
               b("Pair this device"),
-              ": scan the QR code (phone app), or type the server address and the pairing code. The device's name is shown first, and you can change it before you pair.",
+              ": tap ",
+              b("Scan QR code"),
+              " (phone app), or type the server address and the pairing code. The device's name is shown first, and you can change it before you pair.",
             ],
             [
               b("Paste pairing text"),
-              ": paste the text of a pairing QR code, for a browser on another computer.",
+              ": paste the text of a pairing QR code and press ",
+              b("Use pairing text"),
+              ", for a browser on another computer.",
             ],
             [
+              b("Gateway"),
+              ": the server's address. ",
               b("Test connection"),
-              " checks the address and the token before anything is saved. The access token itself is filled in by pairing and never shown.",
+              " checks the address and the token before anything is saved. The access token is filled in by pairing and never shown: under ",
+              b("Advanced: access token"),
+              " a saved one reads ",
+              b("Token saved"),
+              ", with a ",
+              b("Replace"),
+              " button.",
             ],
-            [b("Appearance"), ": light, dark, or the system's choice. The header's switch does the same."],
           ),
           p(
             "In the phone app this page also has ",
             b("Phone alerts"),
-            ": see ",
+            " (also in Settings): see ",
             see("live-mode", "Live mode"),
             ".",
           ),
@@ -467,19 +507,53 @@ export const TOPICS: readonly HelpTopic[] = [
     title: "Importing your own telemetry",
     summary: "Make a case from OTLP JSON files that your OpenTelemetry Collector wrote.",
     keywords: ["import", "upload", "otlp", "json", "files", "collector", "file exporter", "own data"],
+    docs: "docs/guide/import-telemetry.md",
     related: ["cases", "live-mode", "verdict"],
     sections: [
       {
         blocks: [
           p(
-            b("Import telemetry"),
-            " on the ",
+            "Open ",
+            page("/import", "Import telemetry"),
+            " with the button on the ",
             page("/", "Cases"),
-            " page: choose OTLP JSON files exported by the OpenTelemetry Collector's file exporter. Veyltrace checks them and makes a case, which you can then run like any other.",
+            " page (in the desktop app also ",
+            b("File > Import telemetry…"),
+            "). The page walks you through five steps:",
+          ),
+          ol(
+            [
+              b("What you can import"),
+              ": traces, metrics and logs in OTLP/JSON, as the OpenTelemetry Collector's ",
+              code("file"),
+              " exporter writes them. ",
+              b("Example Collector configuration"),
+              " shows what to add to your Collector. Export at least a few minutes before the problem; 20 minutes or more is best.",
+            ],
+            [
+              b("Choose the files"),
+              ": drop them on the page, or press ",
+              b("Choose files…"),
+              ". Compressed files are refused; keep the exporter's default JSON format.",
+            ],
+            [
+              b("When did the problem start?"),
+              " (optional): the incident time, in this computer's time zone. Left empty, the newest data in the files is used. A name is optional too and only labels the import.",
+            ],
+            [
+              b("Check and import"),
+              ": the server checks every file and keeps the 20 minutes before the incident and a few minutes after it as a new case.",
+            ],
+            [b("Diagnose it"), ": press ", b("Run diagnosis"), " to start a run on the new case."],
           ),
           p(
-            "If a file cannot be read, the message names the file, the line and the reason, so you can fix it and try again.",
+            "Nothing is written while any file has a problem. Each problem names the file, the line and the reason, so you can fix it and try again. The same files always make the same case; importing them again says so. Imported cases join the ",
+            code("live"),
+            " dataset on the Cases page, and ",
+            b("Your imports"),
+            " lists them with their own Run diagnosis button.",
           ),
+          p("Importing is done on the computer: the phone apps only list the earlier imports."),
           tip(
             "To diagnose a system while it runs, without exporting files, use live mode: see ",
             see("live-mode", "Live mode"),
@@ -498,10 +572,19 @@ export const TOPICS: readonly HelpTopic[] = [
     sections: [
       {
         blocks: [
-          p("The ", page("/search", "Search"), " page finds:"),
+          p(
+            "Type in the search box in the header and press Enter, or open the ",
+            page("/search", "Search"),
+            " page (on a narrow screen the header has only its magnifier button). Search looks through every dataset on your server and finds:",
+          ),
           ul(
             ["cases, by id, dataset or system;"],
-            ["runs, by id, case, state, verdict word (for example INCONCLUSIVE) or root service."],
+            [
+              "runs, by id, case, dataset, state, AI mode, verdict word (for example INCONCLUSIVE) or root service.",
+            ],
+          ),
+          p(
+            "Every word you type must match. Results come in two groups, Cases and Runs, with the matching parts marked. The arrow keys move through the results, and Escape goes back to the box.",
           ),
           p("Press ", kbd("/"), " on any page to jump to the search box."),
           tip(
@@ -517,24 +600,90 @@ export const TOPICS: readonly HelpTopic[] = [
     id: "settings",
     title: "Settings",
     summary:
-      "This device's choices: appearance, the setup guide, and in the desktop app updates and folders.",
-    keywords: ["preferences", "options", "updates", "data folder", "logs folder", "restart engine"],
-    related: ["privacy", "getting-started", "troubleshooting"],
+      "The server this device uses, appearance, alerts, paired devices, the setup guide, updates and privacy.",
+    keywords: [
+      "preferences",
+      "options",
+      "theme",
+      "dark",
+      "light",
+      "appearance",
+      "updates",
+      "data folder",
+      "logs folder",
+      "config folder",
+      "forget connection",
+    ],
+    related: ["connection", "privacy", "getting-started", "troubleshooting"],
     sections: [
       {
         blocks: [
-          p("The ", page("/settings", "Settings"), " page gathers the choices this device keeps:"),
-          ul(
-            ["appearance: light, dark or the system's choice;"],
-            ["the setup guide, which you can ", page("/welcome", "open again"), " at any time."],
+          p(
+            "Open ",
+            page("/settings", "Settings"),
+            " from the header (in the desktop app also ",
+            b("File > Settings…"),
+            " or ",
+            kbd("Ctrl+,"),
+            "; on a Mac, ",
+            b("Veyltrace > Settings…"),
+            " or ",
+            kbd("⌘,"),
+            "). Its cards:",
           ),
-          p("In the desktop app it also has:"),
-          ul(
+          dl(
             [
-              "updates: check now, and whether to check at every start (off until you turn it on). A build without update signing says that updates are off in this build;",
+              "Connection",
+              [
+                "The server this device uses, and the button to the ",
+                see("connection", "Connection page"),
+                ".",
+              ],
             ],
-            ["buttons to open the data, configuration and logs folders;"],
-            ["Restart engine, after you change the configuration."],
+            ["Appearance", ["Light, dark, or System, which follows your operating system."]],
+            [
+              "Alerts",
+              [
+                "On a computer, how to get alerts on your phone. In the phone app, the ",
+                b("Phone alerts"),
+                " switches: see ",
+                see("live-mode", "Live mode"),
+                ".",
+              ],
+            ],
+            [
+              "Devices",
+              [
+                "The paired devices, with Rename and Revoke, and a link to the ",
+                page("/devices", "Devices"),
+                " page to pair a new one.",
+              ],
+            ],
+            ["First-run guide", [b("Open the setup guide again"), " reopens the guide of the first start."]],
+            [
+              "Updates (desktop app)",
+              [
+                "This version, whether the automatic check is on, and ",
+                b("Check for updates…"),
+                ", which opens the Updates window. A build without update signing says “Updates are off in this build”.",
+              ],
+            ],
+            [
+              "Privacy",
+              [
+                "What this device keeps and where. In the desktop app, ",
+                b("Open folder"),
+                " buttons for the data, settings files and logs folders; in a browser or the phone app, ",
+                b("Forget this connection…"),
+                ".",
+              ],
+            ],
+            ["About", ["The app's and the server's versions, the licence and links to the documentation."]],
+          ),
+          p(
+            "To restart the engine after you change its configuration, use ",
+            b("Engine > Restart engine"),
+            " in the desktop app.",
           ),
         ],
       },
@@ -919,17 +1068,17 @@ export const TOPICS: readonly HelpTopic[] = [
               "Choose ",
               b("Engine > Pair a phone…"),
               ", or ",
-              b("Pair a device"),
-              " on the ",
+              b("Make a pairing code"),
+              " under Pair a device on the ",
               page("/devices", "Devices"),
               " page. It shows a QR code, a code such as ",
               code("ABCDE-FGHJK"),
               ", the address and the certificate's fingerprint.",
             ],
             [
-              "In the phone app, open ",
-              b("Connection"),
-              " and tap ",
+              "In the phone app, open the Connection page: on the first start, ",
+              b("Scan or type a pairing code"),
+              " in the setup guide opens it; later, Settings > Connection. Tap ",
               b("Scan QR code"),
               ". The app asks for the camera only now. Pair within 5 minutes.",
             ],
@@ -940,7 +1089,7 @@ export const TOPICS: readonly HelpTopic[] = [
         heading: "Typing the code instead",
         blocks: [
           p(
-            "If the camera does not work, type the address and the code on the phone's Connection page (dashes, spaces and case do not matter). The phone then shows the server's certificate fingerprint in groups of 4. Compare it, group by group, with the one on the computer, and confirm only if every group matches. If any group differs, cancel: something on the network may be pretending to be your computer.",
+            "If the camera does not work, type the address and the code on the phone's Connection page, under Or type it in (dashes, spaces and case do not matter). The phone then shows the server's certificate fingerprint in groups of 4. Compare it, group by group, with the one on the computer, and confirm only if every group matches. If any group differs, cancel: something on the network may be pretending to be your computer.",
           ),
         ],
       },
@@ -962,9 +1111,13 @@ export const TOPICS: readonly HelpTopic[] = [
         heading: "Rename and revoke",
         blocks: [
           p(
-            "A phone pairs under its model name (for example “Moto g35 5G”), never the name you gave the phone, and you can change it before you pair. On the computer, the ",
+            "A phone pairs under its model name (for example “Moto g35 5G”), never the name you gave the phone, and you can change it before you pair. Later, ",
+            b("Rename"),
+            " and ",
+            b("Revoke"),
+            " on the computer's ",
             page("/devices", "Devices"),
-            " page renames or revokes it. A revoked phone stops working at once, and its alerts stop.",
+            " page (or in Settings > Devices) change its name or cut it off. A revoked phone stops working at once, and its alerts stop.",
           ),
         ],
       },
@@ -1055,7 +1208,7 @@ export const TOPICS: readonly HelpTopic[] = [
             "Every 10 seconds the watcher checks the latency and error rate of the entry services. When one breaks its normal range for long enough, it fires an alert, waits 2 minutes for data after it, and starts a diagnosis by itself. The next alert can come 15 minutes later at the earliest.",
           ),
           p(
-            "The phone app can notify you when an alert fires and when a live run is done (Connection > Phone alerts). On Android, ",
+            "The phone app can notify you when an alert fires and when a live run is done (Settings > Phone alerts in the phone app). On Android, ",
             b("Keep watching with the screen off"),
             " keeps it watching in the background; on iPhone, alerts arrive only while the app is open. Alerts are a convenience, not a pager.",
           ),
@@ -1094,19 +1247,33 @@ export const TOPICS: readonly HelpTopic[] = [
     sections: [
       {
         blocks: [
-          p("A finished run can be exported as a report:"),
+          p(
+            "A finished run's page has an ",
+            b("Export report"),
+            " group beside the run's state and AI mode:",
+          ),
           ul(
             [
               b("Markdown"),
+              " downloads ",
+              code("report-<run>.md"),
               ": the run's incident card with a header that names the case, the run, the verdict and the receipt hashes.",
             ],
             [
               b("PDF"),
-              ": a print-friendly report page, saved as PDF from the print dialog of the browser or the desktop app.",
+              " opens a print-friendly report page. Press ",
+              b("Save as PDF"),
+              " there and choose “Save as PDF” (or “Microsoft Print to PDF”) as the printer in the print dialog. ",
+              b("← Back to the run"),
+              " returns.",
             ],
           ),
           p(
-            "The phone apps cannot print. There you share the Markdown through the phone's share sheet, or copy it; the console then shows the text so you can see what was copied.",
+            "The phone apps cannot print, so they have no PDF button. There ",
+            b("Share report"),
+            " opens the phone's share sheet, or ",
+            b("Copy report"),
+            " copies the Markdown; the console then shows the text so you can see what was copied.",
           ),
           p(
             "The Card part of a run page also has ",
@@ -1139,13 +1306,28 @@ export const TOPICS: readonly HelpTopic[] = [
             ["g then i", ["Go to Import."]],
             ["g then h", ["Go to Help."]],
             ["g then s", ["Go to Settings."]],
-            ["Esc", ["Close a dialog or drawer."]],
+            ["j", ["Next part of a run (on a run page)."]],
+            ["k", ["Previous part of a run (on a run page)."]],
+            ["Esc", ["Close a dialog or a panel."]],
           ),
-          p("Shortcuts never fire while you type in a field."),
+          p(
+            "Shortcuts do nothing while you type in a field, or while Ctrl, Alt or ⌘ is held down. Press the second key of “g then …” within about a second and a half.",
+          ),
           p({ action: "shortcuts", text: "Show the shortcuts list" }),
           p(
             "Elsewhere: the graph takes the arrow keys, + or =, − and 0 when it has the focus, and “Skip to content” is the first stop of the Tab key on every page.",
           ),
+        ],
+      },
+      {
+        heading: "In the desktop app",
+        blocks: [
+          dl(
+            ["Ctrl+,", ["Open Settings (⌘, on a Mac)."]],
+            ["Ctrl+R", ["Reload the page (⌘R on a Mac)."]],
+            ["Ctrl+Q", ["Quit Veyltrace (⌘Q on a Mac)."]],
+          ),
+          p("Help > Keyboard shortcuts in the menu bar opens this page."),
         ],
       },
     ],
@@ -1196,13 +1378,13 @@ export const TOPICS: readonly HelpTopic[] = [
             [
               "Each console (browser, desktop or phone app)",
               [
-                "In that device's own storage: the server address, the certificate fingerprint it paired with, its token, the theme, the last dataset and page, and whether the setup guide was finished.",
+                "In that device's own storage: the server address, the certificate fingerprint it paired with, its token (except in the Android app, below), the theme, the last dataset and page, and whether the setup guide was finished. Settings > Privacy lists them.",
               ],
             ],
             [
               "The phone app",
               [
-                "Runs no engine and keeps no runs; it shows what your server holds. On Android, its token is kept encrypted with a key in the Android Keystore, which cannot be copied out of the phone.",
+                "Runs no engine and keeps no runs; it shows what your server holds. On Android, the token is stored encrypted, with a key held in the phone's Android Keystore that cannot be copied off the phone; Connection shows only “Token saved”. On iPhone, the token is in the app's own storage. While phone alerts are on, the alert watcher keeps its own copy of the token in the app's private files.",
               ],
             ],
           ),
@@ -1222,9 +1404,19 @@ export const TOPICS: readonly HelpTopic[] = [
         heading: "Updates only when you ask",
         blocks: [
           p(
-            "The desktop app checks for updates only when you click ",
+            "The desktop app looks for updates only when you ask. Open the Updates window with ",
+            b("Help > Check for updates…"),
+            " or ",
+            b("Check for updates…"),
+            " in Settings > Updates, then press ",
             b("Check now"),
-            ", or at every start if you turn that on in the Updates window. It is off until you do. An update is verified against its signature before it installs, and installs only after you confirm.",
+            ". The switch ",
+            b("Check for updates when Veyltrace starts"),
+            " is off until you turn it on; then the app asks GitHub for the latest version number once per start and sends nothing about you or your data. An update downloads and installs only after you press ",
+            b("Install and restart"),
+            " and confirm with ",
+            b("Install now"),
+            ", and its signature is checked first. A build made without the update signing key says “Updates are off in this build” and never checks.",
           ),
         ],
       },
@@ -1290,7 +1482,11 @@ export const TOPICS: readonly HelpTopic[] = [
             [
               "On a phone, check that it is on the same Wi-Fi or Tailscale network as the computer, and see the next two answers.",
             ],
-            ["Check the address on the ", page("/connection", "Connection"), " page."],
+            [
+              "Check the address on the ",
+              page("/connection", "Connection"),
+              " page (Settings > Connection, or Open Connection in the header's status panel).",
+            ],
           ),
         ],
       },
