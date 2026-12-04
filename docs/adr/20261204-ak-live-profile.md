@@ -79,7 +79,7 @@ We choose **1**. New engine keys stay out of the base files, as `anomara.tsfm` d
   - `grid_steps(step, span)` gives a grid's size without building it.
   - The `grid` mapping now rejects unknown keys, because its two guards are absent from the default file and a misspelt one must not pass.
 - **Causalith's CI test** ([05-causalith §3.7](../engines/05-causalith.md)). It mirrors the floor, because it has the same effective-step code and builds a grid of span/step rows. It reads Anomara's `grid.min_metric_step_s`, so the two cannot drift; #245 asks for the two to change together. The cap is not mirrored: with the floor, the CI grid is bounded too.
-- **Causync** also computes effective steps ([04-causync §3.1](../engines/04-causync.md)), but only to take a median and a quantile; it builds no grid of that step. It reads no Anomara key, so the profile does not reach it. On the stalled trial snapshot it took 0.19 s.
+- **Causync** also computes effective steps ([04-causync §3.1](../engines/04-causync.md)), but it keeps only their median and a quantile. Its co-movement grid uses the larger of two sources' steps, and one of them is always a 10 s trace or log bucket, so it cannot get a microsecond grid. It reads no Anomara key, so the profile does not reach it. On the stalled trial snapshot it took 0.19 s with the profile and 0.25 s without.
 
 ## Alternatives considered
 
