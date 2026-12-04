@@ -244,6 +244,8 @@ fn boot(app: &AppHandle) {
         let _ = main.hide();
     }
     let app = app.clone();
+    // This thread ends once the console shows. The engine does not end with it: `Engine::spawn`
+    // starts every child on the spawner thread, which lives as long as the app (engine.rs).
     thread::spawn(move || {
         match start_engine(&app) {
             Ok((port, generation)) => match show_main(&app, port) {

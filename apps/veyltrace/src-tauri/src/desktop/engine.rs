@@ -2,7 +2,14 @@
 //!
 //! The child never outlives the shell. On Windows it runs in a job object that kills it when the
 //! shell's last handle closes, which also covers a shell crash. On Unix it leads its own process
-//! group, which `stop` signals as a whole; on Linux the kernel also signals it if the shell dies.
+//! group, which `stop` signals as a whole; on Linux the kernel also sends it SIGTERM when the
+//! shell dies (the parent-death signal).
+//!
+//! Linux sends that signal when the *thread* that started the child exits, not when the process
+//! does (prctl(2): the parent "is considered to be the thread that created this process"). The
+//! shell starts engines from threads that end soon after (boot, Try again, the network toggle,
+//! a new pairing), and v1.0.0 lost its engine about a second after it was ready. So every child
+//! is started on one thread that lives as long as the app (`spawner`), whichever thread asks.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -101,17 +108,74 @@ fn command(spec: &LaunchSpec) -> Command {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
         #[cfg(target_os = "linux")]
-        // SAFETY: prctl is async-signal-safe; nothing else runs between fork and exec here.
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
+        {
+            // Read before the fork. A child whose parent is already gone when it arms the signal
+            // would never get it, so it checks that the shell is still its parent and gives up.
+            let shell = std::process::id();
+            // SAFETY: prctl and getppid are async-signal-safe, and the error is built without
+            // allocating; nothing else runs between fork and exec here.
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if u32::try_from(libc::getppid()).ok() != Some(shell) {
+                        return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                    }
+                    Ok(())
+                });
+            }
         }
     }
     cmd
+}
+
+/// The thread every child process is started on (see the module comment). It lives until the
+/// process exits: the channel's sender is kept in a static, so the thread's loop never ends.
+mod spawner {
+    use std::io;
+    use std::panic::{self, AssertUnwindSafe};
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Mutex, PoisonError};
+    use std::thread;
+
+    type Job = Box<dyn FnOnce() + Send>;
+
+    static JOBS: Mutex<Option<Sender<Job>>> = Mutex::new(None);
+
+    /// Run `job` on the spawner thread and return what it returns. The caller waits; `job` must
+    /// not call `run` itself.
+    pub fn run<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> io::Result<T> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        let job: Job = Box::new(move || {
+            let _ = reply.send(job());
+        });
+        jobs()?.send(job).map_err(|_| stopped())?;
+        answer.recv().map_err(|_| stopped())
+    }
+
+    /// The spawner's queue, starting the thread on first use.
+    fn jobs() -> io::Result<Sender<Job>> {
+        let mut jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(sender) = jobs.as_ref() {
+            return Ok(sender.clone());
+        }
+        let (sender, queue) = mpsc::channel::<Job>();
+        thread::Builder::new().name("veyltrace-spawner".to_owned()).spawn(move || {
+            for job in queue {
+                // A panicking job (only possible where panics unwind, as in tests) must not end
+                // this thread: its children would get the parent-death signal. The caller sees
+                // the dropped reply as an error.
+                let _ = panic::catch_unwind(AssertUnwindSafe(job));
+            }
+        })?;
+        *jobs = Some(sender.clone());
+        Ok(sender)
+    }
+
+    fn stopped() -> io::Error {
+        io::Error::other("the thread that starts the engine did not answer")
+    }
 }
 
 /// A child process and, on Windows, the job object holding it and everything it starts.
@@ -122,7 +186,12 @@ struct Tree {
 }
 
 impl Tree {
-    fn spawn(mut cmd: Command) -> io::Result<Tree> {
+    /// Start `cmd` on the spawner thread, whichever thread calls this.
+    fn spawn(cmd: Command) -> io::Result<Tree> {
+        spawner::run(move || Tree::spawn_here(cmd))?
+    }
+
+    fn spawn_here(mut cmd: Command) -> io::Result<Tree> {
         // `mut` only where the job setup may have to kill the child.
         #[cfg(windows)]
         let mut child = cmd.spawn()?;
@@ -466,6 +535,86 @@ mod tests {
         assert_eq!(fs::read_to_string(&second).unwrap(), "");
         assert_eq!(log_tail(&dir.join("engine.1.log"), 10), "one\ntwo\nthree");
         assert_eq!(log_tail(&dir.join("missing.log"), 10), "");
+    }
+
+    /// A stand-in engine: a process that runs for 30 s unless it is stopped.
+    fn sleeper() -> LaunchSpec {
+        let (program, args): (&str, &[&str]) =
+            if cfg!(windows) { ("cmd", &["/C", "ping -n 30 127.0.0.1 >NUL"]) } else { ("sleep", &["30"]) };
+        LaunchSpec {
+            program: PathBuf::from(program),
+            args: args.iter().map(OsString::from).collect(),
+            env: vec![],
+            cwd: std::env::temp_dir(),
+        }
+    }
+
+    /// Long enough for a signal sent when a thread exits to have arrived (a priori: the kernel
+    /// sends it during the thread's exit, so the child is gone within milliseconds).
+    const SETTLE: Duration = Duration::from_millis(500);
+
+    /// Start the stand-in engine on a thread of its own that ends at once, as `boot()`, Try
+    /// again, the network toggle and a new pairing do.
+    fn start_on_a_short_thread(log: &Path) -> Engine {
+        let (spec, log) = (sleeper(), log.to_path_buf());
+        thread::spawn(move || Engine::spawn(&spec, &log).unwrap()).join().unwrap()
+    }
+
+    #[test]
+    fn every_child_starts_on_one_thread_that_outlives_its_callers() {
+        let asked_from_a_short_thread =
+            thread::spawn(|| spawner::run(|| thread::current().id()).unwrap()).join().unwrap();
+        let asked_from_here = spawner::run(|| thread::current().id()).unwrap();
+        assert_eq!(asked_from_a_short_thread, asked_from_here);
+        assert_ne!(asked_from_here, thread::current().id());
+        // A job that panics leaves the thread running.
+        assert!(spawner::run(|| panic!("job panicked")).is_err());
+        assert_eq!(spawner::run(|| thread::current().id()).unwrap(), asked_from_here);
+    }
+
+    #[test]
+    fn an_engine_outlives_the_thread_that_started_it_across_restarts() {
+        let dir = std::env::temp_dir().join(format!("vt-app-test-{}-lifetime", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("engine.log");
+        let mut engine = start_on_a_short_thread(&log);
+        thread::sleep(SETTLE);
+        assert!(engine.exited().is_none(), "the engine stopped when the thread that started it ended");
+        for _restart in 0..2 {
+            // A restart stops the running engine, then starts the next one on a new short thread.
+            #[cfg(unix)]
+            let previous = engine.tree.child.id();
+            drop(engine);
+            #[cfg(unix)]
+            {
+                // SAFETY: signal 0 only checks whether the process exists.
+                let alive = unsafe { libc::kill(previous as libc::pid_t, 0) } == 0;
+                assert!(!alive, "the previous engine is still running");
+            }
+            engine = start_on_a_short_thread(&log);
+            thread::sleep(SETTLE);
+            assert!(engine.exited().is_none(), "a restarted engine stopped with its thread");
+        }
+    }
+
+    /// The engine still dies with the app: the signal is armed, and only the thread that starts
+    /// the child decides when it fires. Started without the spawner, on a thread that ends at
+    /// once, the child gets it as soon as that thread exits, as v1.0.0's engine did.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_parent_death_signal_is_armed() {
+        use std::os::unix::process::ExitStatusExt;
+        let spec = sleeper();
+        let mut child = thread::spawn(move || command(&spec).spawn().unwrap()).join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "no parent-death signal within 10 s");
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.signal(), Some(libc::SIGTERM));
     }
 
     #[test]
