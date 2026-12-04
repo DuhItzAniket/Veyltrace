@@ -110,7 +110,7 @@ Workflow: [.github/workflows/ci.yml](../.github/workflows/ci.yml). Runs on every
 | `detect` (not required) | always | shell step: `git -c core.quotePath=false diff --name-only --no-renames origin/<base>...HEAD` | decides which jobs below run (§5.3); the gates fail closed, so if `detect` fails the gated jobs run |
 | `lanes` | PRs (also on label changes) | `uv run scripts/check_lanes.py --author <login> --labels "<labels>" --base origin/<base>` and `--verify-codeowners` | changed files inside the author's lane or `cross-lane` label (labels read from the API when the job runs, not from the event); `CODEOWNERS` generated from `lanes.yml` |
 | `agent-files` | always | `uv run --no-project python scripts/sync_agent_files.py --check` | `.claude/skills` = `.agents/skills`; nested `CLAUDE.md` beside every nested `AGENTS.md`; no duplicate rule files; size limits |
-| `docs` | always | `uv run --no-project python scripts/check_links.py` | relative links and `#anchors` in every `*.md` |
+| `docs` | always | `uv run --no-project python scripts/check_links.py`; `uv run --no-project python apps/veyltrace/scripts/rust_notices.py --check` | relative links and `#anchors` in every `*.md`; `apps/veyltrace/THIRD_PARTY_RUST.txt` matches `Cargo.lock` (the app's own version left out, #685) |
 | `lint` | workspace exists and non-doc files changed | `uv run python scripts/check.py --lint` | ruff check + ruff format check |
 | `types` | same | `uv run python scripts/check.py --types` | pyright (strict in engines) |
 | `tests` | same | `uv run python scripts/check.py --tests` | pytest: unit, golden, property, integration, e2e synth, replay |

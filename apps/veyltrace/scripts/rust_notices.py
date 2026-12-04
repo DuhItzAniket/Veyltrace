@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from collections import defaultdict
@@ -70,9 +71,15 @@ class Crate:
     proc_macro_only: bool = True
 
 
+#: The app's own entry in Cargo.lock: its version changes at every release, not the crates' notices.
+OWN_VERSION = re.compile(rb'(\[\[package\]\]\nname = "veyltrace-app"\nversion = )"[^"\n]*"')
+
+
 def lock_digest(lock: Path = LOCK) -> str:
-    # Line endings normalised: a Windows checkout with autocrlf has the same lock as Linux.
-    return hashlib.sha256(lock.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    # Line endings normalised: a Windows checkout with autocrlf has the same lock as Linux. The
+    # app's own version is left out, so a release's version bump does not fail `--check` (#685 review).
+    text = lock.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(OWN_VERSION.sub(rb'\1"*"', text)).hexdigest()
 
 
 def cargo_metadata(target: str) -> dict[str, Any]:

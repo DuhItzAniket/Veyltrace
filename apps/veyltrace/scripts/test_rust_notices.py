@@ -123,3 +123,20 @@ def test_licence_files_are_found_case_insensitively_and_normalised(tmp_path: Pat
 def test_the_committed_file_matches_the_committed_lock() -> None:
     text = rn.OUT.read_text(encoding="utf-8")
     assert rn.recorded_digest(text) == rn.lock_digest(), "run apps/veyltrace/scripts/rust_notices.py"
+
+
+def test_the_apps_own_version_bump_keeps_the_digest(tmp_path: Path) -> None:
+    # A release raises veyltrace-app's version in Cargo.lock; the crates' notices do not change, so
+    # `--check` must still pass (#685 review). Any other change to the lock changes the digest.
+    lock = rn.LOCK.read_bytes()
+    marker = b'name = "veyltrace-app"\nversion = "'
+    assert lock.replace(b"\r\n", b"\n").count(marker) == 1
+    bumped = tmp_path / "bumped.lock"
+    text = lock.replace(b"\r\n", b"\n")
+    start = text.index(marker) + len(marker)
+    end = text.index(b'"', start)
+    bumped.write_bytes(text[:start] + b"9.9.9" + text[end:])
+    assert rn.lock_digest(bumped) == rn.lock_digest()
+    other = tmp_path / "other.lock"
+    other.write_bytes(text.replace(b'name = "tokio"\nversion = "', b'name = "tokio"\nversion = "0', 1))
+    assert rn.lock_digest(other) != rn.lock_digest()
