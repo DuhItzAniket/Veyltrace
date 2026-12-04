@@ -365,8 +365,8 @@ function SampleStep({ onRun }: { onRun: (runId: string) => void }) {
   return (
     <div className="welcome-body">
       <p>
-        Each sample is a recorded outage of a small shop system. Veyltrace looks at its metrics, logs and
-        traces, ranks the likely root causes and checks them. This takes a few seconds, with AI off.
+        Each sample is a small synthetic outage that comes with Veyltrace. The engine reads its metrics, logs
+        and traces, ranks the likely root causes and checks them, with AI off.
       </p>
       <fieldset className="welcome-choices">
         <legend>Sample incident</legend>
