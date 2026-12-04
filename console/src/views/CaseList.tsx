@@ -247,6 +247,9 @@ export function CaseList() {
         </div>
         {list !== undefined && dataset !== undefined && (
           <div className="toolbar">
+            <Link className="btn" to="/import">
+              Import telemetry
+            </Link>
             <label className="inline-field">
               Dataset
               <select
@@ -270,14 +273,19 @@ export function CaseList() {
       {list === undefined ? (
         datasetsError === null && <CasesSkeleton label="Loading datasets…" />
       ) : dataset === undefined ? (
-        <p className="empty">No datasets on this machine yet.</p>
+        <p className="empty">
+          No datasets on this machine yet. <Link to="/import">Import telemetry</Link> from your own system to
+          make a case.
+        </p>
       ) : (
         <>
           {casesError !== null && <Failure error={casesError} />}
           {page === undefined ? (
             casesError === null && <CasesSkeleton label="Loading cases…" />
           ) : page.items.length === 0 ? (
-            <p className="empty">This dataset has no cases yet.</p>
+            <p className="empty">
+              This dataset has no cases yet. <Link to="/import">Import telemetry</Link> to add one.
+            </p>
           ) : (
             <>
               <div className="table-wrap">

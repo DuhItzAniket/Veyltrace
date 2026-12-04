@@ -17,7 +17,7 @@
 // page loads; the target origin and the pin travel in headers. The link's own failures carry
 // `X-Veyltrace-Link-Error` and become `LinkError` (or `GatewayUnreachable` when the gateway is away).
 import type { ConfigLock } from "../../contracts/generated/ts";
-import type { ErrorBody, RunRequest, paths } from "../../contracts/generated/ts/api";
+import type { ErrorBody, ImportRequest, RunRequest, paths } from "../../contracts/generated/ts/api";
 import { type Connection, loadConnection, saveConnection } from "./connection";
 
 /** Dispatched on `window` when the gateway answers 401, so the router can open the Connection screen. */
@@ -140,12 +140,16 @@ function target(c: Connection, path: string, query: Query = {}, extra: Record<st
   return { href: `http://127.0.0.1:${String(link.port)}${rest}`, headers };
 }
 
-/** A non-2xx gateway response, carrying the `{error: {code, message}}` body (06 §3.1). */
+/**
+ * A non-2xx gateway response, carrying the `{error: {code, message}}` body (06 §3.1). `body` is the
+ * whole parsed answer, for the routes that add to the envelope (the import's per-file reports).
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly body: unknown = null,
   ) {
     super(message);
   }
@@ -262,6 +266,7 @@ async function failure(response: Response, c: Connection): Promise<ApiError | Ga
     response.status,
     body?.error.code ?? "http_error",
     body?.error.message ?? `HTTP ${String(response.status)}`,
+    body,
   );
 }
 
@@ -365,6 +370,20 @@ export const api = {
   /** "Diagnose now": snapshot the last `beforeMin` minutes (gateway default when omitted), queue the runs. */
   liveDiagnose: (beforeMin?: number) =>
     post("/api/v1/live/diagnose", {}, beforeMin === undefined ? {} : { before_min: beforeMin }),
+  /** Imports on this machine, newest first, and the size and file limits of a new one (06 §3.7). */
+  imports: () => get("/api/v1/imports", {}),
+  /**
+   * Turn exported OTLP/JSON files into a case (201). 422 `import_invalid` (and the time refusals)
+   * carry every file's report in `ApiError.body` (`ImportRejected`); 413 when the files are too big.
+   */
+  importTelemetry: (request: ImportRequest) => post("/api/v1/imports", {}, request),
+  /** Run an imported case with the live alert protocol, as "Diagnose now" would (06 §3.7). */
+  diagnoseImport: (caseId: string, aiMode?: "off" | "record") =>
+    post(
+      "/api/v1/imports/{case_id}/diagnose",
+      { case_id: caseId },
+      aiMode === undefined ? {} : { ai_mode: aiMode },
+    ),
   /** Paired devices; 403 `admin_required` unless this is the gateway's computer or an admin device. */
   devices: () => get("/api/v1/devices", {}),
   /** A one-time pairing code (201), its QR code and where devices should connect; admin only. */
