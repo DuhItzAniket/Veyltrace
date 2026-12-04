@@ -26,6 +26,7 @@ Adds to the root [AGENTS.md](../../AGENTS.md) and never overrides it.
 | Build the runtime | `pnpm -C apps/veyltrace build-runtime` |
 | Build the installer | `pnpm -C apps/veyltrace bundle` |
 | Check a bundle against the checkout | `uv run python apps/veyltrace/scripts/smoke_bundle.py [--runtime <dir>]` |
+| Check the built app keeps its engine (Linux: under Xvfb) | `uv run python apps/veyltrace/scripts/smoke_app.py [--app <binary>]` |
 | Android APK | `pnpm -C apps/veyltrace android` |
 
 ## Never
