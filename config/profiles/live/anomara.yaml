@@ -1,0 +1,21 @@
+# config/profiles/live/anomara.yaml: Anomara keys of the live profile (ADR 20261204-ak-live-profile).
+# Merged over config/anomara.yaml for runs of dataset `live` only (the gateway's OTLP snapshots,
+# docs/06 §3.4): mappings merge key by key, other values replace the base value. No benchmark run
+# reads this file. A live run's config.lock.json holds the merged values and core.profile = live,
+# so replay needs no profile. Keys: docs/engines/03-anomara.md §4. Owner: Observe lane.
+
+grid:
+  # Floor of a metric series' effective step (03-anomara §3.1), whole seconds. A priori: at or
+  # below every metric interval known here (OpenTelemetry SDK metric export interval, default
+  # 60 s, OTEL_METRIC_EXPORT_INTERVAL; Prometheus scrape_interval, default 1 min; RCAEval's 1 s
+  # rows), so only sub-second spacing moves. Such spacing comes from several attribute sets
+  # flattened into one series: the Go SDK's otel.sdk.exporter.operation.duration_* points arrived
+  # 132 µs apart in the #685 customer trial, and their grid of millions of steps kept BOCPD busy
+  # for more than 25 min on a 20-minute snapshot.
+  min_metric_step_s: 1
+  # A series whose grid over [baseline start, incident end) would hold more steps is not scored
+  # (flat rows, a warning and an EngineResult note), instead of walking every step. A priori: about
+  # 6x the longest live grid at the floor above (core.windows spans 1,680 s, so 1,680 one-second
+  # steps), so it fires only if the floor is lowered or the windows are widened; BOCPD then costs
+  # at most about 0.7 s per series (70 µs per step, measured 4 Dec 2026 on the trial laptop).
+  max_steps: 10000

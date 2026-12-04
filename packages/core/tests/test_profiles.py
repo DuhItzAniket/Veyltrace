@@ -86,6 +86,29 @@ def test_profile_for_names_only_the_live_dataset() -> None:
     assert [profile_for(d) for d in NON_LIVE] == [None] * len(NON_LIVE)
 
 
+#: The keys the repo's live profile sets (config/profiles/live/*.yaml), as (section, dotted key, value).
+LIVE_KEYS = (("anomara", "grid.min_metric_step_s", 1), ("anomara", "grid.max_steps", 10000))
+
+
+def test_the_repo_live_profile_is_locked_by_live_runs() -> None:
+    """Not vacuous: the repo has a live profile, and a live run's lock is the golden lock plus
+    exactly the profile's keys and core.profile (with the gateway's protocol override)."""
+    assert (REPO_CONFIG / PROFILES_DIRNAME / LIVE_PROFILE / "anomara.yaml").is_file()
+    overrides = {"core.alert.protocol": "live"}  # what the gateway queues live runs with (06 §3.4)
+    live = resolve_config(overrides, config_dir=REPO_CONFIG, dataset=LIVE_DATASET, ai_mode="off")
+    locked = sections(live)
+    assert locked["core"].pop(PROFILE_KEY) == LIVE_PROFILE
+    for section, dotted, value in LIVE_KEYS:
+        *parents, leaf = dotted.split(".")
+        node = locked[section]
+        for part in parents:
+            node = node[part]
+        assert node.pop(leaf) == value
+    base = json.loads(GOLDEN_LOCK.read_bytes())["sections"]
+    base["core"]["alert"]["protocol"] = "live"
+    assert locked == base
+
+
 # ---------------------------------------------------------------------------------------------
 # Merge rules, recording and replay, on a copy of the config
 
