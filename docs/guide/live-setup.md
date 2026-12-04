@@ -35,6 +35,9 @@ Read [§8 Limits](#8-limits-read-them-before-you-trust-a-live-verdict) before yo
     - the gateway's peak memory was 787 MiB over 3 hours;
     - it used about 0.36 of a CPU core on average (*estimate* from process CPU time);
     - a snapshot took about 2 MiB on disk and a run folder 2 to 2.5 MiB, and the data folder's cache grew by about 1.6 MiB per snapshot.
+  - Measured in one re-test of Veyltrace 1.0.1 (same demo, load and laptop, about 1.7 hours):
+    - the gateway's peak memory was 653 MiB;
+    - each diagnosis runs in its own analysis process, which used up to 230 MiB with the live profile ([§6](#6-livesystem-entry-services-and-the-live-profile)). Without the profile, one run grew to 2.7 GiB before it was stopped.
 
 ## 2. Turn live mode on
 
@@ -74,6 +77,7 @@ Other live keys, for reference (`config/gateway.yaml` documents each one):
 | `live.snapshot_before_min` | 20 | minutes before the trigger that a snapshot holds |
 | `live.settle_s` | 120 | data seconds after an alert that the watcher's snapshot holds |
 | `live.max_body_mb` | 16 | largest OTLP request, before and after gzip (larger: 413) |
+| `live.otlp_keep_alive_s` | 120 | how long the receiver keeps an idle connection open; keep it above your Collector's idle-connection timeout (90 s by default) |
 | `live.future_tolerance_s` | 300 | a batch further ahead of this machine's clock is refused |
 | `watcher.interval_s` / `watcher.cooldown_s` | 10 / 900 | how often the watcher checks, and the least time between two alerts |
 
@@ -92,6 +96,7 @@ The receiver accepts only loopback connections, so the Collector must reach this
 
 - **On Docker Desktop, every container can reach the gateway's loopback ports,** through the same forwarding, not only your Collector. Set `api.auth_required: true` in `config/gateway.yaml` if containers you don't fully trust run there, such as third-party images; the API then asks for the token ([SECURITY.md](../../SECURITY.md#loopback-by-default)). The OTLP receiver cannot be protected that way: any of those containers can send it telemetry.
 - **Inside a container, `127.0.0.1` is the container itself.** The Collector then logs `Exporting failed. Will retry the request after interval.` (at info level), and the Live page says "not receiving".
+  - The same line now and then, with `Post "http://…/v1/…": EOF`, while the Live page says receiving and `requests.accepted` keeps growing, is a retried request, not a broken setup: the Collector sends it again a few seconds later. A re-test before the fix logged it 3 times in about 2.6 hours. v1.0.1 keeps idle connections open longer (`live.otlp_keep_alive_s`), which should make it rare; that has not been re-tested live yet. If your config folder is a copy made before v1.0.1, add that key (start-up names it when it is missing).
 - **On Linux with Docker Engine, `--add-host=host.docker.internal:host-gateway` does not help.** The name then resolves to the Docker bridge's address (often `172.17.0.1`), and the receiver does not listen there. This follows from the loopback-only bind; it was not tested.
 - **For remote systems,** the Collector on this machine listens on the network for the remote ones. Protect its own OTLP receiver as the Collector's documentation describes. Veyltrace's receiver never accepts connections from other machines ([SECURITY.md](../../SECURITY.md#loopback-by-default)); on Docker Desktop, containers on this machine do reach it (above).
 - **The endpoint is a base URL, with no `/v1/traces`.** The exporter adds `/v1/traces`, `/v1/metrics` and `/v1/logs` itself.
@@ -277,7 +282,7 @@ service:
 
 What to expect from the demo:
 - Its `flagd` and `flagd-ui` telemetry is dropped on purpose and counted in `scrub.dropped_rows` ([§4](#4-service-names)).
-- Its `load-generator` is a traffic source, not an entry service.
+- Its `load-generator` is a traffic source, not an entry service. It can still appear among the candidates, and so can the Collector itself (`otel-collector`, `otelcol-contrib`), because the Collector sends its own telemetry ([§8](#8-limits-read-them-before-you-trust-a-live-verdict)).
 - Upstream 3.1.0 gives `product-catalog` a 20 MiB memory limit. In the trial it sat at 18 of 20 MiB and then stopped answering. Raise the limit if you want planned faults on a healthy system.
 
 ## 4. Service names
@@ -326,7 +331,7 @@ When it fires:
 3. It writes a snapshot of [breach − 20 min, breach + 2 min].
 4. It queues the runs, one per `live.ai_modes`, AI off first.
 
-The next alert can fire 15 minutes later at the earliest (`watcher.cooldown_s`).
+The next alert can fire 15 minutes later at the earliest (`watcher.cooldown_s`). Until then, the watcher skips the data that could not start a new alert, so `watcher.checks` stops growing for about 9.5 minutes after an alert (`cooldown_s` minus the 5.5 minutes it needs to judge a bucket), while `watcher.state` says `watching`. That is expected, not a hang.
 
 The watcher sees only the entry services. A failure on a path that carries a small share of the entry traffic may not move them. In the trial, a checkout path that failed every request moved the entry error rate by about 2%, and the watcher stayed silent.
 
@@ -411,7 +416,7 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 | `dropped.too_large`, `future`, `no_time` | batches the buffer refused | 0 |
 | `scrub.dropped_rows`, `scrub.dropped_attributes` | rows and attributes the scrub removed ([§4](#4-service-names)) | grows only with flagd, Chaos Mesh or Istio sidecars |
 | `watcher.state` | `watching`; `settling` while an alert waits for its 2 minutes; `off` | `watching` |
-| `watcher.checks`, `alerts`, `last_check_ms`, `last_error` | checks so far, alerts fired, the cost of the last check, the last failure | `checks` grows every 10 s; `last_error` null |
+| `watcher.checks`, `alerts`, `last_check_ms`, `last_error` | checks so far, alerts fired, the cost of the last check, the last failure | `checks` grows every 10 s, except for about 9.5 minutes after an alert ([§5.2](#52-the-alert-watcher)); `last_error` null |
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
@@ -420,6 +425,8 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 | Start-up fails: `cannot listen for OTLP on 127.0.0.1:4319` | another program holds the port | set `live.otlp_port`, and the same port in the endpoint |
 | Start-up fails: `config/profiles/live: causalith.yml is not a config section file` (exit 4) | a file in the live profile is not named `<section>.yaml` ([§6](#6-livesystem-entry-services-and-the-live-profile)) | rename it as the message says, or move it out of the folder |
 | "not receiving"; `requests.accepted` stays 0 | the Collector cannot reach the receiver: `127.0.0.1` inside a container, Linux Docker Engine ([§3.1](#31-the-endpoint)), the exporter missing from a pipeline, or a wrong port | read the Collector's `Exporting failed` lines; fix the endpoint or the pipeline |
+| The Collector logs `Exporting failed` with `EOF` now and then, but `requests.accepted` keeps growing | the receiver closed an idle connection as the Collector reused it; the Collector retries the request | nothing; if it happens often, check that `live.otlp_keep_alive_s` is above the Collector's idle-connection timeout |
+| Start-up fails: `config/gateway.yaml: missing key live.otlp_keep_alive_s` | a config folder copied before v1.0.1 | add `otlp_keep_alive_s: 120` under `live:` |
 | `requests.rejected` grows | the gateway log's `otlp_rejected` line gives the status and code: 415 `unsupported_encoding` (compression other than gzip), 415 `unsupported_media_type`, 413 `body_too_large` (a request over `live.max_body_mb`), 400 `malformed_body` or `invalid_capture`, 500 `conversion_failed` (a Veyltrace bug: please report it) | `compression: gzip` or `none`; smaller batches (`send_batch_max_size` of the batch processor) |
 | `dropped.future` grows | a source's clock runs more than 5 minutes ahead of this machine | fix that clock (NTP) |
 | A service, or its metrics or logs, is missing | no usable `service.name` ([§4](#4-service-names)) | look for `infralume.rows_dropped` in the gateway log; use the transform; set `OTEL_SERVICE_NAME` |
@@ -456,6 +463,6 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 - diagnoses run in a separate process, so the receiver and the watcher keep answering during a run;
 - the live profile keeps sub-second metrics from stalling a diagnosis.
 
-It did not change the detection and verdict limits above.
+It did not change the detection and verdict limits above. A re-test of v1.0.1 on 4 Dec 2026, on the same laptop and load, planted 3 of the same faults (payment, cart and recommendation failures): right service in 0 of 3, 2 NO_FAULT, the watcher fired on 1 (cart), and the cart verdict blamed frontend again (CONFIRMED, high, on the manual run). The no-fault window was NO_FAULT, and the watcher raised no false alarm in about 97 minutes. One run per window, so it says nothing about small differences from v1.0.0.
 
 **Data stays on the machine.** The receiver, the buffer, the snapshots and the runs are all on this machine. An AI run calls a model runtime on this machine; a remote one needs the explicit opt-in `VEYLTRACE_ALLOW_REMOTE_LLM=1`. Snapshots and run folders hold your telemetry, span names, attributes and log bodies included, so treat the data folder as you treat your logs.
