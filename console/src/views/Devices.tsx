@@ -23,6 +23,7 @@ import {
   listedNames,
   useDeviceActions,
 } from "./deviceActions";
+import { HelpLink } from "./Help";
 import { Failure, Skeleton, shownError } from "./ui";
 
 const NOT_REACHABLE =
@@ -198,7 +199,10 @@ function PairingPanel({
   const code = shown?.code ?? null;
   return (
     <section className="card pair-panel" aria-labelledby="pair-device-heading">
-      <h3 id="pair-device-heading">Pair a device</h3>
+      <div className="title-row">
+        <h3 id="pair-device-heading">Pair a device</h3>
+        <HelpLink topic="pairing" />
+      </div>
       <p className="muted small">
         Makes a one-time code that a phone scans in its Veyltrace app (Connection &gt; Scan QR code), or that
         a browser types in on its Connection screen. The code works once, for a few minutes, and disappears
@@ -325,7 +329,10 @@ export function Devices() {
     <section aria-labelledby="devices-heading">
       <div className="page-head">
         <div>
-          <h2 id="devices-heading">Devices</h2>
+          <div className="title-row">
+            <h2 id="devices-heading">Devices</h2>
+            <HelpLink topic="devices" />
+          </div>
           <p className="muted">
             Phones and browsers paired with this Veyltrace server. Each has its own access token; revoke one
             to cut it off without touching the others.
@@ -350,6 +357,10 @@ export function Devices() {
             ) : items.length === 0 ? (
               <div className="empty">
                 <p>No device is paired yet.</p>
+                <p className="small">
+                  Make a pairing code under Pair a device, then scan it with the Veyltrace phone app or type
+                  it in on another browser&apos;s Connection screen.
+                </p>
               </div>
             ) : (
               <div className="table-wrap">

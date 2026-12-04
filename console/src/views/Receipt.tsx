@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ReplayHash, ReplayReport, RunManifest, RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, api } from "../api";
+import { HelpLink } from "./Help";
 import { useGatewayAway } from "./away";
 import { Chip, Failure, HashText, RefreshFailure, type Tone, refreshError, shownError } from "./ui";
 
@@ -205,7 +206,10 @@ export function ReceiptPanel(props: {
   return (
     <section aria-label="Receipt and replay" className="card">
       <div className="card-head">
-        <h3>Receipt and replay</h3>
+        <div className="title-row">
+          <h3>Receipt and replay</h3>
+          <HelpLink topic="receipt" />
+        </div>
         <button
           type="button"
           className="btn btn-primary"

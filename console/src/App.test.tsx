@@ -68,6 +68,14 @@ describe("app shell", () => {
     expect(nav.getByRole("link", { name: "Cases" }).getAttribute("aria-current")).toBeNull();
   });
 
+  it("puts a Help link beside a page heading, outside the heading's name", async () => {
+    stubGateway();
+    renderAt("/devices");
+    expect(await screen.findByRole("heading", { level: 2, name: "Devices" })).toBeTruthy();
+    const help = screen.getAllByRole("link", { name: /^Help: / }).map((a) => a.getAttribute("href"));
+    expect(help).toEqual(["/help/devices", "/help/pairing"]);
+  });
+
   it("keeps Settings current on the Connection screen, which Settings links to", async () => {
     stubGateway();
     renderAt("/connection");

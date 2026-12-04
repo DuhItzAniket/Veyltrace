@@ -306,3 +306,10 @@
     inset: calc((1.4rem - 44px) / 2);
   }
 }
+
+/* A printed report has no use for the Help links beside its headings. */
+@media print {
+  .help-link {
+    display: none;
+  }
+}

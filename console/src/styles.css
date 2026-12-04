@@ -650,6 +650,14 @@ input::placeholder {
 .page-head p {
   margin: 0.25rem 0 0;
 }
+/* A heading with its small Help link (views/Help.tsx HelpLink) beside it, outside the heading so
+   the heading's name stays its own words. */
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+}
 .crumbs {
   font-size: 0.85rem;
   color: var(--text-muted);
@@ -1113,6 +1121,17 @@ tr.is-top > * {
   color: var(--text);
   background: var(--brand-weak);
   border-color: var(--brand);
+}
+/* On a phone the run's head is short (AND-05): the crumbs already name the case, and the section
+   pills are smaller, so the verdict starts higher up the first screen. */
+@media (max-width: 760px) {
+  .run-subline {
+    display: none;
+  }
+  .section-nav a {
+    padding: 0 0.6rem;
+    font-size: 0.85rem;
+  }
 }
 /* A part the bar jumps to stops below the header and the bar, not under them. */
 .run-part {

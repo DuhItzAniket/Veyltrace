@@ -11,6 +11,7 @@ import type {
   VerdictRanked,
   VerdictRankedTrials,
 } from "../../../contracts/generated/ts/api";
+import { HelpLink } from "./Help";
 import { TRIAL_TEXT, trialResultText } from "./trials";
 import { AiModeChip, AtomLink, Drawer, Field, SHEET, STATUS_SHAPE, Skeleton, useCloseSheet } from "./ui";
 
@@ -118,7 +119,10 @@ export function StatusBanner(props: {
           {STATUS_SHAPE[verdict.status]}
         </span>
         <div>
-          <h3>{verdict.status}</h3>
+          <div className="title-row">
+            <h3>{verdict.status}</h3>
+            <HelpLink topic="verdict" />
+          </div>
           <Headline verdict={verdict} />
         </div>
       </div>

@@ -14,6 +14,7 @@ import { useSearchParams } from "react-router";
 import type { EvidencePage, EvidenceRow } from "../../../contracts/generated/ts/api";
 import { ApiError, api } from "../api";
 import { useNarrowScreen } from "../tokens";
+import { HelpLink } from "./Help";
 import { AtomLink, Chip, Drawer, Failure, Pager, Skeleton, num, shownError, useCloseSheet } from "./ui";
 
 const PAGE = 50; // atoms per page (a priori: one screen; the gateway default is 200)
@@ -212,7 +213,10 @@ export function EvidenceTable({ runId, services }: { runId: string; services: st
   return (
     <section aria-label="Evidence" className="card">
       <div className="card-head">
-        <h3>Evidence</h3>
+        <div className="title-row">
+          <h3>Evidence</h3>
+          <HelpLink topic="evidence" />
+        </div>
         {data !== undefined && error === null && (
           <p aria-live="polite" className="muted">
             {data.total} atoms

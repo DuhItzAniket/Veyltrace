@@ -6,6 +6,7 @@
 // on the case list and "Run diagnosis". The engine does all checking and converting; the page only
 // reads the files as text and refuses what it can see is wrong first (too big, too many, compressed).
 // The phone apps say that importing is done on the computer, and still list earlier imports.
+import { HelpLink } from "./Help";
 import "./Import.css";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -474,7 +475,10 @@ export function Import() {
     <section aria-labelledby="import-heading" className="import-page">
       <div className="page-head">
         <div>
-          <h2 id="import-heading">Import telemetry</h2>
+          <div className="title-row">
+            <h2 id="import-heading">Import telemetry</h2>
+            <HelpLink topic="import" />
+          </div>
           <p className="muted">
             Turn OpenTelemetry data you exported from your own system into a case, then diagnose it.
           </p>

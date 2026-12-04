@@ -301,7 +301,7 @@ export function RunView() {
             Run <code>{runId}</code>
           </h2>
           {s !== undefined && (
-            <p className="muted">
+            <p className="muted run-subline">
               Case <code>{s.case_id}</code> of {s.dataset}
             </p>
           )}
