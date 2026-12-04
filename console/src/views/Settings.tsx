@@ -59,7 +59,7 @@ function ConnectionSection({ shell }: { shell: ShellInfo | null }) {
         </p>
       )}
       <p>
-        <Link to="/connection">
+        <Link className="btn" to="/connection">
           {unset ? "Connect to a server" : shell !== null ? "Engine and connection" : "Change the connection"}
         </Link>
       </p>

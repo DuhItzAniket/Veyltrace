@@ -1,14 +1,15 @@
 /* Settings page (views/Settings.tsx). Tokens from styles.css, so light and dark both work. */
+/* Columns that the cards fill top to bottom (in reading order), so a short card leaves no hole
+   beside a tall one as a grid row did. */
 .settings-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-  gap: 1rem;
-  align-items: start;
+  columns: 22rem;
+  column-gap: 1rem;
 }
 .settings-grid > .card {
   display: grid;
   gap: 0.6rem;
-  margin-bottom: 0;
+  margin: 0 0 1rem;
+  break-inside: avoid;
 }
 .settings-grid > .card > p,
 .settings-grid > .card > h3 {

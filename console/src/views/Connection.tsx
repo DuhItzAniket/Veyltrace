@@ -17,7 +17,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import {
@@ -52,7 +52,6 @@ import { useDocumentTitle } from "../title";
 import { healthNote } from "./Health";
 import { PhoneAlerts } from "./PhoneAlerts";
 import { type ScanSession, startScanSession } from "./scanSession";
-import { ThemeSwitch } from "./ThemeSwitch";
 import { ErrorDetails } from "./ui";
 
 type TestResult =
@@ -578,10 +577,13 @@ export function Connection() {
       )}
       <div className="page-head">
         <div>
+          {/* Settings links here (the header does not): the crumb leads back (the theme is there too). */}
+          <p className="crumbs">
+            <Link to="/settings">Settings</Link> / Connection
+          </p>
           <h2 id="connection-heading">Connection</h2>
           <p className="muted">
-            Pair this device with the computer that runs Veyltrace, the gateway it reads from, and how it
-            looks on this device.
+            Pair this device with the computer that runs Veyltrace, and choose the server it reads from.
           </p>
         </div>
       </div>
@@ -975,13 +977,6 @@ export function Connection() {
             </div>
           </section>
           {link !== null && <PhoneAlerts />}
-          <section className="card" aria-labelledby="appearance-heading">
-            <h3 id="appearance-heading">Appearance</h3>
-            <p className="muted small">
-              Saved on this device. System follows the operating system&apos;s light or dark setting.
-            </p>
-            <ThemeSwitch name="theme-settings" large />
-          </section>
         </aside>
       </div>
     </section>
