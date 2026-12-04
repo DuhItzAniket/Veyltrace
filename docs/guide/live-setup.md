@@ -33,11 +33,11 @@ No live connection, or the problem already happened? Export the telemetry to fil
 - **A data folder outside every git work tree:** `$VEYLTRACE_DATA`, by default `~/veyltrace-data`. Snapshots go to `<data folder>/live/<snapshot_id>/`. The gateway refuses a data folder inside a git work tree.
 - **Room on the machine:**
   - The buffer is capped at 512 MiB of Arrow data (`live.buffer_max_mb`).
-  - Measured in one trial (OpenTelemetry Demo 3.1.0, 10 simulated users, one Windows laptop, Veyltrace 1.0.0):
+  - Measured in one trial (OpenTelemetry Demo 3.1.0, 10 simulated users, one Windows PC, Veyltrace 1.0.0):
     - the gateway's peak memory was 787 MiB over 3 hours;
     - it used about 0.36 of a CPU core on average (*estimate* from process CPU time);
     - a snapshot took about 2 MiB on disk and a run folder 2 to 2.5 MiB, and the data folder's cache grew by about 1.6 MiB per snapshot.
-  - Measured in one re-test of Veyltrace 1.0.1 (same demo, load and laptop, about 1.7 hours):
+  - Measured in one re-test of Veyltrace 1.0.1 (same demo, load and PC, about 1.7 hours):
     - the gateway's peak memory was 653 MiB;
     - each diagnosis runs in its own analysis process, which used up to 230 MiB with the live profile ([§6](#6-livesystem-entry-services-and-the-live-profile)). Without the profile, one run grew to 2.7 GiB before it was stopped.
 
@@ -449,7 +449,7 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 - **Change evidence.** There is no change feed: deploys, config changes and flag flips are not evidence. The snapshot's `events` table is empty, so the change trial (T6) is untestable in every live verdict. Change-awareness applies to benchmark cases only, for now.
 - **A real all-clear.** NO_FAULT means nothing judged anomalous enough was found in what could be judged. A service with too little traffic cannot be judged.
 
-**One trial of v1.0.0 on the OpenTelemetry Demo.** This was a single trial on 3 Dec 2026: AI off, one laptop, OpenTelemetry Demo 3.1.0 at 10 simulated users, 7 faults planted with the demo's feature flags. It is not a benchmark result.
+**One trial of v1.0.0 on the OpenTelemetry Demo.** This was a single trial on 3 Dec 2026: AI off, one PC, OpenTelemetry Demo 3.1.0 at 10 simulated users, 7 faults planted with the demo's feature flags. It is not a benchmark result.
 
 | Window | Watcher alert | Verdict |
 |---|---|---|
@@ -467,6 +467,6 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 - diagnoses run in a separate process, so the receiver and the watcher keep answering during a run;
 - the live profile keeps sub-second metrics from stalling a diagnosis.
 
-It did not change the detection and verdict limits above. A re-test of v1.0.1 on 4 Dec 2026, on the same laptop and load, planted 3 of the same faults (payment, cart and recommendation failures): right service in 0 of 3, 2 NO_FAULT, the watcher fired on 1 (cart), and the cart verdict blamed frontend again (CONFIRMED, high, on the manual run). The no-fault window was NO_FAULT, and the watcher raised no false alarm in about 97 minutes. One run per window, so it says nothing about small differences from v1.0.0.
+It did not change the detection and verdict limits above. A re-test of v1.0.1 on 4 Dec 2026, on the same PC and load, planted 3 of the same faults (payment, cart and recommendation failures): right service in 0 of 3, 2 NO_FAULT, the watcher fired on 1 (cart), and the cart verdict blamed frontend again (CONFIRMED, high, on the manual run). The no-fault window was NO_FAULT, and the watcher raised no false alarm in about 97 minutes. One run per window, so it says nothing about small differences from v1.0.0.
 
 **Data stays on the machine.** The receiver, the buffer, the snapshots and the runs are all on this machine. An AI run calls a model runtime on this machine; a remote one needs the explicit opt-in `VEYLTRACE_ALLOW_REMOTE_LLM=1`. Snapshots and run folders hold your telemetry, span names, attributes and log bodies included, so treat the data folder as you treat your logs.

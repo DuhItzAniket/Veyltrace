@@ -15,7 +15,7 @@ The Phase 1 audits (3–4 Dec 2026) found that a paying customer is left alone a
 Constraints that shape the design:
 
 - The desktop app grants web content no IPC (apps/veyltrace AGENTS.md rule 2): the console talks HTTP to the engine as in a browser. The shell's own pages press buttons by navigating to `http://shell-action.invalid/<name>`.
-- [01 NFR-6](../01-vision-and-requirements.md): no data leaves the laptop by default, no telemetry. An update check is a request to GitHub, so it needs the person's consent.
+- [01 NFR-6](../01-vision-and-requirements.md): no data leaves the PC by default, no telemetry. An update check is a request to GitHub, so it needs the person's consent.
 - No contract may change shape (root AGENTS.md Never 2); the import must reuse the converters and writers that the live receiver uses.
 - The phone app's Kotlin plugins are the only native code the console may call (one capabilities file per phone platform).
 
@@ -40,7 +40,7 @@ The main window gets an initialization script that sets `window.__VEYLTRACE_SHEL
 
 ### 3. First-run wizard and Settings are console pages
 
-`/welcome` opens once on a first start (`veyltrace.onboarded` in this device's storage; Skip and Finish both set it) and can be reopened from Settings and Help. Desktop and browser: choose a setup (laptop only, laptop plus phone, server with Docker) → health check (AI is optional and never a failure while it is off) → the setup's step (phone: pairing through the Devices page, which the desktop app opens with the network turned on; Docker: the `deploy/docker` commands and the Connection screen) → run a bundled sample case with AI off. Phone: what the app does → pair → optional alerts. `/settings` holds the theme, alerts, paired devices (rename and revoke), the setup guide, updates, privacy (what this device stores, the data folders) and About.
+`/welcome` opens once on a first start (`veyltrace.onboarded` in this device's storage; Skip and Finish both set it) and can be reopened from Settings and Help. Desktop and browser: choose a setup (PC only, PC plus phone, server with Docker) → health check (AI is optional and never a failure while it is off) → the setup's step (phone: pairing through the Devices page, which the desktop app opens with the network turned on; Docker: the `deploy/docker` commands and the Connection screen) → run a bundled sample case with AI off. Phone: what the app does → pair → optional alerts. `/settings` holds the theme, alerts, paired devices (rename and revoke), the setup guide, updates, privacy (what this device stores, the data folders) and About.
 
 ### 4. Offline Help is bundled TypeScript
 

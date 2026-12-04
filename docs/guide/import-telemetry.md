@@ -69,7 +69,7 @@ At most 20 problems are listed per file; the rest are counted. Notes that do not
 
 ## 4. Limits
 
-- **Size:** at most 64 MiB of files per import and 20 files (`imports.max_mb`, `imports.max_files` in `config/gateway.yaml`). The files travel to the Veyltrace server as text and are read in memory there, which needs several times their size in RAM. Reading takes about a second per MB on a laptop. For more data, import a shorter stretch around the problem.
+- **Size:** at most 64 MiB of files per import and 20 files (`imports.max_mb`, `imports.max_files` in `config/gateway.yaml`). The files travel to the Veyltrace server as text and are read in memory there, which needs several times their size in RAM. Reading takes about a second per MB on a typical PC (*estimate*). For more data, import a shorter stretch around the problem.
 - **Who may import:** the computer that runs Veyltrace, and any paired device (an import counts as a state-changing request: it needs the device token where one is required, it is refused from other web sites, and it is written to the audit log as `import_requested`).
 - **No change feed:** like live mode, an import has no deploy or flag-change events, so changes are not evidence.
 - **Uncalibrated:** verdicts on your own system are uncalibrated, as live verdicts are. Read the [live limits](live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict) before you act on one.

@@ -21,13 +21,13 @@ Statistical rankers and a local LLM investigator *propose* hypotheses; a determi
 
 ## Why
 
-Automated RCA is now sold by every major cloud and observability vendor, but nobody can audit those answers: published accuracy claims come without a method, and stricter public benchmarks put full, grounded diagnosis near 20% ([research report](reports/Veyltrace%20v2%20SOTA%20root%20cause%20analysis.md)). Veyltrace aims to be the open, laptop-runnable engine whose answers you can check:
+Automated RCA is now sold by every major cloud and observability vendor, but nobody can audit those answers: published accuracy claims come without a method, and stricter public benchmarks put full, grounded diagnosis near 20% ([research report](reports/Veyltrace%20v2%20SOTA%20root%20cause%20analysis.md)). Veyltrace aims to be the open engine, running on your own PC, whose answers you can check:
 
 - **Propose → verify.** AI (rankers, a local LLM) may suggest candidates and request checks. Only code-evaluated evidence moves the verdict, and every check the AI asks for is run on every candidate, so the AI cannot argue for a favourite.
 - **Honest output.** A conformal candidate set with a coverage target, plus `CONFIRMED`, `LIKELY`, `INCONCLUSIVE` or `NO_FAULT`. When evidence is missing, it says what telemetry would settle it.
 - **Change-aware.** Deploys, config and feature-flag changes are evidence, tested against planted decoy changes.
 - **Replayable.** Hashes of inputs, config, code, model file and recorded LLM outputs go into an in-toto receipt; `veyltrace replay` re-runs the verdict and checks the hash.
-- **Local.** Runs on a 16 GB laptop with CPU-only open-weight models; no telemetry leaves the machine by default. The phone app sends none of its own; system components such as Android System WebView and Play services follow the phone's own settings.
+- **Local.** Runs on a 16 GB PC with CPU-only open-weight models; no telemetry leaves the machine by default. The phone app sends none of its own; system components such as Android System WebView and Play services follow the phone's own settings.
 
 ## How it works
 
@@ -105,7 +105,7 @@ uv run python -m veyltrace_gateway          # http://127.0.0.1:8000/
 
 **Your own system (files):** telemetry you already exported with the Collector's `file` exporter can be imported instead: Cases > **Import telemetry** in the console checks the files, makes a case and runs it, with no configuration to edit ([import guide](docs/guide/import-telemetry.md)).
 
-Every live verdict is saved as a snapshot and replays like an offline case. Live verdicts are uncalibrated. Live mode has no change feed yet, so deploys and flag flips are not evidence there. In a one-laptop trial of v1.0.0 on the OpenTelemetry Demo, Veyltrace named the right service for one severe outage, but for none of 7 injected faults; a re-test of v1.0.1 on 3 of those faults gave the same result, 0 of 3 ([limits](docs/guide/live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict)). The lab's own demo is wired up by `lab/up.py --profile ob --live-export` ([docs/06-live-demo.md](docs/06-live-demo.md)).
+Every live verdict is saved as a snapshot and replays like an offline case. Live verdicts are uncalibrated. Live mode has no change feed yet, so deploys and flag flips are not evidence there. In a one-PC trial of v1.0.0 on the OpenTelemetry Demo, Veyltrace named the right service for one severe outage, but for none of 7 injected faults; a re-test of v1.0.1 on 3 of those faults gave the same result, 0 of 3 ([limits](docs/guide/live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict)). The lab's own demo is wired up by `lab/up.py --profile ob --live-export` ([docs/06-live-demo.md](docs/06-live-demo.md)).
 
 ### Remote access and shared use
 
@@ -127,7 +127,7 @@ A gateway reachable from another machine always requires the token. There is one
 | `paper/` | LaTeX source of the paper ([build](paper/README.md#build)) |
 | `scripts/` | checks, contract generation, paper inputs, derived results (RQ3 intervals, RQ5 AI cost), RCAEval setup |
 | `tests/` | repo-wide tests (contracts, isolation, scripts) and integration tests |
-| `lab/` | laptop fault-injection testbed and the VeylLab release build |
+| `lab/` | single-PC fault-injection testbed and the VeylLab release build |
 | `console/` | web UI, served by the gateway and shown by the apps |
 | `apps/` | desktop and phone apps (Tauri 2, Rust) |
 | `reports/`, `research_notes/` | research with sources |
@@ -136,7 +136,7 @@ A gateway reachable from another machine always requires the token. There is one
 
 1. Read [AGENTS.md](AGENTS.md); your AI coding agent reads it too.
 2. Follow the reading order in [docs/README.md](docs/README.md).
-3. Set up your laptop and agent with [docs/09-ai-agent-playbook.md](docs/09-ai-agent-playbook.md).
+3. Set up your PC and agent with [docs/09-ai-agent-playbook.md](docs/09-ai-agent-playbook.md).
 4. Pick your issue from the project board; work in your lane only ([docs/08-collaboration-and-git.md](docs/08-collaboration-and-git.md)).
 
 ## Licence and citation
