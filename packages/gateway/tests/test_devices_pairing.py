@@ -521,6 +521,19 @@ def test_audit_chain_shows_an_edited_or_removed_line(tmp_path: Path) -> None:
     assert verify(path) == ("broken", 3, 3)
 
 
+def test_two_writers_keep_one_chain(tmp_path: Path) -> None:
+    """Regression (#685 Docker check): the CLI and the gateway are two processes appending to one
+    log; a hash cached in memory broke the chain the first time the CLI wrote in between."""
+    path = tmp_path / "audit.log"
+    gateway, cli_side = AuditLog(path), AuditLog(path)
+    gateway.write("tls_certificate_created")
+    cli_side.write("pairing_code_created", client="cli")
+    gateway.write("auth_failed", client="10.0.0.1")
+    cli_side.write("device_revoked", client="cli")
+    gateway.write("pairing_claimed", client="10.0.0.2")
+    assert verify(path) == ("ok", 5, None)
+
+
 def test_audit_log_rotates_and_keeps_the_chain(tmp_path: Path) -> None:
     path = tmp_path / "audit.log"
     log = AuditLog(path, max_mb=1)

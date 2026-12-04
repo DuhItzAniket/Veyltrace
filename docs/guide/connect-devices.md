@@ -208,10 +208,10 @@ On Android 13 and later, the phone asks for permission to show notifications whe
 
 | Phone | App open or recently used | Screen off, app in the background |
 |---|---|---|
-| Android | yes | only with **Watch in the background** turned on |
+| Android | yes | only with **Keep watching with the screen off** turned on |
 | iOS | yes | no |
 
-- **Watch in the background** (Android, off by default) keeps the app running with a permanent, silent notification. Android stops apps in the background within minutes otherwise.
+- **Keep watching with the screen off** (Android, off by default) keeps the app running with a permanent, silent notification. Android stops apps in the background within minutes otherwise.
 - **iOS** shows alerts only while the app is open. Background alerts on iOS would need Apple's push service, which Veyltrace does not use.
 
 **Battery.** While watching, the phone holds one idle HTTPS connection. The gateway sends a short keep-alive line every 25 s (`live.events_keepalive_s`), so the phone notices a dead connection. Measured figure: TBD (filled in after the phone test).

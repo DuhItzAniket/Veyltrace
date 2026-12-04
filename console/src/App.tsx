@@ -1,6 +1,7 @@
 // Console app shell (docs/06 §5.2, §5.6): header with the Veyltrace mark, main navigation, the
 // gateway health chip, the theme switch and the offline banner; routes for the case list, run view,
-// live view and the Connection screen. Server state lives in TanStack Query, UI selection in the URL.
+// live view, the Connection screen and the Devices page (pairing and revoking, ADR
+// 20261204-ak-connections-and-security). Server state lives in TanStack Query, UI selection in the URL.
 // The console remembers the page it shows, and the desktop and phone apps reopen it after a restart
 // (prefs.ts); a browser opened on "/" shows the case list.
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
@@ -16,10 +17,19 @@ import {
   useNavigate,
 } from "react-router";
 
-import { ApiError, NO_GATEWAY_EVENT, UNAUTHORIZED_EVENT, inApp, isUnreachable, resolvedOrigin } from "./api";
+import {
+  ApiError,
+  NO_GATEWAY_EVENT,
+  PIN_MISMATCH_EVENT,
+  UNAUTHORIZED_EVENT,
+  inApp,
+  isUnreachable,
+  resolvedOrigin,
+} from "./api";
 import { loadRoute, routeToRemember, saveRoute } from "./prefs";
 import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
+import { Devices } from "./views/Devices";
 import { HealthChip } from "./views/Health";
 import { Live } from "./views/Live";
 import { OfflineBanner } from "./views/Offline";
@@ -55,8 +65,9 @@ export function BrandMark({ size = 28 }: { size?: number }) {
 }
 
 /**
- * Opens the Connection screen whenever the gateway answers 401, or when no gateway answers at all
- * (the phone app's first start); api.ts dispatches both events.
+ * Opens the Connection screen whenever the gateway answers 401, when no gateway answers at all (the
+ * phone app's first start), or when the phone app's link finds another certificate than the paired
+ * one; api.ts dispatches the three events.
  */
 function AuthWatcher() {
   const navigate = useNavigate();
@@ -80,11 +91,16 @@ function AuthWatcher() {
     const onNoGateway = () => {
       open("no-gateway");
     };
+    const onPinMismatch = () => {
+      open("pin-mismatch");
+    };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     window.addEventListener(NO_GATEWAY_EVENT, onNoGateway);
+    window.addEventListener(PIN_MISMATCH_EVENT, onPinMismatch);
     return () => {
       window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
       window.removeEventListener(NO_GATEWAY_EVENT, onNoGateway);
+      window.removeEventListener(PIN_MISMATCH_EVENT, onPinMismatch);
     };
   }, [navigate]);
   return null;
@@ -196,6 +212,9 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
                 <NavLink to="/live">Live</NavLink>
               </li>
               <li>
+                <NavLink to="/devices">Devices</NavLink>
+              </li>
+              <li>
                 <NavLink to="/connection">Connection</NavLink>
               </li>
             </ul>
@@ -212,6 +231,7 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
           <Route path="/" element={<CaseList />} />
           <Route path="/runs/:runId" element={<RunView />} />
           <Route path="/live" element={<Live />} />
+          <Route path="/devices" element={<Devices />} />
           <Route path="/connection" element={<Connection />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

@@ -13,7 +13,13 @@ was refused and who started analyses. The log is local, append-only and outside 
   `device_id`, `device_name`, `route`, `outcome`, `reason`. Callers pass only these names; values are
   strings, ints or bools. **Never** a token, a pairing code, a request body or a header value.
 - It lives under `gateway/`, never under `runs/`: no receipt, replay or benchmark reads it.
-- A write that fails (disk full, permissions) is dropped; the request it describes still proceeds.
+- More than one process writes it: the gateway, and `python -m veyltrace_gateway pair` or `devices
+  revoke` (from `docker exec` on a server). So every append takes an exclusive lock on
+  `audit.lock` beside it and reads the previous line from the file itself, never from memory; a
+  cached hash broke the chain the first time the CLI wrote between two gateway lines (#685, found
+  in the Docker check).
+- A write that fails (disk full, permissions, a lock not granted) is dropped; the request it
+  describes still proceeds.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -75,6 +82,44 @@ def _last_line_hash(path: Path) -> str | None:
     return hashlib.sha256(lines[-1]).hexdigest() if lines else None
 
 
+class _FileLock:
+    """An exclusive lock on one byte of a lock file, across processes (`msvcrt` on Windows,
+    `flock` elsewhere). On Windows a held lock is retried for about 10 s, then OSError."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._fd = -1
+
+    def __enter__(self) -> None:
+        self._fd = os.open(self._path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(self._fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self._fd, fcntl.LOCK_EX)
+        except OSError:
+            os.close(self._fd)
+            raise
+
+    def __exit__(self, *_: object) -> None:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                os.lseek(self._fd, 0, os.SEEK_SET)
+                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+        finally:
+            os.close(self._fd)
+
+
 class AuditLog:
     """Append-only, hash-chained JSON lines (module docstring). `path` None disables it."""
 
@@ -83,7 +128,6 @@ class AuditLog:
     ) -> None:
         self._path, self._max, self._clock = path, max_mb * _MIB, clock
         self._lock = threading.Lock()
-        self._prev: str | None = None
 
     @property
     def path(self) -> Path | None:
@@ -106,19 +150,19 @@ class AuditLog:
         path = self._path
         assert path is not None
         path.parent.mkdir(parents=True, exist_ok=True)
-        if self._prev is None:
-            self._prev = _last_line_hash(path) or _last_line_hash(path.with_name(_ROTATED)) or _GENESIS
-        try:
-            if path.stat().st_size >= self._max:
-                os.replace(path, path.with_name(_ROTATED))
-        except FileNotFoundError:
-            pass
-        record = {"t": _now_iso(self._clock()), "event": event, **details, "prev": self._prev}
-        line = (json.dumps(record, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
-        with os.fdopen(fd, "ab") as handle:
-            handle.write(line)
-        self._prev = hashlib.sha256(line).hexdigest()
+        with _FileLock(path.with_name("audit.lock")):
+            prev = _last_line_hash(path) or _last_line_hash(path.with_name(_ROTATED)) or _GENESIS
+            try:
+                if path.stat().st_size >= self._max:
+                    os.replace(path, path.with_name(_ROTATED))
+            except FileNotFoundError:
+                pass
+            record = {"t": _now_iso(self._clock()), "event": event, **details, "prev": prev}
+            line = (json.dumps(record, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+            fd = os.open(path, flags, 0o600)
+            with os.fdopen(fd, "ab") as handle:
+                handle.write(line)
 
 
 VerifyResult = tuple[Literal["ok", "broken"], int, int | None]

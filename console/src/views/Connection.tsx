@@ -1,11 +1,19 @@
 // Connection screen (docs/06 §5.6): which gateway this console talks to and the bearer token it
 // sends. Empty URL = the page's own origin (the gateway serves the console). "Test" checks both
 // /health (reachable, version; exempt from auth) and /datasets (the token is accepted) before
-// anything is saved. The shell routes here with `?reason=unauthorized` on a 401 and with
-// `?reason=no-gateway` when the origin in use serves no API (the phone app's first start), passing
-// the page it came from. A successful test drops that notice from the URL, and Save replaces this
-// history entry with the page to continue on, so Back never returns to a stale notice. Pairing
-// (paste the QR code's text) and the theme choice sit beside the form, so this is the one settings page.
+// anything is saved. The shell routes here with `?reason=unauthorized` on a 401, with
+// `?reason=no-gateway` when the origin in use serves no API (the phone app's first start) and with
+// `?reason=pin-mismatch` when the phone app's link finds another certificate than the paired one,
+// passing the page it came from. A successful test drops that notice from the URL, and Save replaces
+// this history entry with the page to continue on, so Back never returns to a stale notice.
+//
+// Pairing comes first (ADR 20261204-ak-connections-and-security): the phone app scans the computer's
+// QR code; anyone can type the server address and the one-time code; the QR code's text can still be
+// pasted. A v2 code is claimed for this device's own token, which is saved at once and never shown;
+// in the phone app a typed https address first shows the server certificate's fingerprint for the
+// person to compare, and only a confirmed one is pinned. A v1 code (gateways before v1.1) fills in
+// the form as before. The phone alerts and the theme choice sit beside it, so this is the one
+// settings page.
 import { useQueryClient } from "@tanstack/react-query";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -14,16 +22,31 @@ import type { Health } from "../../../contracts/generated/ts/api";
 import {
   ApiError,
   GatewayUnreachable,
+  LinkError,
+  type PhoneLink,
   api,
   connection,
   gatewayOrigin,
+  isPinMismatch,
   isUnreachable,
+  linkPeer,
   pageHasNoGateway,
+  phoneLink,
   resolvedOrigin,
   setConnection,
 } from "../api";
-import { type Connection as Saved, normaliseOrigin, parsePairing, saveConnection } from "../connection";
+import {
+  type Pairing,
+  type Connection as Saved,
+  formatFingerprint,
+  isPlainRemote,
+  normaliseOrigin,
+  normalisePin,
+  parsePairing,
+  saveConnection,
+} from "../connection";
 import { healthNote } from "./Health";
+import { PhoneAlerts } from "./PhoneAlerts";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { ErrorDetails } from "./ui";
 
@@ -32,8 +55,18 @@ type TestResult =
   | { kind: "unauthorized"; tokenSent: boolean }
   | { kind: "error"; text: string; error: Error };
 
+const PLAIN_HTTP =
+  "Plain http:// works only for this device itself (127.0.0.1). Use the https:// address that the computer shows.";
+const REFUSED = "This code is wrong, expired or already used. Make a new one on the computer.";
+const PIN_MISMATCH =
+  "The server presents another certificate than the one this device paired with. Someone else may be answering at this address. Pair this device again from the computer (Devices > Pair a device), and do not continue if nobody replaced the server's certificate.";
+
 /** What a failed test means, in words a person can act on; the error itself goes under Details. */
 function testFailureText(error: Error, where: string): string {
+  if (isPinMismatch(error)) return PIN_MISMATCH;
+  if (error instanceof LinkError && error.code === "plain_http_refused") return PLAIN_HTTP;
+  if (error instanceof LinkError && error.code === "tls_failed")
+    return `Could not set up a secure connection to ${where}. Check the address and the port (https://, the port that the computer shows).`;
   if (isUnreachable(error))
     return `Can't reach ${where}. Check the address and port, that Veyltrace is running there, and that this device can reach it (the same Wi-Fi, or Tailscale).`;
   if (error instanceof ApiError && error.code === "not_a_gateway")
@@ -41,6 +74,70 @@ function testFailureText(error: Error, where: string): string {
   if (error instanceof ApiError)
     return `The server answered with an error: ${error.message.replace(/\.$/, "")}.`;
   return "The test did not finish: something unexpected went wrong.";
+}
+
+/** What a failed pairing claim means; the error itself goes under Details. */
+function claimFailureText(error: Error, where: string): string {
+  if (error instanceof ApiError && error.status === 401 && error.code === "pairing_refused") return REFUSED;
+  if (error instanceof ApiError && error.status === 429) return "Too many tries; wait a minute.";
+  return testFailureText(error, where);
+}
+
+/** A short guess at this device's kind, from the browser's user agent string. */
+function platformGuess(ua: string): string {
+  if (ua.includes("iPhone")) return "iPhone";
+  if (ua.includes("iPad")) return "iPad";
+  if (ua.includes("Android")) return "Android";
+  if (ua.includes("CrOS")) return "ChromeOS";
+  if (/Windows|win32/i.test(ua)) return "Windows";
+  if (ua.includes("Macintosh") || ua.includes("Mac OS X")) return "Mac";
+  if (ua.includes("Linux")) return "Linux";
+  return "this device";
+}
+
+/** The name this device gets in the Devices list unless the person types another. */
+export function defaultDeviceName(link: PhoneLink | null, ua: string = navigator.userAgent): string {
+  if (link?.platform === "android") return "Android phone";
+  if (link?.platform === "ios") return "iPhone";
+  return `Browser on ${platformGuess(ua)}`;
+}
+
+/** Where pairing stands; `source` says which card shows it. */
+type PairState =
+  | { kind: "idle" }
+  | { kind: "busy"; text: string }
+  | { kind: "confirm"; origin: string; code: string; fingerprint: string }
+  | { kind: "info"; text: string }
+  | { kind: "error"; text: string; error: Error | null };
+
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+/** The status line of a pairing attempt: progress, a note, or an error with its Details. */
+function PairStatus({ state }: { state: PairState }) {
+  if (state.kind === "busy") return <p className="muted small">{state.text}</p>;
+  if (state.kind === "info")
+    return (
+      <div className="notice notice-info">
+        <span className="shape" aria-hidden="true">
+          ●
+        </span>
+        <p>{state.text}</p>
+      </div>
+    );
+  if (state.kind !== "error") return null;
+  return (
+    <div className="notice notice-bad">
+      <span className="shape" aria-hidden="true">
+        ✖
+      </span>
+      <div className="notice-body">
+        <p>{state.text}</p>
+        {state.error !== null && <ErrorDetails error={state.error} />}
+      </div>
+    </div>
+  );
 }
 
 async function test(candidate: Saved): Promise<TestResult> {
@@ -71,13 +168,24 @@ export function Connection() {
   const client = useQueryClient();
   const from = cameFrom(location.state);
   const saved = connection();
+  const link = phoneLink();
   const [origin, setOrigin] = useState(saved.origin);
-  const [token, setToken] = useState(saved.token);
+  // Never shown again after a save: the field starts empty, and an empty field keeps the saved token.
+  const [token, setToken] = useState("");
+  const [pin, setPin] = useState({ origin: saved.origin, pin: saved.pin });
   const [show, setShow] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [pairing, setPairing] = useState("");
   const [pairingBad, setPairingBad] = useState(false);
+  const [address, setAddress] = useState(saved.origin);
+  const [code, setCode] = useState("");
+  const [deviceName, setDeviceName] = useState(() => defaultDeviceName(link));
+  const [pairState, setPairState] = useState<PairState>({ kind: "idle" });
+  const [pairSource, setPairSource] = useState<"pair" | "paste">("pair");
+  const reason = params.get("reason");
+  // Open at first after a 401, where the token is the thing to fix; the person decides after that.
+  const [advancedOpen] = useState(reason === "unauthorized");
   const normalised = normaliseOrigin(origin);
   const invalid = normalised === null;
   // A test is a request that can outlive this screen: these say, when it ends, whether the screen
@@ -94,7 +202,16 @@ export function Connection() {
     shown.current = location.key;
   }, [location.key]);
 
-  const candidate = (): Saved => ({ origin: normalised ?? "", token: token.trim() });
+  const candidate = (): Saved => {
+    const at = normalised ?? "";
+    const typed = token.trim();
+    return {
+      origin: at,
+      // The saved token stays with the saved gateway only.
+      token: typed !== "" ? typed : at === saved.origin ? saved.token : "",
+      pin: at === pin.origin ? pin.pin : "",
+    };
+  };
 
   const onTest = async () => {
     const entry = location.key;
@@ -123,49 +240,187 @@ export function Connection() {
   };
 
   const onForget = () => {
-    const next = { origin: "", token: "" };
+    const next = { origin: "", token: "", pin: "" };
     saveConnection(next);
     setConnection(next);
     setOrigin("");
     setToken("");
+    setPin({ origin: "", pin: "" });
     setResult(null);
     client.clear();
+  };
+
+  /** Trade a one-time code for this device's token at `at`, save it and continue, as Save does. */
+  const claim = async (at: string, pinned: string, oneTime: string) => {
+    if (isPlainRemote(at)) {
+      setPairState({ kind: "error", text: PLAIN_HTTP, error: null });
+      return;
+    }
+    const entry = location.key;
+    setPairState({ kind: "busy", text: "Pairing…" });
+    const name = deviceName.trim() === "" ? defaultDeviceName(link) : deviceName.trim();
+    try {
+      const claimed = await api.claimPairing({ origin: at, token: "", pin: pinned }, oneTime, name);
+      // The code is used up: keep the token even if the person left this screen meanwhile.
+      const next = { origin: at, token: claimed.token, pin: pinned };
+      saveConnection(next);
+      setConnection(next);
+      client.clear();
+      if (!mounted.current || shown.current !== entry) return;
+      void navigate(from ?? "/", { replace: true });
+    } catch (error) {
+      if (!mounted.current) return;
+      const e = toError(error);
+      setPairState({ kind: "error", text: claimFailureText(e, at), error: e });
+    }
+  };
+
+  /** A scanned or pasted pairing: v2 is claimed at once, v1 fills in the form. */
+  const applyPairing = async (parsed: Pairing) => {
+    if (parsed.version === 2) {
+      await claim(parsed.origin, parsed.pin, parsed.code);
+      return;
+    }
+    setOrigin(parsed.origin);
+    setToken(parsed.token);
+    setPin({ origin: parsed.origin, pin: "" });
+    setResult(null);
+    setPairState({
+      kind: "info",
+      text: "Filled in the gateway URL and access token from an older Veyltrace server's code. Test the connection, then save.",
+    });
   };
 
   const onPairing = () => {
     const parsed = parsePairing(pairing);
     setPairingBad(parsed === null);
     if (parsed === null) return;
-    setOrigin(parsed.origin);
-    setToken(parsed.token);
+    setPairSource("paste");
     setPairing("");
-    setResult(null);
+    void applyPairing(parsed);
+  };
+
+  const onScan = async () => {
+    setPairSource("pair");
+    setPairState({ kind: "busy", text: "Opening the camera…" });
+    let content: string;
+    try {
+      // Loaded only in the phone app: the web build never runs the plugin.
+      const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+      const permission = await scanner.requestPermissions();
+      if (permission !== "granted") {
+        if (!mounted.current) return;
+        setPairState({
+          kind: "error",
+          text: "Veyltrace may not use the camera. Allow the camera for Veyltrace in the phone's settings, or type the server address and pairing code below.",
+          error: null,
+        });
+        return;
+      }
+      content = (await scanner.scan({ formats: [scanner.Format.QRCode], windowed: false })).content;
+    } catch (error) {
+      if (!mounted.current) return;
+      const e = toError(error);
+      setPairState(
+        /cancel/i.test(e.message)
+          ? {
+              kind: "info",
+              text: "Scanning was cancelled. Scan again, or type the server address and pairing code below.",
+            }
+          : {
+              kind: "error",
+              text: "The camera could not scan a code. Type the server address and pairing code below instead.",
+              error: e,
+            },
+      );
+      return;
+    }
+    if (!mounted.current) return;
+    const parsed = parsePairing(content);
+    if (parsed === null) {
+      setPairState({
+        kind: "error",
+        text: "This QR code is not a Veyltrace pairing code. Scan the code in the computer's Pair a device panel (Devices > Pair a device).",
+        error: null,
+      });
+      return;
+    }
+    await applyPairing(parsed);
+  };
+
+  const onManual = async (e: SyntheticEvent) => {
+    e.preventDefault();
+    setPairSource("pair");
+    const at = normaliseOrigin(address);
+    if (at === null || at === "") {
+      setPairState({
+        kind: "error",
+        text: "Enter the server address that the computer shows, for example https://192.168.1.4:8443.",
+        error: null,
+      });
+      return;
+    }
+    const oneTime = code.trim();
+    if (oneTime === "") {
+      setPairState({ kind: "error", text: "Enter the pairing code that the computer shows.", error: null });
+      return;
+    }
+    if (isPlainRemote(at)) {
+      setPairState({ kind: "error", text: PLAIN_HTTP, error: null });
+      return;
+    }
+    // A browser checks the certificate itself; the phone app pins it, so the person compares it first.
+    if (link === null || !at.startsWith("https:")) {
+      await claim(at, "", oneTime);
+      return;
+    }
+    setPairState({ kind: "busy", text: "Reading the server's certificate…" });
+    try {
+      const fingerprint = normalisePin(await linkPeer(at));
+      if (!mounted.current) return;
+      if (fingerprint === null) {
+        setPairState({
+          kind: "error",
+          text: "The app could not read the server's certificate.",
+          error: null,
+        });
+        return;
+      }
+      setPairState({ kind: "confirm", origin: at, code: oneTime, fingerprint });
+    } catch (error) {
+      if (!mounted.current) return;
+      const err = toError(error);
+      setPairState({ kind: "error", text: claimFailureText(err, at), error: err });
+    }
   };
 
   const target = gatewayOrigin(candidate());
+  const pinned = candidate().pin;
+  const pairBusy = pairState.kind === "busy";
   return (
     <section aria-labelledby="connection-heading">
       <div className="page-head">
         <div>
           <h2 id="connection-heading">Connection</h2>
           <p className="muted">
-            The gateway this console reads from, the token it sends, and how it looks on this device.
+            Pair this device with the computer that runs Veyltrace, the gateway it reads from, and how it
+            looks on this device.
           </p>
         </div>
       </div>
-      {params.get("reason") === "no-gateway" && (
+      {reason === "no-gateway" && (
         <div role="status" className="notice notice-info">
           <span className="shape" aria-hidden="true">
             ●
           </span>
           <p>
-            No Veyltrace gateway answers here yet. Enter the address and token of the computer that runs
-            Veyltrace, or paste the pairing text from its Pair a phone window (in the desktop app: Engine &gt;
-            Pair a phone…).
+            No Veyltrace gateway answers here yet. Pair this device with the computer that runs Veyltrace: on
+            the computer open Devices &gt; Pair a device (in the desktop app: Engine &gt; Pair a phone…), then
+            scan its QR code or type its address and pairing code below.
           </p>
         </div>
       )}
-      {params.get("reason") === "unauthorized" && (
+      {reason === "unauthorized" && (
         <div role="alert" className="notice notice-warn">
           <span className="shape" aria-hidden="true">
             ▲
@@ -173,8 +428,8 @@ export function Connection() {
           <div className="notice-body">
             <p>
               The gateway refused the request: it needs an access token, or the saved one is no longer
-              accepted. Enter the token, or paste new pairing text under Pair with a QR code (in the desktop
-              app: Engine &gt; Pair a phone…), then save.
+              accepted (a revoked device). Pair this device again with a new code from the computer (Devices
+              &gt; Pair a device; in the desktop app: Engine &gt; Pair a phone…).
             </p>
             <details className="error-details">
               <summary>Details</summary>
@@ -187,144 +442,288 @@ export function Connection() {
           </div>
         </div>
       )}
+      {reason === "pin-mismatch" && (
+        <div role="alert" className="notice notice-bad">
+          <span className="shape" aria-hidden="true">
+            ✖
+          </span>
+          <p>
+            The certificate of {saved.origin === "" ? "the server" : saved.origin} changed: it is not the one
+            this device paired with, so nothing was sent to it. Someone else may be answering at this address.
+            If the server&apos;s certificate was replaced on purpose, pair this device again; otherwise, do
+            not continue.
+          </p>
+        </div>
+      )}
       <div className="settings">
-        <form className="card connect-form" onSubmit={onSave} aria-labelledby="gateway-heading">
-          <div className="card-head">
-            <h3 id="gateway-heading">Gateway</h3>
-            <span className="muted small">
-              {saved.origin !== ""
-                ? saved.origin
-                : pageHasNoGateway()
-                  ? "no gateway set"
-                  : `this page (${window.location.origin})`}
-              {saved.token === "" ? "" : " · token saved"}
-            </span>
-          </div>
-          <div className="field">
-            <label htmlFor="origin">Gateway URL</label>
-            <input
-              id="origin"
-              type="url"
-              inputMode="url"
-              autoComplete="url"
-              spellCheck={false}
-              placeholder={
-                pageHasNoGateway() ? "http://192.168.1.4:8000" : `${window.location.origin} (this page)`
-              }
-              value={origin}
-              aria-invalid={invalid}
-              aria-describedby="origin-help"
-              onChange={(e) => {
-                setOrigin(e.target.value);
-                setResult(null);
-              }}
-            />
-            <small id="origin-help">
-              {invalid
-                ? "Enter an http:// or https:// URL, for example https://laptop.tailnet.ts.net:8000."
-                : target !== ""
-                  ? `Requests go to ${target}/api/v1.`
+        <div className="settings-main">
+          <section className="card pair-card" aria-labelledby="pair-heading">
+            <h3 id="pair-heading">Pair this device</h3>
+            <p className="muted small">
+              On the computer that runs Veyltrace, open Devices &gt; Pair a device (in the desktop app: Engine
+              &gt; Pair a phone…). It shows a QR code and a one-time code that works for a few minutes.
+            </p>
+            {link !== null && (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={pairBusy}
+                  onClick={() => void onScan()}
+                >
+                  Scan QR code
+                </button>
+              </div>
+            )}
+            <form className="pair-form" onSubmit={(e) => void onManual(e)} aria-labelledby="manual-heading">
+              <h4 id="manual-heading">{link !== null ? "Or type it in" : "Type in the code"}</h4>
+              <div className="field">
+                <label htmlFor="pair-address">Server address</label>
+                <input
+                  id="pair-address"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="url"
+                  spellCheck={false}
+                  placeholder="https://192.168.1.4:8443"
+                  value={address}
+                  onChange={(e) => {
+                    setAddress(e.target.value);
+                    if (pairState.kind !== "busy") setPairState({ kind: "idle" });
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="pair-code">Pairing code</label>
+                <input
+                  id="pair-code"
+                  type="text"
+                  className="code-input"
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  placeholder="XXXXX-XXXXX"
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value);
+                    if (pairState.kind !== "busy") setPairState({ kind: "idle" });
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="pair-name">This device&apos;s name</label>
+                <input
+                  id="pair-name"
+                  type="text"
+                  autoComplete="off"
+                  maxLength={200}
+                  value={deviceName}
+                  aria-describedby="pair-name-help"
+                  onChange={(e) => {
+                    setDeviceName(e.target.value);
+                  }}
+                />
+                <small id="pair-name-help">
+                  Shown in the computer&apos;s Devices list, where it can be revoked.
+                </small>
+              </div>
+              {pairState.kind !== "confirm" && (
+                <div className="actions">
+                  <button
+                    type="submit"
+                    className={link === null ? "btn btn-primary" : "btn"}
+                    disabled={pairBusy}
+                  >
+                    Pair
+                  </button>
+                </div>
+              )}
+            </form>
+            <div aria-live="polite">
+              {pairState.kind === "confirm" && (
+                <div className="pair-confirm" role="group" aria-labelledby="confirm-heading">
+                  <h4 id="confirm-heading">Certificate of {pairState.origin}</h4>
+                  <p>
+                    <code className="fingerprint">{formatFingerprint(pairState.fingerprint)}</code>
+                  </p>
+                  <p>Check that this matches the certificate shown on the computer.</p>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void claim(pairState.origin, pairState.fingerprint, pairState.code)}
+                    >
+                      It matches, pair
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setPairState({ kind: "idle" });
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {pairSource === "pair" && <PairStatus state={pairState} />}
+            </div>
+          </section>
+          <form className="card connect-form" onSubmit={onSave} aria-labelledby="gateway-heading">
+            <div className="card-head">
+              <h3 id="gateway-heading">Gateway</h3>
+              <span className="muted small">
+                {saved.origin !== ""
+                  ? saved.origin
                   : pageHasNoGateway()
-                    ? "No gateway set yet: enter the address that the pair command or the desktop app's Pair a phone window shows."
-                    : `Empty: requests go to this page's own origin, ${window.location.origin}/api/v1.`}
-            </small>
-          </div>
-          <div className="field">
-            <label htmlFor="token">Access token</label>
-            <div className="token-row">
+                    ? "no gateway set"
+                    : `this page (${window.location.origin})`}
+                {saved.token === "" ? "" : " · token saved"}
+                {saved.pin === "" ? "" : " · certificate pinned"}
+              </span>
+            </div>
+            <div className="field">
+              <label htmlFor="origin">Gateway URL</label>
               <input
-                id="token"
-                type={show ? "text" : "password"}
-                autoComplete="off"
+                id="origin"
+                type="url"
+                inputMode="url"
+                autoComplete="url"
                 spellCheck={false}
-                placeholder="Optional"
-                value={token}
-                aria-describedby="token-help"
+                placeholder={
+                  pageHasNoGateway() ? "https://192.168.1.4:8443" : `${window.location.origin} (this page)`
+                }
+                value={origin}
+                aria-invalid={invalid}
+                aria-describedby="origin-help"
                 onChange={(e) => {
-                  setToken(e.target.value);
+                  setOrigin(e.target.value);
                   setResult(null);
                 }}
               />
+              <small id="origin-help">
+                {invalid
+                  ? "Enter an http:// or https:// URL, for example https://laptop.tailnet.ts.net:8443."
+                  : target !== ""
+                    ? `Requests go to ${target}/api/v1.`
+                    : pageHasNoGateway()
+                      ? "No gateway set yet: pair this device above, or enter the address that the computer shows."
+                      : `Empty: requests go to this page's own origin, ${window.location.origin}/api/v1.`}
+              </small>
+              {pinned !== "" && (
+                <small>
+                  Certificate pinned: <code className="fingerprint">{formatFingerprint(pinned)}</code>
+                </small>
+              )}
+            </div>
+            <details className="disclosure advanced" open={advancedOpen}>
+              <summary>Advanced: access token</summary>
+              <div className="field">
+                <label htmlFor="token">Access token</label>
+                <div className="token-row">
+                  <input
+                    id="token"
+                    type={show ? "text" : "password"}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      saved.token === "" ? "Filled in by pairing" : "Saved; type a new one to replace it"
+                    }
+                    value={token}
+                    aria-describedby="token-help"
+                    onChange={(e) => {
+                      setToken(e.target.value);
+                      setResult(null);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-pressed={show}
+                    onClick={() => {
+                      setShow(!show);
+                    }}
+                  >
+                    {show ? "Hide" : "Show"}
+                  </button>
+                </div>
+                <small id="token-help">
+                  Pairing fills this in. Needed when the gateway requires one (any non-loopback gateway). Sent
+                  as an Authorization header, never in a URL. Kept in this browser&apos;s storage on this
+                  device only, and not shown again once saved.
+                </small>
+              </div>
+            </details>
+            <div aria-live="polite">
+              {result?.kind === "ok" && (
+                <div className="notice notice-ok">
+                  <span className="shape" aria-hidden="true">
+                    ✔
+                  </span>
+                  <p>
+                    Connected: Veyltrace {result.health.version}, build{" "}
+                    <code>{result.health.code_commit.slice(0, 12)}</code>. {healthNote(result.health)}
+                  </p>
+                </div>
+              )}
+              {result?.kind === "unauthorized" && (
+                <div className="notice notice-bad">
+                  <span className="shape" aria-hidden="true">
+                    ✖
+                  </span>
+                  <p>
+                    {result.tokenSent
+                      ? "Reached the gateway, but it refused this token. Check the token, or pair again."
+                      : "Reached the gateway, but it needs an access token. Pair this device, or enter the token."}
+                  </p>
+                </div>
+              )}
+              {result?.kind === "error" && (
+                <div className="notice notice-bad">
+                  <span className="shape" aria-hidden="true">
+                    ✖
+                  </span>
+                  <div className="notice-body">
+                    <p>{result.text}</p>
+                    <ErrorDetails error={result.error}>
+                      {/* Only a request that got no answer at all: a proxy's 502 to 504 is an answer. */}
+                      {result.error instanceof GatewayUnreachable && (
+                        <p className="small muted">
+                          A browser reports a stopped server, a wrong address, a missing network and a request
+                          that its cross-origin (CORS) rules block, such as a console origin missing from the
+                          gateway&apos;s <code>api.cors_origins</code>, all with this same error.
+                        </p>
+                      )}
+                    </ErrorDetails>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="actions">
+              <button type="submit" className="btn btn-primary" disabled={invalid}>
+                {from === null ? "Save and open cases" : "Save and continue"}
+              </button>
               <button
                 type="button"
                 className="btn"
-                aria-pressed={show}
-                onClick={() => {
-                  setShow(!show);
-                }}
+                disabled={invalid || testing}
+                onClick={() => void onTest()}
               >
-                {show ? "Hide" : "Show"}
+                {testing ? "Testing…" : "Test connection"}
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={onForget}>
+                Forget saved connection
               </button>
             </div>
-            <small id="token-help">
-              Needed when the gateway requires one (any non-loopback gateway). Sent as an Authorization
-              header, never in a URL. Kept in this browser&apos;s storage on this device only.
-            </small>
-          </div>
-          <div aria-live="polite">
-            {result?.kind === "ok" && (
-              <div className="notice notice-ok">
-                <span className="shape" aria-hidden="true">
-                  ✔
-                </span>
-                <p>
-                  Connected: Veyltrace {result.health.version}, build{" "}
-                  <code>{result.health.code_commit.slice(0, 12)}</code>. {healthNote(result.health)}
-                </p>
-              </div>
-            )}
-            {result?.kind === "unauthorized" && (
-              <div className="notice notice-bad">
-                <span className="shape" aria-hidden="true">
-                  ✖
-                </span>
-                <p>
-                  {result.tokenSent
-                    ? "Reached the gateway, but it refused this token. Check the token, or pair again."
-                    : "Reached the gateway, but it needs an access token. Enter the token, or paste the pairing text."}
-                </p>
-              </div>
-            )}
-            {result?.kind === "error" && (
-              <div className="notice notice-bad">
-                <span className="shape" aria-hidden="true">
-                  ✖
-                </span>
-                <div className="notice-body">
-                  <p>{result.text}</p>
-                  <ErrorDetails error={result.error}>
-                    {/* Only a request that got no answer at all: a proxy's 502 to 504 is an answer. */}
-                    {result.error instanceof GatewayUnreachable && (
-                      <p className="small muted">
-                        A browser reports a stopped server, a wrong address, a missing network and a request
-                        that its cross-origin (CORS) rules block, such as a console origin missing from the
-                        gateway&apos;s <code>api.cors_origins</code>, all with this same error.
-                      </p>
-                    )}
-                  </ErrorDetails>
-                </div>
-              </div>
-            )}
-          </div>
-          <div className="actions">
-            <button type="submit" className="btn btn-primary" disabled={invalid}>
-              {from === null ? "Save and open cases" : "Save and continue"}
-            </button>
-            <button type="button" className="btn" disabled={invalid || testing} onClick={() => void onTest()}>
-              {testing ? "Testing…" : "Test connection"}
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={onForget}>
-              Forget saved connection
-            </button>
-          </div>
-        </form>
-        <aside className="settings-side" aria-label="Pairing and appearance">
-          <section className="card" aria-labelledby="pair-heading">
-            <h3 id="pair-heading">Pair with a QR code</h3>
+          </form>
+        </div>
+        <aside className="settings-side" aria-label="Pairing text, alerts and appearance">
+          <section className="card" aria-labelledby="paste-heading">
+            <h3 id="paste-heading">Paste pairing text</h3>
             <p className="muted small">
-              On the gateway&apos;s machine, run <code>python -m veyltrace_gateway pair</code> (or open the
-              desktop app&apos;s Pair a phone window) and scan the code with this device&apos;s camera app.
-              Paste the text it reads here.
+              The text inside the computer&apos;s pairing QR code, as a camera app reads it. Also accepts the
+              older text of servers before v1.1, which carries the token itself.
             </p>
             <div className="field">
               <label htmlFor="pairing">Pairing text</label>
@@ -333,7 +732,7 @@ export function Connection() {
                 rows={3}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder='{"token":"…","url":"http://…","veyltrace_pair":1}'
+                placeholder='{"code":"…","url":"https://…","veyltrace_pair":2}'
                 value={pairing}
                 aria-invalid={pairingBad}
                 aria-describedby="pairing-help"
@@ -344,16 +743,23 @@ export function Connection() {
               />
               <small id="pairing-help">
                 {pairingBad
-                  ? "This is not the pairing text: paste the text of the QR code that the Pair a phone window shows (in the desktop app: Engine > Pair a phone…)."
-                  : "Fills in the gateway URL and access token; nothing is saved until you save the form."}
+                  ? "This is not the pairing text: paste the text of the QR code in the computer's Pair a device panel (Devices > Pair a device)."
+                  : "A current code pairs this device at once; an older one fills in the gateway URL and token for you to save."}
               </small>
               <div className="actions">
-                <button type="button" className="btn" disabled={pairing.trim() === ""} onClick={onPairing}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={pairing.trim() === "" || pairBusy}
+                  onClick={onPairing}
+                >
                   Use pairing text
                 </button>
               </div>
+              <div aria-live="polite">{pairSource === "paste" && <PairStatus state={pairState} />}</div>
             </div>
           </section>
+          {link !== null && <PhoneAlerts />}
           <section className="card" aria-labelledby="appearance-heading">
             <h3 id="appearance-heading">Appearance</h3>
             <p className="muted small">

@@ -7,7 +7,15 @@
 // VITE_GATEWAY_ORIGIN, else the page's own origin (the gateway serves the console). A saved token
 // goes in the Authorization header, never in a URL; a 401 sends the console to its Connection screen.
 // A request that gets no answer at all fails with `GatewayUnreachable`, which the offline banner
-// (views/Offline.tsx) and the retry policy (App.tsx) tell apart from the gateway's own errors.
+// (views/Offline.tsx) and the retry policy (App.tsx) tell apart from the gateway's own errors. Every
+// request carries `X-Veyltrace-Client: console`, which makes a browser POST non-simple (the gateway's
+// CSRF guard refuses simple ones, ADR 20261204-ak-connections-and-security).
+//
+// In the phone app every gateway request goes through the app's link instead: a forwarder on
+// 127.0.0.1 that speaks TLS to the gateway and accepts only the paired certificate, because a
+// webview cannot pin one. The app names its port and key in `window.__VEYLTRACE_LINK__` before the
+// page loads; the target origin and the pin travel in headers. The link's own failures carry
+// `X-Veyltrace-Link-Error` and become `LinkError` (or `GatewayUnreachable` when the gateway is away).
 import type { ConfigLock } from "../../contracts/generated/ts";
 import type { ErrorBody, RunRequest, paths } from "../../contracts/generated/ts/api";
 import { type Connection, loadConnection } from "./connection";
@@ -20,6 +28,12 @@ export const UNAUTHORIZED_EVENT = "veyltrace:unauthorized";
  * bundled console, which answers every path with index.html) or a console opened from a static host.
  */
 export const NO_GATEWAY_EVENT = "veyltrace:no-gateway";
+/**
+ * Dispatched when the phone app's link refuses the connection in use because the server's
+ * certificate is not the paired one: a security warning (someone else may answer at that address),
+ * so the router opens the Connection screen to pair again rather than showing "offline".
+ */
+export const PIN_MISMATCH_EVENT = "veyltrace:pin-mismatch";
 
 // Dev: the Vite server talks to a gateway on loopback (its CORS list must name the dev origin, 06 §3.6).
 const BUILD_ORIGIN =
@@ -63,8 +77,51 @@ export function resolvedOrigin(c: Connection = current): string {
   return pageHasNoGateway() ? "" : window.location.origin;
 }
 
-function headers(c: Connection, extra: Record<string, string> = {}): Record<string, string> {
-  return c.token === "" ? extra : { ...extra, authorization: `Bearer ${c.token}` };
+/** The phone app's pinning forwarder, as the app announces it (ADR 20261204-ak-connections-and-security). */
+export interface PhoneLink {
+  port: number;
+  key: string;
+  platform: "android" | "ios";
+}
+
+/** The phone app's link, or null in a browser and in the desktop app (which need none). */
+export function phoneLink(): PhoneLink | null {
+  const raw: unknown = Reflect.get(window, "__VEYLTRACE_LINK__");
+  if (typeof raw !== "object" || raw === null) return null;
+  const port = "port" in raw ? raw.port : undefined;
+  const key = "key" in raw ? raw.key : undefined;
+  const platform = "platform" in raw ? raw.platform : undefined;
+  if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  if (typeof key !== "string" || key === "") return null;
+  if (platform !== "android" && platform !== "ios") return null;
+  return { port, key, platform };
+}
+
+/** Sent on every request: a browser cannot add it to a cross-site form, so POSTs are never "simple". */
+const CLIENT_HEADER = { "x-veyltrace-client": "console" } as const;
+
+/** Where a request goes and what it carries, through the phone app's link when there is one. */
+interface Target {
+  href: string;
+  headers: Record<string, string>;
+}
+
+function target(c: Connection, path: string, query: Query = {}, extra: Record<string, string> = {}): Target {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const qs = params.toString();
+  const rest = `${path}${qs === "" ? "" : `?${qs}`}`;
+  const headers: Record<string, string> = { ...extra, ...CLIENT_HEADER };
+  if (c.token !== "") headers.authorization = `Bearer ${c.token}`;
+  const origin = gatewayOrigin(c);
+  const link = phoneLink();
+  if (link === null || origin === "") return { href: `${origin}${rest}`, headers };
+  headers["x-veyltrace-link"] = link.key;
+  headers["x-veyltrace-target"] = origin;
+  if (c.pin !== "") headers["x-veyltrace-pin"] = c.pin;
+  return { href: `http://127.0.0.1:${String(link.port)}${rest}`, headers };
 }
 
 /** A non-2xx gateway response, carrying the `{error: {code, message}}` body (06 §3.1). */
@@ -91,6 +148,23 @@ export class GatewayUnreachable extends Error {
     super("can't reach the Veyltrace server");
     this.name = "GatewayUnreachable";
   }
+}
+
+/**
+ * The phone app's link refused or failed the request itself (it carries `X-Veyltrace-Link-Error`):
+ * `pin_mismatch` (the server's certificate is not the paired one), `tls_failed`, `plain_http_refused`,
+ * `bad_target` or `link_key`. Its `unreachable` becomes `GatewayUnreachable` instead.
+ */
+export class LinkError extends ApiError {
+  constructor(status: number, code: string, message: string) {
+    super(status, code, message);
+    this.name = "LinkError";
+  }
+}
+
+/** True when the phone app's link found another certificate than the paired one at the address. */
+export function isPinMismatch(error: unknown): boolean {
+  return error instanceof LinkError && error.code === "pin_mismatch";
 }
 
 /** HTTP statuses a proxy in front of the gateway answers when the gateway behind it is away. */
@@ -130,13 +204,15 @@ type Route<M extends "get" | "post"> = {
 type Operation<P extends keyof paths, M extends "get" | "post"> =
   paths[P] extends Record<M, infer O> ? O : never;
 type JsonOf<R> = R extends { content: { "application/json": infer B } } ? B : never;
-/** The JSON body of the route's success response (200, else 202). */
+/** The JSON body of the route's success response (200, else 201, else 202). */
 type Ok<O> = O extends { responses: infer R }
   ? R extends { 200: infer A }
     ? JsonOf<A>
-    : R extends { 202: infer B }
-      ? JsonOf<B>
-      : never
+    : R extends { 201: infer C }
+      ? JsonOf<C>
+      : R extends { 202: infer B }
+        ? JsonOf<B>
+        : never
   : never;
 /** The route's path parameters (none: an empty object). */
 type PathParams<O> = O extends { parameters: { path: infer PP } } ? PP : Record<string, never>;
@@ -153,17 +229,16 @@ function fill(template: string, params: Record<string, string>): string {
   });
 }
 
-function url(c: Connection, path: string, query: Query = {}): string {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined && value !== "") params.set(key, String(value));
-  }
-  const qs = params.toString();
-  return `${gatewayOrigin(c)}${path}${qs === "" ? "" : `?${qs}`}`;
-}
-
-async function failure(response: Response, c: Connection): Promise<ApiError> {
+async function failure(response: Response, c: Connection): Promise<ApiError | GatewayUnreachable> {
   const body = (await response.json().catch(() => null)) as ErrorBody | null;
+  if (response.headers.get("x-veyltrace-link-error") !== null) {
+    const code = body?.error.code ?? "link_error";
+    const message = body?.error.message ?? `HTTP ${String(response.status)}`;
+    // The link answered for a gateway that did not: the same as no answer at all.
+    if (code === "unreachable") return new GatewayUnreachable(gatewayOrigin(c), message);
+    if (code === "pin_mismatch" && c === current) window.dispatchEvent(new Event(PIN_MISMATCH_EVENT));
+    return new LinkError(response.status, code, message);
+  }
   // Only the connection in use is "unauthorized"; testing another one on the Connection screen
   // reports its 401 inline instead.
   if (response.status === 401 && c === current) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
@@ -181,7 +256,8 @@ interface Init {
 
 async function send(path: string, query: Query, init: Init, c: Connection): Promise<Response> {
   const extra: Record<string, string> = init.body === undefined ? {} : { "content-type": "application/json" };
-  const response = await reach(c, url(c, path, query), { ...init, headers: headers(c, extra) });
+  const to = target(c, path, query, extra);
+  const response = await reach(c, to.href, { ...init, headers: to.headers });
   if (!response.ok) throw await failure(response, c);
   return response;
 }
@@ -211,10 +287,11 @@ async function post<P extends Route<"post">>(
   route: P,
   params: PathParams<Operation<P, "post">>,
   body?: unknown,
+  c: Connection = current,
 ): Promise<Ok<Operation<P, "post">>> {
   const init: Init = body === undefined ? { method: "POST" } : { method: "POST", body: JSON.stringify(body) };
   const path = fill(route, params as Record<string, string>);
-  return json<Ok<Operation<P, "post">>>(await send(path, {}, init, current), current);
+  return json<Ok<Operation<P, "post">>>(await send(path, {}, init, c), c);
 }
 
 export interface EvidenceQuery {
@@ -272,7 +349,95 @@ export const api = {
   /** "Diagnose now": snapshot the last `beforeMin` minutes (gateway default when omitted), queue the runs. */
   liveDiagnose: (beforeMin?: number) =>
     post("/api/v1/live/diagnose", {}, beforeMin === undefined ? {} : { before_min: beforeMin }),
+  /** Paired devices; 403 `admin_required` unless this is the gateway's computer or an admin device. */
+  devices: () => get("/api/v1/devices", {}),
+  /** A one-time pairing code (201), its QR code and where devices should connect; admin only. */
+  createPairing: (scope?: "device" | "admin") =>
+    post("/api/v1/pairing", {}, scope === undefined ? {} : { scope }),
+  /** Forget a device: its token fails on its next request. */
+  revokeDevice: (deviceId: string) => post("/api/v1/devices/{device_id}/revoke", { device_id: deviceId }),
+  /**
+   * Trade a pairing code for this device's own token (201), at `gateway` rather than the connection
+   * in use: no token is sent (the code is the credential), only the origin and the pin. 401
+   * `pairing_refused` for a wrong, expired or used code; 429 `rate_limited` after too many tries.
+   */
+  claimPairing: (gateway: Connection, code: string, name: string) =>
+    post(
+      "/api/v1/pairing/claim",
+      {},
+      { code, name },
+      { origin: gateway.origin, token: "", pin: gateway.pin },
+    ),
 };
+
+/** What the phone app's alert watcher is doing (its link's `/__veyltrace/watch`, not a gateway route). */
+export interface LinkWatchStatus {
+  enabled: boolean;
+  background: boolean;
+  /** "refused": the gateway no longer accepts the saved token (a revoked device). */
+  state: "off" | "connecting" | "connected" | "retrying" | "refused";
+  notifications: "granted" | "denied" | "prompt" | "unknown";
+  /** Android only: a foreground service keeps watching with the screen off. */
+  background_supported: boolean;
+  last_alert: string | null;
+}
+
+/** Turn the phone app's alert watcher on or off, for the saved connection. */
+export interface LinkWatchRequest {
+  enabled: boolean;
+  background: boolean;
+  target: string;
+  pin: string | null;
+  token: string;
+}
+
+/** A request to the phone app's link itself (`/__veyltrace/...`); fails when there is no link. */
+async function linkRequest<T>(path: string, init: RequestInit, extra: Record<string, string>): Promise<T> {
+  const link = phoneLink();
+  if (link === null) throw new Error("no phone-app link on this page");
+  const href = `http://127.0.0.1:${String(link.port)}${path}`;
+  const headers = { ...extra, ...CLIENT_HEADER, "x-veyltrace-link": link.key };
+  let response: Response;
+  try {
+    response = await fetch(href, { ...init, headers });
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    // The app's own link, not the gateway, gave no answer: not a reason for the offline banner.
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new LinkError(0, "link_down", `the app's secure link did not answer (${detail})`);
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as ErrorBody | null;
+    const code = body?.error.code ?? "link_error";
+    const message = body?.error.message ?? `HTTP ${String(response.status)}`;
+    const where = extra["x-veyltrace-target"] ?? href;
+    if (code === "unreachable") throw new GatewayUnreachable(where, message);
+    throw new LinkError(response.status, code, message);
+  }
+  return (await response.json()) as T;
+}
+
+/** The SHA-256 (64 hex) of the certificate `target` (an https origin) presents, for a person to compare. */
+export async function linkPeer(gateway: string): Promise<string> {
+  const body = await linkRequest<{ fingerprint: string }>(
+    "/__veyltrace/peer",
+    {},
+    { "x-veyltrace-target": gateway },
+  );
+  return body.fingerprint;
+}
+
+export function linkWatchStatus(): Promise<LinkWatchStatus> {
+  return linkRequest<LinkWatchStatus>("/__veyltrace/watch", {}, {});
+}
+
+export function linkWatch(body: LinkWatchRequest): Promise<LinkWatchStatus> {
+  return linkRequest<LinkWatchStatus>(
+    "/__veyltrace/watch",
+    { method: "POST", body: JSON.stringify(body) },
+    { "content-type": "application/json" },
+  );
+}
 
 /** One server-sent event: its `event:` name and its `data:` text (06 §3.2 run events). */
 export interface SseMessage {
@@ -323,7 +488,8 @@ async function streamEvents(
   const c = current;
   const extra: Record<string, string> = { accept: "text/event-stream" };
   if (lastEventId !== undefined) extra["last-event-id"] = lastEventId;
-  const response = await reach(c, url(c, path), { headers: headers(c, extra), signal });
+  const to = target(c, path, {}, extra);
+  const response = await reach(c, to.href, { headers: to.headers, signal });
   if (!response.ok) throw await failure(response, c);
   if (response.body === null) throw new Error("the event stream has no body");
   onOpen?.();

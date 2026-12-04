@@ -1524,6 +1524,96 @@ textarea {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+/* Pairing (Connection screen) and the Devices page. */
+.settings-main {
+  min-width: 0;
+}
+.pair-card,
+.pair-form,
+.pair-panel {
+  display: grid;
+  gap: 0.75rem;
+}
+.pair-card p,
+.pair-panel p,
+.pair-form h4 {
+  margin: 0;
+}
+.pair-confirm {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--warn);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-weak);
+}
+.pair-confirm h4,
+.pair-confirm p {
+  margin: 0;
+}
+.code-input {
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.code-big {
+  font-family: var(--mono);
+  font-size: 1.6rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+}
+/* 16 groups of four: wraps between groups, never inside one. */
+code.fingerprint {
+  word-spacing: 0.15em;
+  overflow-wrap: normal;
+  white-space: normal;
+}
+.pair-code {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.25rem;
+  align-items: flex-start;
+}
+.pair-code dl {
+  flex: 1 1 16rem;
+}
+/* The QR code stays dark on white in both themes (scanners need it), with a quiet zone. */
+.pair-qr {
+  width: 220px;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.device-tag {
+  margin-left: 0.5rem;
+  vertical-align: middle;
+}
+.btn-danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--bg);
+}
+.btn-danger:hover:not(:disabled) {
+  background: var(--bad);
+  filter: brightness(0.94);
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--target);
+  font-weight: 550;
+  font-size: 0.9rem;
+}
+.switch-row input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--brand-strong);
+}
 
 /* ---------- responsive ---------- */
 

@@ -99,7 +99,7 @@ Tailscale fits b and c without changes: the phone uses the tailnet address of th
 ### Phone alerts (`apps/veyltrace/src-tauri/src/mobile/watch.rs`)
 
 - No push service. The app itself holds `GET /api/v1/live/events` through the forwarder and posts a local notification for `alert_fired`, and another when a live run is done (verdict word and leading service). `tauri-plugin-notification` shows them; Android 13+ asks for the notification permission when alerts are turned on.
-- **While the app is open or recently used**, the watcher runs in the app's process. Android freezes cached apps within minutes, so for alerts with the screen off the person turns on **Watch in the background**: an Android foreground service (type `specialUse`) with a permanent, silent notification keeps the process, and so the stream, alive. iOS has no equivalent without a push service: alerts arrive only while the app is open.
+- **While the app is open or recently used**, the watcher runs in the app's process. Android freezes cached apps within minutes, so for alerts with the screen off the person turns on **Keep watching with the screen off**: an Android foreground service (type `specialUse`) with a permanent, silent notification keeps the process, and so the stream, alive. iOS has no equivalent without a push service: alerts arrive only while the app is open.
 - Battery: one idle HTTPS connection; the gateway sends a comment line every `live.events_keepalive_s` (25 s, a priori: under common NAT idle timeouts) so dead connections are noticed. Measured cost is reported in the user guide; anything not measured is marked *estimate*.
 
 ## Alternatives considered
