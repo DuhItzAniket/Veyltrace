@@ -12,7 +12,9 @@ refused, because the receiver has no auth. Each refusal exits 4. With
 `api.tls_cert`/`api.tls_key` the API speaks HTTPS. The receiver runs in a daemon thread, so Ctrl+C
 on the API server stops both. The receiver decodes OTLP through Infralume's converter
 `veyltrace_infralume.otlp` (06 §3.3, O-07), imported at start-up; while it is not installed,
-start-up logs `otlp_converter_missing` and the receiver answers 503.
+start-up logs `otlp_converter_missing` and the receiver answers 503. At shutdown open requests (the
+console's event streams) get `SHUTDOWN_GRACE_S` before uvicorn cuts them, so the app's shutdown
+always runs: it closes the job runner, which kills a running analysis worker (06 §2, #685).
 
 Thread pins come first, before anything imports numpy or pyarrow: BLAS/OpenMP thread counts change
 float summation order, so runs the gateway starts must match `veyltrace diagnose` (core cli.py;
@@ -58,6 +60,9 @@ _CONVERTER_PACKAGES: Final = ("veyltrace_infralume", CONVERTER_MODULE)
 _LOG: Final = get_logger(__name__)
 #: `--fixtures` without a directory: use `api.fixtures_dir`.
 FIXTURES_DEFAULT: Final = ""
+#: Seconds open requests get at shutdown before uvicorn cuts them (a priori: an event stream never
+#: ends by itself, and without a bound the shutdown that cancels the running job never ran).
+SHUTDOWN_GRACE_S: Final = 5
 
 
 def check_otlp_bind(host: str) -> None:
@@ -210,7 +215,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return int(exc.exit_code)
     ssl: dict[str, Any] = {"ssl_certfile": tls[0], "ssl_keyfile": tls[1]} if tls is not None else {}
-    uvicorn.run(app, host=settings.host, port=settings.port, **ssl)
+    uvicorn.run(
+        app, host=settings.host, port=settings.port, timeout_graceful_shutdown=SHUTDOWN_GRACE_S, **ssl
+    )
     return 0
 
 
@@ -274,7 +281,10 @@ def _start_receiver(
         max_body_mb=live.max_body_mb,
         counters=counters,
     )
-    server = uvicorn.Server(uvicorn.Config(app, host=live.otlp_host, port=live.otlp_port))
+    config = uvicorn.Config(
+        app, host=live.otlp_host, port=live.otlp_port, timeout_keep_alive=live.otlp_keep_alive_s
+    )
+    server = uvicorn.Server(config)
     threading.Thread(target=server.run, args=([listener],), name="veyltrace-otlp", daemon=True).start()
     return buffer, counters
 

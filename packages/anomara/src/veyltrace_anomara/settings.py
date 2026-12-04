@@ -4,7 +4,7 @@ Why typed: every detector threshold is a named config key (AGENTS §5), and a ma
 should fail as a ConfigError before any series is scored, not as a TypeError deep in numpy.
 Sections arrive with the code that reads them (O-04c: grid; O-04d: robust_z; O-04e: nsigma,
 silence; O-04f: bocpd; O-04g: onset, t_onset;
-detect_alert: slo).
+detect_alert: slo; #685: the grid guards of the live profile).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from veyltrace_core.errors import ConfigError
 
 __all__ = [
     "ANY_UNIT",
+    "GRID_KEYS",
     "NS_PER_S",
     "AnomaraConfig",
     "BocpdConfig",
@@ -42,6 +43,8 @@ NS_PER_MS = 1_000_000
 ANY_UNIT = "*"
 #: Family whose ε applies to (family, unit) pairs the table does not list (03-anomara §3.2).
 FALLBACK_FAMILY = "other"
+#: Keys of `grid`: the bucket, and the two optional guards of the live profile (03-anomara §3.1).
+GRID_KEYS = ("bucket_s", "min_metric_step_s", "max_steps")
 
 
 def _mapping(section: Mapping[str, Any], key: str, where: str) -> Mapping[str, Any]:
@@ -71,11 +74,21 @@ def _count(section: Mapping[str, Any], key: str, where: str) -> int:
     return value
 
 
+def _optional_count(section: Mapping[str, Any], key: str, where: str) -> int | None:
+    """An optional integer >= 1: None when the key is absent or null."""
+    return None if section.get(key) is None else _count(section, key, where)
+
+
 @dataclass(frozen=True)
 class GridConfig:
-    """`grid.*`: the step of bucketed (traces, logs) series and the fallback step."""
+    """`grid.*`: the step of bucketed (traces, logs) series and the fallback step, plus two optional
+    guards that `config/anomara.yaml` leaves out and the live profile sets (03-anomara §3.1, #685):
+    the floor of a metric's effective step (absent: 1 ns, the rule before the guard) and the most
+    grid steps a series may span before it is skipped (absent: no cap)."""
 
     bucket_ns: int
+    min_metric_step_ns: int = 1
+    max_steps: int | None = None
 
 
 @dataclass(frozen=True)
@@ -184,6 +197,23 @@ class AnomaraConfig:
     onset: OnsetConfig
     slo: SloConfig
     tsfm: TsfmConfig | None = None
+
+
+def _grid(section: Mapping[str, Any]) -> GridConfig:
+    """`grid.*`. The mapping is checked for unknown keys because its two guards are absent from the
+    default file: a profile or a config copy adds them, and a misspelt one must not pass silently."""
+    gc = _mapping(section, "grid", "anomara")
+    where = "anomara.grid"
+    unknown = sorted(set(gc) - set(GRID_KEYS))
+    if unknown:
+        msg = f"{where} has unknown key(s) {unknown}; known: {list(GRID_KEYS)}"
+        raise ConfigError(msg)
+    floor_s = _optional_count(gc, "min_metric_step_s", where)
+    return GridConfig(
+        bucket_ns=_count(gc, "bucket_s", where) * NS_PER_S,
+        min_metric_step_ns=1 if floor_s is None else floor_s * NS_PER_S,
+        max_steps=_optional_count(gc, "max_steps", where),
+    )
 
 
 def _epsilon(section: Mapping[str, Any]) -> Mapping[str, Mapping[str, float]]:
@@ -383,10 +413,9 @@ def _tsfm(section: Mapping[str, Any]) -> TsfmConfig | None:
 
 def anomara_config(section: Mapping[str, Any]) -> AnomaraConfig:
     """Validate the Anomara config section (`ctx.config`, or the EngineConfig core passes)."""
-    grid = _mapping(section, "grid", "anomara")
     ns = _mapping(section, "nsigma", "anomara")
     return AnomaraConfig(
-        grid=GridConfig(bucket_ns=_count(grid, "bucket_s", "anomara.grid") * NS_PER_S),
+        grid=_grid(section),
         robust_z=_robust_z(section),
         nsigma=NSigmaConfig(threshold=_number(ns, "threshold", "anomara.nsigma", positive=True)),
         silence=_silence(section),

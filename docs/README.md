@@ -28,6 +28,7 @@
 | [05-fault-lab-and-dataset](05-fault-lab-and-dataset.md) | laptop testbed, fault catalog, VeylLab dataset | Explain |
 | [06-gateway-and-console](06-gateway-and-console.md) | HTTP API, auth and pairing, MCP tools, UI and its design tokens | Explain |
 | [06-live-demo](06-live-demo.md) | live demo script and the X-10 rehearsal runbook | Explain |
+| [guide/live-setup](guide/live-setup.md) | live mode on your own system, for customers: settings, the Collector endpoint per runtime, a Collector config, warm-up, troubleshooting, limits | lead |
 | [07-roadmap](07-roadmap.md) | phases, milestones, tasks, cut list, and the v1.0.0 scope (§9) | lead |
 | [08-collaboration-and-git](08-collaboration-and-git.md) | lanes, ownership, branching, contract changes, rhythm | lead |
 | [09-ai-agent-playbook](09-ai-agent-playbook.md) | per-tool setup, session protocol, prompt templates | lead |

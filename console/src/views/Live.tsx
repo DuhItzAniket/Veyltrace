@@ -5,18 +5,31 @@
 // goes in a header, resuming after the last id with Last-Event-ID; "Diagnose now" asks for
 // confirmation, then POSTs /live/diagnose; the live runs list is GET /runs?dataset=live.
 // With live.enabled false the page says how to turn the receiver on and still lists earlier runs.
+// While the gateway is away the last status, series and runs stay on screen (the offline banner
+// says so), and the Chart | Table choice replaces the history entry.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import type { LiveSeries, LiveStatus, RunStatus } from "../../../contracts/generated/ts/api";
+import type { Health, LiveSeries, LiveStatus, RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, type SseMessage, api, streamLiveEvents } from "../api";
 import { STEPS } from "../steps";
 import { useReducedMotion, useTokens } from "../tokens";
 import { RunEntry } from "./CaseList";
 import { type LiveSignal, SIGNAL_LABEL, formatValue, linesFor, liveOption } from "./liveOption";
 import { iso } from "./timelineModel";
-import { Chip, Failure, num, useSearchWith } from "./ui";
+import { useGatewayAway } from "./away";
+import {
+  Chip,
+  Failure,
+  RefreshFailure,
+  Skeleton,
+  WaitingForServer,
+  num,
+  refreshError,
+  shownError,
+  useSearchWith,
+} from "./ui";
 
 const LiveChart = lazy(() => import("./LiveChart"));
 
@@ -350,6 +363,21 @@ function StatusTiles({ status }: { status: LiveStatus }) {
   );
 }
 
+/** The four status tiles' shape while /health or /live/status loads. */
+function TilesSkeleton() {
+  const away = useGatewayAway();
+  if (away) return <WaitingForServer />;
+  return (
+    <div className="tiles">
+      {["telemetry", "buffer", "alert watcher", "receiver"].map((name, i) => (
+        <div className="tile" key={name}>
+          <Skeleton label={i === 0 ? "Loading the live status…" : ""} lines={3} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function BufferTable({ status }: { status: LiveStatus }) {
   const sources = [...new Set([...SOURCES, ...Object.keys(status.rows)])];
   const dropped = Object.entries(status.dropped).filter(([, n]) => n > 0);
@@ -461,7 +489,7 @@ function Panel({ data, signal }: { data: LiveSeries; signal: LiveSignal }) {
       {lines.length === 0 ? (
         <div className="live-canvas live-canvas-empty muted">No points yet</div>
       ) : (
-        <Suspense fallback={<div className="live-canvas live-canvas-empty muted">Loading chart…</div>}>
+        <Suspense fallback={<Skeleton label="Loading the chart…" block className="skeleton-live" />}>
           <LiveChart
             option={option}
             label={`${SIGNAL_LABEL[signal]} of ${lines.map((l) => l.service).join(", ")}`}
@@ -492,6 +520,8 @@ function RedCharts() {
     refetchInterval: SERIES_POLL_MS,
   });
   const data = series.data;
+  const seriesError = shownError(series);
+  const seriesStale = refreshError(series);
   return (
     <section aria-labelledby="red-heading" className="card">
       <div className="card-head">
@@ -508,6 +538,7 @@ function RedCharts() {
         <div className="segmented" role="group" aria-label="Chart view">
           <Link
             to={{ search: searchWith({ charts: null }) }}
+            replace
             aria-current={view === "chart" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -515,6 +546,7 @@ function RedCharts() {
           </Link>
           <Link
             to={{ search: searchWith({ charts: "table" }) }}
+            replace
             aria-current={view === "table" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -522,9 +554,10 @@ function RedCharts() {
           </Link>
         </div>
       </div>
-      {series.error !== null && <Failure error={series.error} />}
+      {seriesError !== null && <Failure error={seriesError} />}
+      {seriesStale !== null && <RefreshFailure error={seriesStale} />}
       {data === undefined ? (
-        series.error === null && <p className="muted">Loading series…</p>
+        seriesError === null && <Skeleton label="Loading the series…" block className="skeleton-live" />
       ) : view === "table" ? (
         <SeriesTable data={data} />
       ) : (
@@ -564,6 +597,8 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
           : false,
   });
   const byId = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
+  const runsError = shownError(runs);
+  const runsStale = refreshError(runs);
   // This session's runs newest first (live status `run_ids` are in queue order), then earlier runs
   // by id. Run ids are hashes and `run_status` has no time, so that part is not newest first.
   const ids = [...new Set([...[...order].reverse(), ...[...byId.keys()].sort().reverse()])];
@@ -575,9 +610,10 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
           Open in Cases
         </Link>
       </div>
-      {runs.error !== null && <Failure error={runs.error} />}
+      {runsError !== null && <Failure error={runsError} />}
+      {runsStale !== null && <RefreshFailure error={runsStale} />}
       {runs.data === undefined ? (
-        runs.error === null && <p className="muted">Loading runs…</p>
+        runsError === null && <Skeleton label="Loading the live runs…" lines={3} />
       ) : ids.length === 0 ? (
         <p className="muted">No live runs yet. Diagnose now, or an alert, queues them here.</p>
       ) : (
@@ -593,7 +629,49 @@ function LiveRuns({ order, poll }: { order: string[]; poll: boolean }) {
 
 // ---------- Diagnose now ----------
 
-function DiagnosePanel({ onClose }: { onClose: () => void }) {
+// The baseline a snapshot reaches back by default (a priori: live.snapshot_before_min's default; the
+// console cannot read the gateway's value, so the text says "by default").
+const BASELINE_MIN = 20;
+// How the gateway's `reason` begins when live diagnoses are what needs the model (`_reason` in its
+// app.py, v1.0.1 on): only then does a diagnosis surely queue an AI record run.
+const LIVE_RECORD_REASON = "Live diagnoses include an AI run";
+
+/** Minutes of data time the buffer holds, or null before the first batch. */
+export function bufferMinutes(status: LiveStatus): number | null {
+  if (status.oldest_ns === null || status.newest_ns === null) return null;
+  return (status.newest_ns - status.oldest_ns) / 60e9;
+}
+
+/**
+ * The panel's sentence on the buffer, and whether there is nothing to diagnose. Plain words on when a
+ * click helps (v1.0 customer trial, item 6): the panel used to speak in config keys and to snapshot an
+ * empty buffer.
+ */
+export function bufferAdvice(status: LiveStatus | undefined): { empty: boolean; text: string } | null {
+  if (status === undefined) return null;
+  const minutes = bufferMinutes(status);
+  if (total(status.rows) === 0 || minutes === null) {
+    return {
+      empty: true,
+      text: "Nothing to diagnose yet: no telemetry has arrived. Point your OpenTelemetry Collector at this gateway first (the live guide says how).",
+    };
+  }
+  const held = Math.floor(minutes);
+  if (held < BASELINE_MIN) {
+    return {
+      empty: false,
+      text: `The buffer holds ${String(held)} ${held === 1 ? "minute" : "minutes"} of data. A diagnosis compares the problem with the healthy time before it and needs about ${String(BASELINE_MIN)} minutes; with less it may find little.`,
+    };
+  }
+  return { empty: false, text: `The buffer holds ${String(held)} minutes of data, enough for a diagnosis.` };
+}
+
+function DiagnosePanel(props: {
+  onClose: () => void;
+  status: LiveStatus | undefined;
+  health: Health | undefined;
+}) {
+  const { onClose, status, health } = props;
   const client = useQueryClient();
   const [minutes, setMinutes] = useState("");
   const confirm = useRef<HTMLButtonElement>(null);
@@ -610,15 +688,44 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
     },
   });
   const run = diagnose.data;
+  const advice = bufferAdvice(status);
+  const empty = advice?.empty === true;
+  // The gateway is degraded exactly when what it is set to do needs the model (06 §3.2): new runs in
+  // AI record by default (jobs.default_ai_mode), or live diagnoses that queue an AI record run
+  // (live.ai_modes). The console cannot read live.ai_modes; the gateway's `reason` names the live case
+  // when the default mode is not record. Otherwise the panel says it only as a condition (v1.0.1
+  // final review: a default of record with live.ai_modes [off] queues no record run at all).
+  const aiDown = health?.ai.reachable === false && health.status === "degraded";
+  const liveRecord = aiDown && (health.reason ?? "").startsWith(LIVE_RECORD_REASON);
   return (
     <section aria-labelledby="diagnose-heading" className="card confirm">
       <h3 id="diagnose-heading">{run === undefined ? "Diagnose now?" : "Diagnosis queued"}</h3>
       {run === undefined ? (
         <>
           <p>
-            This writes a snapshot of the buffer, from the chosen number of minutes before now up to now, to
-            the data root, then queues one run per <code>live.ai_modes</code>, AI off first.
+            Use this when something is wrong right now and the alert watcher has not started a run. Wait about
+            90 seconds to 2 minutes after the problem starts, so it is in the data, then click; later, its
+            start falls into the baseline and hides it. Veyltrace saves the recent telemetry as a snapshot and
+            diagnoses it; the runs appear under Live runs.
           </p>
+          {advice !== null &&
+            (empty ? (
+              <div className="notice notice-warn">
+                <span className="shape" aria-hidden="true">
+                  ▲
+                </span>
+                <p id="diagnose-buffer">{advice.text}</p>
+              </div>
+            ) : (
+              <p className="muted">{advice.text}</p>
+            ))}
+          {aiDown && (
+            <p className="muted">
+              {liveRecord
+                ? "The AI model does not answer, so the AI record run this queues will fail; the AI off run still works."
+                : "The AI model does not answer. If live.ai_modes includes record, the AI record run this queues will fail; the AI off run still works."}
+            </p>
+          )}
           <div className="field field-inline">
             <label htmlFor="before-min">Minutes before now</label>
             <input
@@ -638,16 +745,17 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
             <small id="before-min-help">
               {invalid
                 ? "Enter a whole number of minutes, 1 or more."
-                : "1 to live.buffer_minutes (30 by default). Empty: live.snapshot_before_min (20 by default), the baseline the engines need."}
+                : `How far back the snapshot reaches. Empty: the gateway's default, ${String(BASELINE_MIN)} minutes unless changed (live.snapshot_before_min), the healthy time a diagnosis needs. At most the buffer's length, 30 minutes by default (live.buffer_minutes).`}
             </small>
           </div>
-          {diagnose.error !== null && <Failure error={diagnose.error} />}
+          {diagnose.error !== null && <Failure error={diagnose.error} action="diagnose now" />}
           <div className="actions">
             <button
               ref={confirm}
               type="button"
               className="btn btn-primary"
-              disabled={invalid || diagnose.isPending}
+              disabled={invalid || empty || diagnose.isPending}
+              aria-describedby={empty ? "diagnose-buffer" : undefined}
               onClick={() => {
                 diagnose.mutate();
               }}
@@ -686,6 +794,9 @@ function DiagnosePanel({ onClose }: { onClose: () => void }) {
 
 // ---------- disabled ----------
 
+/** The customer guide to live mode (docs/guide/live-setup.md, #685), where the setup details live. */
+const LIVE_GUIDE = "https://github.com/DuhItzAniket/Veyltrace/blob/main/docs/guide/live-setup.md";
+
 function LiveOff() {
   return (
     <section aria-labelledby="live-off-heading" className="card">
@@ -706,10 +817,20 @@ function LiveOff() {
           <code>live.otlp_port</code> (<code>127.0.0.1:4319</code> by default) and the alert watcher starts.
         </li>
         <li>
-          Point an OpenTelemetry Collector&apos;s <code>otlphttp</code> exporter, or an SDK, at{" "}
-          <code>http://127.0.0.1:4319</code>. Spans, metrics and logs are accepted as JSON or protobuf.
+          Point an OpenTelemetry Collector&apos;s OTLP/HTTP exporter (<code>otlp_http</code>, or{" "}
+          <code>otlphttp</code> in older Collectors), or an SDK, at <code>http://127.0.0.1:4319</code>. Spans,
+          metrics and logs are accepted as JSON or protobuf. A Collector in a container cannot use 127.0.0.1,
+          which is the container itself: use <code>http://host.docker.internal:4319</code> on Docker Desktop,
+          or host networking on Linux Docker Engine.
         </li>
       </ol>
+      <p>
+        The{" "}
+        <a href={LIVE_GUIDE} target="_blank" rel="noreferrer">
+          live setup guide
+        </a>{" "}
+        has a Collector config to paste, the warm-up and when to click Diagnose now.
+      </p>
       <p className="muted small">
         This page then shows the buffer, the entry services&apos; rate, errors and latency, the watcher, an
         event feed and a Diagnose now button.
@@ -736,6 +857,10 @@ export function Live() {
   const on = enabled && !off;
   const feed = useLiveEvents(on);
   const [asking, setAsking] = useState(false);
+  const healthError = shownError(health);
+  const statusError = shownError(status);
+  // A refused refresh over data still on screen (a 503 `live_disabled` turns the page off instead).
+  const statusStale = off ? null : refreshError(status);
   return (
     <section aria-labelledby="live-heading" className="live">
       <div className="page-head">
@@ -761,10 +886,17 @@ export function Live() {
           </div>
         )}
       </div>
-      {health.error !== null && <Failure error={health.error} />}
-      {health.data === undefined && health.error === null && <p className="muted">Checking the gateway…</p>}
+      {healthError !== null && <Failure error={healthError} />}
+      {health.data === undefined && healthError === null && (
+        // Live on or off is not known yet, so this is no particular card's shape.
+        <div className="card">
+          <Skeleton label="Checking the gateway…" lines={3} />
+        </div>
+      )}
       {asking && on && (
         <DiagnosePanel
+          status={status.data}
+          health={health.data}
           onClose={() => {
             setAsking(false);
           }}
@@ -773,7 +905,9 @@ export function Live() {
       {off && <LiveOff />}
       {on && (
         <>
-          {status.error !== null && <Failure error={status.error} />}
+          {statusError !== null && <Failure error={statusError} />}
+          {statusStale !== null && <RefreshFailure error={statusStale} />}
+          {status.data === undefined && statusError === null && <TilesSkeleton />}
           {status.data !== undefined && <StatusTiles status={status.data} />}
           <RedCharts />
         </>

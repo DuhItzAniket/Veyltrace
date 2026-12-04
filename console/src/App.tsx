@@ -1,8 +1,10 @@
 // Console app shell (docs/06 §5.2, §5.6): header with the Veyltrace mark, main navigation, the
-// gateway health chip and the theme switch; routes for the case list, run view, live view and the
-// Connection screen. Server state lives in TanStack Query, UI selection in the URL.
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+// gateway health chip, the theme switch and the offline banner; routes for the case list, run view,
+// live view and the Connection screen. Server state lives in TanStack Query, UI selection in the URL.
+// The console remembers the page it shows, and the desktop and phone apps reopen it after a restart
+// (prefs.ts); a browser opened on "/" shows the case list.
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
+import { type RefObject, useEffect, useRef } from "react";
 import {
   BrowserRouter,
   HashRouter,
@@ -14,21 +16,15 @@ import {
   useNavigate,
 } from "react-router";
 
-import {
-  ApiError,
-  NO_GATEWAY_EVENT,
-  UNAUTHORIZED_EVENT,
-  api,
-  gatewayOrigin,
-  pageHasNoGateway,
-  resolvedOrigin,
-} from "./api";
+import { ApiError, NO_GATEWAY_EVENT, UNAUTHORIZED_EVENT, inApp, isUnreachable, resolvedOrigin } from "./api";
+import { loadRoute, routeToRemember, saveRoute } from "./prefs";
 import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
+import { HealthChip } from "./views/Health";
 import { Live } from "./views/Live";
+import { OfflineBanner } from "./views/Offline";
 import { RunView } from "./views/RunView";
 import { ThemeSwitch } from "./views/ThemeSwitch";
-import { Chip } from "./views/ui";
 
 /** The Veyltrace mark: a V of two trace lines meeting at a root node. Decorative; the name is text. */
 export function BrandMark({ size = 28 }: { size?: number }) {
@@ -58,122 +54,31 @@ export function BrandMark({ size = 28 }: { size?: number }) {
   );
 }
 
-/** Gateway health from GET /health (06 §3.2): status as word and shape, details on demand. */
-function HealthChip() {
-  const health = useQuery({
-    queryKey: ["health"],
-    queryFn: () => api.health(),
-    staleTime: 30_000,
-    refetchInterval: 30_000,
-  });
-  const box = useRef<HTMLDetailsElement>(null);
-  const location = useLocation();
-  useEffect(() => {
-    if (box.current !== null) box.current.open = false;
-  }, [location]);
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      if (box.current?.open === true && e.target instanceof Node && !box.current.contains(e.target)) {
-        box.current.open = false;
-      }
-    };
-    document.addEventListener("click", onClick);
-    return () => {
-      document.removeEventListener("click", onClick);
-    };
-  }, []);
-  const h = health.data;
-  const origin = gatewayOrigin();
-  // The phone app's first start: nothing is set up yet, which is not a failure (no red ✖).
-  const unset = origin === "" && pageHasNoGateway();
-  const statusWord = unset
-    ? "not set up"
-    : health.error !== null
-      ? "unreachable"
-      : h === undefined
-        ? "checking"
-        : h.status === "ok"
-          ? "ok"
-          : "degraded";
-  const chip = unset ? (
-    <Chip tone="neutral" shape="○">
-      <span className="chip-label">No gateway set</span>
-    </Chip>
-  ) : health.error !== null ? (
-    <Chip tone="bad" shape="✖">
-      <span className="chip-label">Gateway unreachable</span>
-    </Chip>
-  ) : h === undefined ? (
-    <Chip tone="neutral" shape="○">
-      <span className="chip-label">Checking gateway…</span>
-    </Chip>
-  ) : h.status === "ok" ? (
-    <Chip tone="ok" shape="●">
-      <span className="chip-label">Gateway ok</span>
-    </Chip>
-  ) : (
-    <Chip tone="warn" shape="▲">
-      <span className="chip-label">Gateway degraded</span>
-    </Chip>
-  );
-  return (
-    <details className="health" ref={box}>
-      <summary aria-label={`Gateway health: ${statusWord}`}>{chip}</summary>
-      <div className="health-panel">
-        <h2>Gateway</h2>
-        {unset ? (
-          <p>
-            No gateway is set on this device yet. <Link to="/connection">Connect to one</Link>.
-          </p>
-        ) : (
-          health.error !== null && (
-            <p>
-              {health.error.message}. <Link to="/connection">Check the connection</Link>.
-            </p>
-          )
-        )}
-        <dl className="rows">
-          <dt>Address</dt>
-          <dd>
-            <code>{resolvedOrigin() === "" ? "none" : resolvedOrigin()}</code>
-          </dd>
-          {h !== undefined && (
-            <>
-              <dt>Version</dt>
-              <dd>
-                {h.version} · <code title={h.code_commit}>{h.code_commit.slice(0, 12)}</code>
-              </dd>
-              <dt>AI default</dt>
-              <dd>
-                {h.ai.default_mode} · {h.ai.provider} {h.ai.model}
-              </dd>
-              <dt>Model reachable</dt>
-              <dd>{h.ai.reachable === null ? "not probed" : h.ai.reachable ? "yes" : "no"}</dd>
-              <dt>Live</dt>
-              <dd>
-                {h.live.enabled ? "enabled" : "disabled"}
-                {h.live.enabled ? (h.live.receiving ? ", receiving" : ", not receiving") : ""}
-              </dd>
-            </>
-          )}
-        </dl>
-      </div>
-    </details>
-  );
-}
-
 /**
  * Opens the Connection screen whenever the gateway answers 401, or when no gateway answers at all
  * (the phone app's first start); api.ts dispatches both events.
  */
 function AuthWatcher() {
   const navigate = useNavigate();
+  const location = useLocation();
+  // The page that was refused, so Save on the Connection screen can return to it.
+  const here = useRef("/");
   useEffect(() => {
+    here.current = `${location.pathname}${location.search}`;
+  }, [location]);
+  useEffect(() => {
+    const open = (reason: string) => {
+      // Several requests of one page are often refused at once: the first one leads to the
+      // Connection screen, and the others must not replace the page it came from.
+      if (here.current.startsWith("/connection")) return;
+      // Replace the refused page: Back must not land on it again, nor on a stale notice later.
+      void navigate(`/connection?reason=${reason}`, { replace: true, state: { from: here.current } });
+    };
     const onUnauthorized = () => {
-      void navigate("/connection?reason=unauthorized", { replace: true });
+      open("unauthorized");
     };
     const onNoGateway = () => {
-      void navigate("/connection?reason=no-gateway", { replace: true });
+      open("no-gateway");
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     window.addEventListener(NO_GATEWAY_EVENT, onNoGateway);
@@ -185,6 +90,58 @@ function AuthWatcher() {
   return null;
 }
 
+/**
+ * Remembers the page on screen (without notices or open sheets) for the gateway in use, and with
+ * `restore`, reopens it once when the app starts on the bare start page: the desktop and phone apps
+ * always start on "/", so after a restart (or an engine restart) the person is back where they were.
+ * Only the apps restore: in a browser, an address typed as "/" means the case list.
+ */
+function RouteMemory({ restore }: { restore: boolean }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  // Only the location the app started on counts; later ones are the person's own navigation.
+  const start = useRef(`${location.pathname}${location.search}`);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!restore || restored.current) return;
+    restored.current = true;
+    if (start.current !== "/") return;
+    const route = loadRoute(resolvedOrigin());
+    if (route !== null && route !== "/") void navigate(route, { replace: true });
+  }, [restore, navigate]);
+  useEffect(() => {
+    const route = routeToRemember(location.pathname, location.search);
+    if (route !== null) saveRoute(resolvedOrigin(), route);
+  }, [location]);
+  return null;
+}
+
+/**
+ * Keeps `--app-header-h` on <html> at the sticky header's height, which changes with the screen
+ * width (the phone header wraps) and with the offline banner: the run view's section bar sticks just
+ * under the header, and the parts it jumps to stop below both.
+ */
+function useHeaderHeight(header: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const element = header.current;
+    if (element === null || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const measure = () => {
+      root.style.setProperty(
+        "--app-header-h",
+        `${String(Math.ceil(element.getBoundingClientRect().height))}px`,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--app-header-h");
+    };
+  }, [header]);
+}
+
 function NotFound() {
   return (
     <div className="empty">
@@ -194,16 +151,30 @@ function NotFound() {
   );
 }
 
-export function AppRoutes() {
+export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) {
   const { pathname } = useLocation();
   const casesCurrent = pathname === "/" || pathname.startsWith("/runs/");
+  const header = useRef<HTMLElement>(null);
+  useHeaderHeight(header);
   return (
     <>
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          // Focus the content without touching the URL, like the run view's in-page links: in the
+          // phone app's hash router "#main" reads as a page that does not exist.
+          const main = document.getElementById("main");
+          if (main === null) return;
+          e.preventDefault();
+          main.focus();
+        }}
+      >
         Skip to content
       </a>
       <AuthWatcher />
-      <header className="app-header">
+      <RouteMemory restore={restoreRoute} />
+      <header className="app-header" ref={header}>
         <div className="app-header-inner">
           <h1 className="brand">
             <Link to="/" className="brand">
@@ -234,6 +205,7 @@ export function AppRoutes() {
             <ThemeSwitch />
           </div>
         </div>
+        <OfflineBanner />
       </header>
       <main id="main" className="page" tabIndex={-1}>
         <Routes>
@@ -248,11 +220,47 @@ export function AppRoutes() {
   );
 }
 
-// One retry for network and 5xx failures; a 4xx (404, 401, 409) will not change on a retry.
-const client = new QueryClient({
-  defaultOptions: {
-    queries: { retry: (count, error) => count < 1 && !(error instanceof ApiError && error.status < 500) },
-  },
+const RETRIES = 2; // a priori: one dropped request (1 s, then 2 s back-off) does not open the offline banner
+
+/** Worth another try: no answer came, or the gateway failed (5xx). A 4xx (404, 401, 409) will not
+ * change on a retry, and a reply that could not be read would not either. */
+export function retryable(error: unknown): boolean {
+  return isUnreachable(error) || (error instanceof ApiError && error.status >= 500);
+}
+
+/** The app's query client: its retry policy and when queries go out (tests build one the same way). */
+export function newQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: (count, error) => count < RETRIES && retryable(error),
+        // The gateway is often this machine (127.0.0.1), which the browser's "offline" flag says
+        // nothing about: always send the request, and let its answer or failure tell (Offline.tsx).
+        networkMode: "always",
+        // networkMode "always" turns this off by default; stale data still refetches when the
+        // device comes back online (06 §5.1).
+        refetchOnReconnect: true,
+      },
+      mutations: { networkMode: "always" },
+    },
+  });
+}
+
+const client = newQueryClient();
+
+// Refetch stale data when the app comes back to the foreground (visibilitychange, the default) and
+// also when its window gets the focus: a desktop window that was only behind another one is never
+// hidden, so it fires `focus` but no visibilitychange.
+focusManager.setEventListener((onFocus) => {
+  const listener = () => {
+    onFocus();
+  };
+  window.addEventListener("visibilitychange", listener, false);
+  window.addEventListener("focus", listener, false);
+  return () => {
+    window.removeEventListener("visibilitychange", listener);
+    window.removeEventListener("focus", listener);
+  };
 });
 
 // A webview that loads the console from a non-http(s) scheme (a phone shell's bundled assets) has no
@@ -264,7 +272,7 @@ export function App() {
   return (
     <QueryClientProvider client={client}>
       <Router>
-        <AppRoutes />
+        <AppRoutes restoreRoute={inApp()} />
       </Router>
     </QueryClientProvider>
   );

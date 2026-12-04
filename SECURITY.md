@@ -1,6 +1,6 @@
 # Security
 
-Veyltrace is a local, single-user tool. The engine, the gateway and the console run on your own computer, and by default nothing listens beyond loopback. This page says what protects the gateway when you open it to other devices, and how to report a vulnerability. The full rules are in [docs/06 §3.6](docs/06-gateway-and-console.md#36-binding-auth-cors-and-the-served-console).
+Veyltrace is a local, single-user tool. The engine, the gateway and the console run on your own computer, and by default nothing listens beyond loopback (on Docker Desktop, containers on the same machine count as loopback: see [Loopback by default](#loopback-by-default)). This page says what protects the gateway when you open it to other devices, and how to report a vulnerability. The full rules are in [docs/06 §3.6](docs/06-gateway-and-console.md#36-binding-auth-cors-and-the-served-console).
 
 ## Supported versions
 
@@ -37,6 +37,7 @@ When the token is required and no token is paired, the gateway refuses to start 
 - CORS allows only the origins in `api.cors_origins` (the Vite dev server) and, while the token is on, the phone app's webview origins in `api.app_origins`. Every Tauri 2 app shares those origins, so a gateway without a token does not trust them.
 - A POST (or any request other than GET, HEAD and OPTIONS) that a browser sends from another site gets 403. CORS alone would only hide the answer, so without this check any web page could start runs or replays on a loopback gateway that has no token.
 - **The OTLP receiver has no authentication.** It binds loopback only: a non-loopback `live.otlp_host` is refused (exit 4), even with `--allow-lan`. Forward remote telemetry through an OpenTelemetry Collector on the same machine.
+- **Loopback is not private to you on Docker Desktop.** Docker Desktop forwards `host.docker.internal` to the host's loopback, so every container on the machine can reach both listeners, and a client can send any allowed `Host` header. Set `api.auth_required: true` if containers you don't fully trust run there; the API then needs the token. The OTLP receiver cannot be protected that way.
 - **The MCP server's streamable HTTP transport has no authentication.** It accepts only loopback host names; its default transport is stdio.
 
 ## Using the gateway from another device

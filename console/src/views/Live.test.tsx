@@ -8,7 +8,7 @@ import type { LiveSeries, LiveStatus, RunStatus } from "../../../contracts/gener
 import { parseSse } from "../api";
 import { Raw, health, renderAt, stubGateway } from "../test/gateway";
 import { readTokens } from "../tokens";
-import { feedKey } from "./Live";
+import { bufferAdvice, feedKey } from "./Live";
 import { formatValue, linesFor, liveOption } from "./liveOption";
 
 afterEach(() => {
@@ -129,6 +129,10 @@ describe("live view, receiver off", () => {
     renderAt("/live");
     expect(await screen.findByRole("heading", { name: "The live receiver is off" })).toBeTruthy();
     expect(screen.getByText("live.enabled: true")).toBeTruthy();
+    // #685 trial D1: 127.0.0.1 inside a container is the container; the guide has the details.
+    expect(screen.getByText("http://host.docker.internal:4319")).toBeTruthy();
+    const guide = screen.getByRole("link", { name: "live setup guide" });
+    expect(guide.getAttribute("href")).toMatch(/\/docs\/guide\/live-setup\.md$/);
     expect(screen.queryByRole("button", { name: /Diagnose now/ })).toBeNull();
     expect(await screen.findByText(/No live runs yet/)).toBeTruthy();
     expect(calls.some((c) => c.url.pathname.startsWith("/api/v1/live/"))).toBe(false);
@@ -227,6 +231,30 @@ describe("live view, receiver on", () => {
     expect(screen.getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(`/runs/${RUN}`);
   });
 
+  it("says in plain words when to click, and keeps the button off with an empty buffer", async () => {
+    // v1.0 customer trial, item 6: the panel spoke in config keys and snapshotted an empty buffer.
+    const empty = {
+      ...status,
+      rows: { metrics: 0, logs: 0, spans: 0, events: 0 },
+      oldest_ns: null,
+      newest_ns: null,
+    };
+    const calls = stubLive({
+      "/live/status": { ...empty, seconds_since_last_batch: null, receiving: false },
+    });
+    renderAt("/live");
+    fireEvent.click(await screen.findByRole("button", { name: "Diagnose now…" }));
+    expect(screen.getByText(/Wait about 90 seconds to 2 minutes after the problem starts/)).toBeTruthy();
+    const go = await screen.findByRole<HTMLButtonElement>("button", { name: "Snapshot and diagnose" });
+    await waitFor(() => {
+      expect(go.disabled).toBe(true);
+    });
+    const reason = document.getElementById(go.getAttribute("aria-describedby") ?? "");
+    expect(reason?.textContent).toMatch(/^Nothing to diagnose yet: no telemetry has arrived\./);
+    fireEvent.click(go);
+    expect(calls.some((c) => c.url.pathname === "/api/v1/live/diagnose")).toBe(false);
+  });
+
   it("refuses a minutes value that is not a whole number of 1 or more", async () => {
     stubLive();
     renderAt("/live");
@@ -238,9 +266,54 @@ describe("live view, receiver on", () => {
       );
     });
   });
+
+  it("says the AI record run will fail only when the gateway says live diagnoses need the model", async () => {
+    // v1.0.1 final review: a gateway degraded by jobs.default_ai_mode: record, with live.ai_modes
+    // [off], queues no record run, yet the panel said that run would fail.
+    const down = (reason: string) => ({
+      ...liveHealth,
+      status: "degraded",
+      reason,
+      ai: { ...liveHealth.ai, reachable: false },
+    });
+    const sure =
+      "The AI model does not answer, so the AI record run this queues will fail; the AI off run still works.";
+    const maybe =
+      "The AI model does not answer. If live.ai_modes includes record, the AI record run this queues will fail; the AI off run still works.";
+    stubLive({
+      "/health": down(
+        "Live diagnoses include an AI run (live.ai_modes: record), but its model runtime (ollama) does not answer; AI-off runs and replays still work.",
+      ),
+    });
+    renderAt("/live");
+    fireEvent.click(await screen.findByRole("button", { name: "Diagnose now…" }));
+    expect(screen.getByText(sure)).toBeTruthy();
+    cleanup();
+
+    stubLive({
+      "/health": down(
+        "AI is on by default (jobs.default_ai_mode: record), but its model runtime (ollama) does not answer; AI-off runs and replays still work.",
+      ),
+    });
+    renderAt("/live");
+    fireEvent.click(await screen.findByRole("button", { name: "Diagnose now…" }));
+    expect(screen.getByText(maybe)).toBeTruthy();
+    expect(screen.queryByText(sure)).toBeNull();
+  });
 });
 
 describe("live helpers", () => {
+  it("says how much data the buffer holds against the 20-minute baseline", () => {
+    expect(bufferAdvice(undefined)).toBeNull();
+    expect(bufferAdvice({ ...status, rows: { spans: 0 } })?.empty).toBe(true);
+    expect(bufferAdvice(status)).toEqual({
+      empty: false,
+      text: "The buffer holds 24 minutes of data, enough for a diagnosis.",
+    });
+    const short = { ...status, oldest_ns: T0 - 5 * 60_000_000_000 };
+    expect(bufferAdvice(short)?.text).toMatch(/^The buffer holds 5 minutes of data\. A diagnosis compares/);
+  });
+
   it("keeps the SSE id field", () => {
     expect(parseSse("id: 7\nevent: alert_fired\ndata: {}\n\n").messages).toEqual([
       { event: "alert_fired", data: "{}", id: "7" },

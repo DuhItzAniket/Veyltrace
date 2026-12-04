@@ -58,6 +58,17 @@ describe("propagation graph (e)", () => {
     ]);
   });
 
+  it("opens on the card path from its candidate, else the candidate set, else the roots", () => {
+    expect(buildGraph(confirmedGraph as never, ["payment"], confirmedCard.path).focus).toEqual([
+      "payment",
+      "checkout",
+      "frontend",
+    ]);
+    // A path or set member the graph does not have is not drawn, so it is no focus either.
+    expect(buildGraph(confirmedGraph as never, ["payment", "ghost"], []).focus).toEqual(["payment"]);
+    expect(buildGraph(confirmedGraph as never, [], ["ghost"]).focus).toEqual(["frontend"]);
+  });
+
   it("falls back to the nodes nobody calls when there is no entry service", () => {
     const graph = {
       nodes: [

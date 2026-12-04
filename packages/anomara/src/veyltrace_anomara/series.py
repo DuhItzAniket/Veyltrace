@@ -27,6 +27,7 @@ __all__ = [
     "covered_buckets",
     "effective_step",
     "grid",
+    "grid_steps",
     "in_window",
     "split_series",
 ]
@@ -85,21 +86,36 @@ def split_series(table: pa.Table) -> Iterator[Series]:
         start = end
 
 
-def effective_step(series: Series, bucket_ns: int) -> int:
+def effective_step(series: Series, bucket_ns: int, min_metric_step_ns: int = 1) -> int:
     """`g` in ns (03-anomara §3.1).
 
     Metrics: the median duration of runs of equal consecutive values (a run lasts from its first
-    point to the next run's first point), but at least the median spacing of observations.
-    Traces and logs, and a metric with fewer than two points: the Signalyth bucket.
+    point to the next run's first point), but at least the median spacing of observations. A metric
+    with fewer than two points takes the Signalyth bucket. Every metric step is at least
+    `min_metric_step_ns` (`grid.min_metric_step_s`; the default 1 ns is the rule before that key).
+    Traces and logs: the Signalyth bucket.
+
+    Why the floor (#685): data points of several attribute sets flattened into one series can sit
+    microseconds apart, and a grid of microsecond steps over a 20-minute window has millions of
+    buckets, which BOCPD walks one by one.
     """
     t, x = series.t, series.x
-    if series.source != "metrics" or t.size < 2:
+    if series.source != "metrics":
         return bucket_ns
+    if t.size < 2:
+        return max(bucket_ns, min_metric_step_ns)
     spacing = float(np.median(np.diff(t)))
     starts = np.concatenate(([0], np.flatnonzero(x[1:] != x[:-1]) + 1))
     runs = np.diff(t[starts])
     step = max(float(np.median(runs)), spacing) if runs.size else spacing
-    return max(int(np.rint(step)), 1)
+    return max(int(np.rint(step)), min_metric_step_ns, 1)
+
+
+def grid_steps(step: int, span: Window) -> int:
+    """Number of epoch-aligned `g` buckets `k` with `span[0] ≤ k·g < span[1]`: the size of `grid`,
+    without building it."""
+    first = -(-span[0] // step)  # ceil(span[0] / g)
+    return max(-(-span[1] // step) - first, 0)
 
 
 def in_window(t: IntArray, window: Window) -> BoolArray:

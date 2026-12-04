@@ -94,18 +94,31 @@ export function useTokens(): Tokens {
   return tokens;
 }
 
-/** True when the person asked for reduced motion (06 §5.4): renderers then skip animation. */
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => media("(prefers-reduced-motion: reduce)")?.matches ?? false);
+/** Whether a media query matches, updated when that changes; false where there is no matchMedia. */
+export function useMediaQuery(text: string): boolean {
+  const [matches, setMatches] = useState(() => media(text)?.matches ?? false);
   useEffect(() => {
-    const query = media("(prefers-reduced-motion: reduce)");
+    const query = media(text);
     const update = () => {
-      setReduced(query?.matches ?? false);
+      setMatches(query?.matches ?? false);
     };
     query?.addEventListener("change", update);
     return () => {
       query?.removeEventListener("change", update);
     };
-  }, []);
-  return reduced;
+  }, [text]);
+  return matches;
+}
+
+/** True when the person asked for reduced motion (06 §5.4): renderers then skip animation. */
+export function useReducedMotion(): boolean {
+  return useMediaQuery("(prefers-reduced-motion: reduce)");
+}
+
+/** The phone layout of styles.css (its `max-width: 760px` rules), for the parts that change in code. */
+export const NARROW_SCREEN = "(max-width: 760px)";
+
+/** True on a phone-sized screen (NARROW_SCREEN): the evidence table then starts collapsed. */
+export function useNarrowScreen(): boolean {
+  return useMediaQuery(NARROW_SCREEN);
 }

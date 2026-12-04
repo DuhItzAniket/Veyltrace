@@ -1,6 +1,6 @@
 {
   "name": "veyltrace-app",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Veyltrace desktop and mobile shells (Tauri 2). The UI is the console build; desktop runs the engine locally.",
   "license": "Apache-2.0",

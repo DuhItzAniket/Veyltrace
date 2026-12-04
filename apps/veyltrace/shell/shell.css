@@ -233,6 +233,20 @@ button.primary:hover {
 .page pre.log {
   max-height: 46vh;
 }
+/* The error page fits its window: a long log shrinks and scrolls inside, so the title and the
+   buttons are in view together. Only a window too low for 6em of log scrolls (opening at its top). */
+.page.fit {
+  height: 100%;
+}
+.page.fit .log-box {
+  display: flex;
+  flex-direction: column;
+  min-height: 6em;
+}
+.page.fit pre.log {
+  min-height: 0;
+  max-height: none;
+}
 .pairing {
   display: flex;
   flex-wrap: wrap;

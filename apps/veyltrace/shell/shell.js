@@ -98,6 +98,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
   }
+  // Without preventScroll, focus scrolls a page taller than its window down to the button, and the
+  // window opens with its title cut off.
   const primary = Array.from(document.querySelectorAll("button.primary")).find((b) => b.offsetParent !== null);
-  if (primary) primary.focus();
+  if (primary) primary.focus({ preventScroll: true });
 });

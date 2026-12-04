@@ -11,14 +11,16 @@ import {
   NO_FAULT,
   Raw,
   confirmedConfigLock,
+  confirmedEvidence,
   confirmedRunManifest,
   confirmedStatus,
   confirmedVerdict,
   renderAt,
   stubGateway,
 } from "../test/gateway";
+import { candidateFirst } from "./Evidence";
 import { pollInterval } from "./RunView";
-import { mandatoryTrials } from "./Verdict";
+import { mandatoryTrials, rootName } from "./Verdict";
 
 afterEach(() => {
   cleanup();
@@ -43,6 +45,9 @@ describe("run view: status banner", () => {
     const b = await banner();
     expect(b.getByText("CONFIRMED")).toBeTruthy();
     expect(b.getByText("Root cause: payment (exception, logs)")).toBeTruthy();
+    // v1.0 W-05: a fault class equal to its indicator is said once.
+    const root = { ...confirmedVerdict.root, fault_class: "cpu", indicator: "cpu", service: "checkout" };
+    expect(rootName(root as never)).toBe("checkout (cpu)");
     expect(fact(b, "Confidence")).toBe("high");
     expect(fact(b, "Set size")).toBe("1");
     expect(fact(b, "AI mode")).toBe("AI off");
@@ -272,6 +277,94 @@ describe("run view: ranked table and trial drawer", () => {
 });
 
 describe("run view: evidence table", () => {
+  it("opens with the candidate set first, then the ranked services, in the browser only", async () => {
+    // v1.0 W-22: atom-id order opened on `cart`, which is not in the candidate set ({payment}).
+    const calls = stubGateway();
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = within(await screen.findByRole("region", { name: "Evidence" }));
+    expect(await region.findByText("235 atoms, showing 1–50")).toBeTruthy();
+    expect(region.getByText("Candidate set first, then the other services by rank.")).toBeTruthy();
+    const rows = within(region.getByRole("table")).getAllByRole("row").slice(1);
+    const candidates = rows.map((r) => r.querySelectorAll("td")[0]?.textContent);
+    // payment's 40 atoms, then checkout (ranked second).
+    expect(candidates.slice(0, 40).every((c) => c === "payment")).toBe(true);
+    expect(candidates.slice(40).every((c) => c === "checkout")).toBe(true);
+    // One request for the whole evidence, no `candidate` sent: the order is display only.
+    // (The claim matrix asks for origin=claim_check on its own.)
+    const asked = calls.filter(
+      (c) => c.url.pathname.endsWith("/evidence") && !c.url.searchParams.has("origin"),
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.url.searchParams.get("limit")).toBe("1000");
+    expect(asked[0]?.url.searchParams.has("candidate")).toBe(false);
+  });
+
+  it("keeps the gateway's atom order and pages when a run has too many atoms to reorder", async () => {
+    const calls = stubGateway({
+      [`/runs/${CONFIRMED}/evidence`]: (url: URL) => ({
+        items: [],
+        total: 5000,
+        limit: Number(url.searchParams.get("limit")),
+        offset: Number(url.searchParams.get("offset")),
+      }),
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = within(await screen.findByRole("region", { name: "Evidence" }));
+    await waitFor(() => {
+      expect(
+        calls.some((c) => c.url.pathname.endsWith("/evidence") && c.url.searchParams.get("limit") === "50"),
+      ).toBe(true);
+    });
+    expect(await region.findByText("5000 atoms")).toBeTruthy();
+  });
+
+  it("says the gateway's page limit, not too many atoms, when it refuses a page of 1,000", async () => {
+    // A gateway with a lower api.page_limit_max answers 422 for limit=1000, whatever the run's size.
+    const refused = new Raw(
+      () =>
+        new Response(
+          JSON.stringify({ error: { code: "validation_error", message: "limit is above 200." } }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        ),
+    );
+    const calls = stubGateway({
+      [`/runs/${CONFIRMED}/evidence`]: (url: URL) => {
+        const limit = Number(url.searchParams.get("limit"));
+        const offset = Number(url.searchParams.get("offset"));
+        if (limit > 200) return refused;
+        const items = confirmedEvidence.items.slice(offset, offset + limit);
+        return { items, total: confirmedEvidence.items.length, limit, offset };
+      },
+    });
+    renderAt(`/runs/${CONFIRMED}`);
+    const region = within(await screen.findByRole("region", { name: "Evidence" }));
+    expect(await region.findByText("235 atoms, showing 1–50")).toBeTruthy();
+    expect(
+      region.getByText(
+        "In atom order: this gateway's page limit is too low to put the candidate set first. Choose a candidate to see its atoms.",
+      ),
+    ).toBeTruthy();
+    expect(region.queryByText(/too many atoms/)).toBeNull();
+    expect(
+      calls.some((c) => c.url.pathname.endsWith("/evidence") && c.url.searchParams.get("limit") === "50"),
+    ).toBe(true);
+  });
+
+  it("orders rows by a service list, stable within each service", () => {
+    const row = (atom_id: string, candidate: string) => ({ atom_id, candidate }) as never;
+    const ordered = candidateFirst(
+      [
+        row("E1", "cart"),
+        row("E2", "payment"),
+        row("E3", "zeta"),
+        row("E4", "payment"),
+        row("E5", "checkout"),
+      ],
+      ["payment", "checkout"],
+    );
+    expect(ordered.map((r) => r.atom_id)).toEqual(["E2", "E4", "E5", "E1", "E3"]);
+  });
+
   it("pages all atoms and filters them by candidate on the server", async () => {
     const calls = stubGateway();
     renderAt(`/runs/${CONFIRMED}`);
@@ -406,6 +499,41 @@ describe("run view: mandatory trials, AI provenance and telemetry", () => {
     expect(ai.getByText("payment")).toBeTruthy();
     const b = await banner();
     expect(await b.findByText("4 of 5 mandatory trials passed for payment (T10 not run)")).toBeTruthy();
+  });
+
+  it("shows parts still loading as loading, never as not loaded", async () => {
+    // Final review of the v1.0 trial: "The run manifest did not load" flashed before every run page.
+    stubGateway();
+    const gateway = globalThis.fetch;
+    const slow = /\/(run-manifest|config-lock)$|\/cases\/synth\//;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+      slow.test(new URL(input instanceof Request ? input.url : input.toString()).pathname)
+        ? new Promise<Response>(() => undefined) // still on its way
+        : gateway(input, init),
+    );
+    renderAt(`/runs/${CONFIRMED}`);
+    const b = await banner();
+    expect(b.getByText("Counting the mandatory trials…")).toBeTruthy();
+    expect(b.queryByText(/trials passed/)).toBeNull();
+    expect(screen.getByText("Loading the AI provenance…")).toBeTruthy();
+    expect(screen.getByText("Loading the telemetry sources…")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/did not load|not loaded|could not be read/);
+  });
+
+  it("says a manifest could not be read only once the gateway said so", async () => {
+    const missing = new Raw(
+      () =>
+        new Response(JSON.stringify({ error: { code: "artifact_missing", message: "no run manifest" } }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    stubGateway({ [`/runs/${CONFIRMED}/run-manifest`]: missing });
+    renderAt(`/runs/${CONFIRMED}`);
+    const ai = within(await screen.findByRole("region", { name: "AI provenance" }));
+    expect(
+      await ai.findByText("The run manifest could not be read, so the model details are not shown."),
+    ).toBeTruthy();
   });
 
   it("never shows the alert hint of the case manifest", async () => {

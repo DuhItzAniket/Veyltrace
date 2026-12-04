@@ -1,3 +1,18 @@
+## Veyltrace 1.0.1 (2026-12-04)
+
+### Fixes
+
+- Fixed the Linux desktop app stopping its engine a second after start, the gateway stalling while it analysed, and live snapshots stalling for minutes in Anomara: analysis now runs in a worker process, a live-only config profile floors the metric grid step (benchmark runs stay byte-identical), `/health` is degraded only when the configured AI is needed and says why, the console keeps its last data and retries while the gateway is away and works better on phones, and a new guide walks customers through live setup. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
+
+### Documentation
+
+- The v1.0.0 Zenodo DOI is in CITATION.cff, the README and the paper, and the README gains badges, a console screenshot, live use on your own system and remote access. ([#53](https://github.com/DuhItzAniket/Veyltrace/issues/53))
+
+### Maintenance
+
+- The apps workflow builds the iOS simulator app and the unsigned device archive with `tauri ios build --no-sign`, because calling xcodebuild directly fails in the Rust build phase without a running Tauri CLI. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
+
+
 ## Veyltrace 1.0.0 (2026-11-29)
 
 ### Features

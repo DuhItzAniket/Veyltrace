@@ -102,6 +102,11 @@ find_config_dir(start=None) -> Path                  # $VEYLTRACE_CONFIG_DIR, el
 - **Overrides.** Keys are dotted and section-qualified: `core.alert.shift_s=-120`, `causentra.calibration.family=x`.
   - The key must exist in the base YAML. Otherwise you get "unknown key (add it with a default to config/<section>.yaml first)".
   - The value keeps the base type (an int may widen to a float) and replaces the old value whole.
+- **Profiles** (ADR [live-profile](../../docs/adr/20261204-ak-live-profile.md), #685). A run of dataset `live` merges `config/profiles/live/<section>.yaml` over the base files, before the overrides. `profile_for(dataset)` names the profile; only `live` has one.
+  - Mappings merge key by key. Other values replace the base value in its type, and lists are replaced whole. A key the base file leaves out is added, so live-only engine keys never enter a benchmark lock.
+  - Every entry in the folder but a hidden one must be a `<lock section>.yaml` file: a `.yml` file, another name or a folder is a ConfigError that names the file expected. A profile cannot set `core.paths`, `causivra.signing`, `fetch` or `core.profile`.
+  - The lock holds the merged values and `core.profile: live`, so replay needs no profile file. `core.profile` is reserved: no base file, profile or override may set it.
+  - Without a `profiles/live/` folder, live runs resolve the base files alone.
 - **`ResolvedConfig`** offers `.sections`, `.calibration`, `.environment`, `.lock_bytes()`, `.engine(name)`, `.with_overrides(...)`, `ResolvedConfig.from_lock(path)` and `.from_lock_bytes(data)`.
   - The lock is lossless: it rejects NaN, ±inf and floats that are not exact at 9 decimals.
   - The lock is machine-independent: it excludes `core.paths`, `causivra.signing` (receipt signing, 10 §3.8) and every `fetch` subtree at any depth. Any lock-bound string that is an absolute path (`/x`, `~/x`, `C:/x`, UNC) or a URL with credentials is a `ConfigError`.

@@ -50,6 +50,9 @@ class LiveSettings:
 
     otlp_host: str
     otlp_port: int
+    #: Seconds the receiver keeps an idle HTTP connection open; longer than an OTLP client's own
+    #: idle timeout, so the client closes first and never reuses a connection being closed.
+    otlp_keep_alive_s: int
     max_body_mb: int
     buffer_minutes: int
     buffer_max_mb: int
@@ -310,6 +313,7 @@ def _live(body: Mapping[str, Any]) -> LiveSettings:
     return LiveSettings(
         otlp_host=host,
         otlp_port=port,
+        otlp_keep_alive_s=_positive(body, "live.otlp_keep_alive_s"),
         max_body_mb=_positive(body, "live.max_body_mb"),
         buffer_minutes=_positive(body, "live.buffer_minutes"),
         buffer_max_mb=_positive(body, "live.buffer_max_mb"),

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast, get_args
 
@@ -42,7 +42,7 @@ from veyltrace_core.pipeline import CASSETTE_DIR, is_finished, run_dir_for
 from veyltrace_faultloom.validation import CaseDomain, Rejection, ValidClaim, read_domain, validate
 from veyltrace_gateway.cases import check_dataset
 from veyltrace_gateway.errors import ApiError
-from veyltrace_gateway.jobs import Job, JobRunner, ReplayJob
+from veyltrace_gateway.jobs import REPLAY_COMMAND, Job, JobRunner, ReplayJob
 from veyltrace_gateway.mcp.live_client import LiveError, LiveGateway
 from veyltrace_gateway.mcp.models import (
     ClaimHolds,
@@ -64,7 +64,6 @@ _FAULTLOOM: Final = "faultloom"
 #: proposals[].rationale of an external hypothesis (03 §9.1: at most 280 characters).
 RATIONALE: Final = "external hypothesis submitted through the MCP verify_hypothesis tool (06 §4)"
 _NO_BUDGET: Final = {"turns": 0, "tokens_in": 0, "tokens_out": 0, "wall_ms": 0.0}  # no model call
-_REPLAY_COMMAND: Final = "replay"  # Causivra's `veyltrace.commands` entry point (as submit.py)
 _SCALARS: Final = (str, int, float, bool)
 #: Why a derived run is not replayed (06 §4): Causivra's replay re-runs steps 5-10a with Relentra's
 #: step, which writes no proposals with AI off, so the external hypothesis would be missing and
@@ -112,8 +111,8 @@ def external_proposals(
 
 class McpTools:
     """The three tools over one runs root and one job runner (shared with nothing else in this
-    process, so one run at a time, 06 §2). `live` is the gateway client of `diagnose({window_min})`,
-    or None when this server has none; `replay_command` defaults to Causivra's entry point."""
+    process, so one run at a time, 06 §2; its jobs run in child processes). `live` is the gateway
+    client of `diagnose({window_min})`, or None when this server has none."""
 
     def __init__(
         self,
@@ -121,11 +120,8 @@ class McpTools:
         runs_root: Path,
         runner: JobRunner,
         live: LiveGateway | None = None,
-        *,
-        replay_command: Callable[[list[str]], int] | None = None,
     ) -> None:
         self._settings, self._root, self._runner, self._live = settings, runs_root, runner, live
-        self._replay_command = replay_command
         self._timeout_s = settings.mcp.diagnose_timeout_s
 
     # --- diagnose ------------------------------------------------------------------------------
@@ -263,12 +259,11 @@ class McpTools:
             raise ToolFailure("run_failed", f"run {job.run_id} ended without its receipt")
         return found
 
-    def _command(self) -> Callable[[list[str]], int]:
-        if self._replay_command is not None:
-            return self._replay_command
-        if _REPLAY_COMMAND not in plugins.names(plugins.COMMANDS):
+    def _command(self) -> str:
+        """Causivra's replay entry point by name, once it is installed (the worker loads it)."""
+        if REPLAY_COMMAND not in plugins.names(plugins.COMMANDS):
             raise ToolFailure("replay_unavailable", "Causivra's replay command is not installed")
-        return cast(Callable[[list[str]], int], plugins.load_one(plugins.COMMANDS, _REPLAY_COMMAND))
+        return REPLAY_COMMAND
 
 
 def _still_running(run_id: str, what: str) -> str:

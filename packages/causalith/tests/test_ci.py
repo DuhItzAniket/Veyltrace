@@ -10,7 +10,7 @@ import pytest
 
 from veyltrace_causalith import ci
 from veyltrace_causalith.ci import CI_API_VERSION, CIConfig
-from veyltrace_core.config import load_section_file
+from veyltrace_core.config import load_config, load_section_file
 from veyltrace_core.errors import ConfigError
 
 CFG = CIConfig.from_sections(load_section_file("causalith"), load_section_file("anomara"))
@@ -72,6 +72,24 @@ def test_traces_and_logs_series_step_is_the_bucket_even_with_repeated_values() -
     assert ci.effective_step(_s("a|a|error|logs", t, values), CFG.bucket_ns) == 10 * NS
     assert ci.effective_step(_s("a|a|error|metrics", t, values), CFG.bucket_ns) == 40 * NS
     assert ci.effective_step(_s("a|a|error|metrics", [0], [1.0]), CFG.bucket_ns) == CFG.bucket_ns
+
+
+def test_the_metric_step_floor_mirrors_anomara() -> None:
+    """#685: the live profile's `anomara.grid.min_metric_step_s` floors the CI grid's metric steps
+    too, so microsecond-spaced metric columns cannot build a grid of millions of rows; absent (every
+    benchmark run) it is the old 1 ns."""
+    assert CFG.min_metric_step_ns == 1
+    live = CIConfig.from_sections(
+        load_config("causalith", dataset="live"), load_config("anomara", dataset="live")
+    )
+    assert live.min_metric_step_ns == NS and live.bucket_ns == CFG.bucket_ns
+    t = [b * 10 * NS + k * 132_000 for b in range(30) for k in range(8)]
+    burst = _s("a|a|latency|metrics", t, [float((b + 3 * k) % 11) for b in range(30) for k in range(8)])
+    assert ci.effective_step(burst, CFG.bucket_ns) == 132_000
+    assert ci.effective_step(burst, CFG.bucket_ns, live.min_metric_step_ns) == NS
+    assert ci.effective_step(_s("a|a|latency|metrics", [0], [1.0]), CFG.bucket_ns, 20 * NS) == 20 * NS
+    starts, matrix, step = ci.grid_matrix([burst], (0, 300 * NS), CFG.bucket_ns, live.min_metric_step_ns)
+    assert step == NS and matrix.shape == (30, 1) and starts.tolist() == [k * 10 * NS for k in range(30)]
 
 
 @pytest.mark.parametrize(

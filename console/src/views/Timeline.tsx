@@ -1,6 +1,7 @@
 // Run view section f (docs/06 §5.2 f): series from GET /runs/{id}/series for the root (or leading
 // candidate), the runner-up and the entry service, drawn with ECharts 6 in a lazily loaded chunk,
-// with the artifact marks (alert, windows, onset, changes) and a table view of the same data.
+// with the artifact marks (alert, windows, onset, changes) and a table view of the same data. The
+// view choice (`timeline=table`) replaces the history entry.
 import { useQuery } from "@tanstack/react-query";
 import { Suspense, lazy, useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -10,7 +11,7 @@ import { ApiError, api } from "../api";
 import { useReducedMotion, useTokens } from "../tokens";
 import { annotations, choosePanels, iso, type Panel, toLines } from "./timelineModel";
 import { type PanelData, chartHeight, timelineOption } from "./timelineOption";
-import { Failure, num, useSearchWith } from "./ui";
+import { Failure, Skeleton, num, shownError, useSearchWith } from "./ui";
 
 const TimelineChart = lazy(() => import("./TimelineChart"));
 
@@ -120,6 +121,9 @@ export function Timeline({ runId, verdict, alert }: { runId: string; verdict: Ve
     [drawn, marks, tokens, reduced],
   );
   const view = params.get("timeline") === "table" ? "table" : "chart";
+  const onsetsError = shownError(onsets);
+  const changesError = shownError(changes);
+  const seriesError = shownError(series);
   const empty = series.data?.filter((d) => d.lines.length === 0) ?? [];
   return (
     <section aria-label="Timeline" className="card">
@@ -128,6 +132,7 @@ export function Timeline({ runId, verdict, alert }: { runId: string; verdict: Ve
         <div className="segmented" role="group" aria-label="Timeline view">
           <Link
             to={{ search: searchWith({ timeline: null }) }}
+            replace
             aria-current={view === "chart" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -135,6 +140,7 @@ export function Timeline({ runId, verdict, alert }: { runId: string; verdict: Ve
           </Link>
           <Link
             to={{ search: searchWith({ timeline: "table" }) }}
+            replace
             aria-current={view === "table" ? "true" : undefined}
             className="btn btn-small"
           >
@@ -147,16 +153,16 @@ export function Timeline({ runId, verdict, alert }: { runId: string; verdict: Ve
           ? "No root, leading candidate or entry service to plot."
           : panels.map((p) => `${p.service} (${p.roles.join(", ")})`).join(" · ")}
       </p>
-      {onsets.error !== null && !missing(onsets.error) && <Failure error={onsets.error} />}
-      {changes.error !== null && !missing(changes.error) && <Failure error={changes.error} />}
-      {series.error !== null && <Failure error={series.error} />}
+      {onsetsError !== null && !missing(onsetsError) && <Failure error={onsetsError} />}
+      {changesError !== null && !missing(changesError) && <Failure error={changesError} />}
+      {seriesError !== null && <Failure error={seriesError} />}
       {empty.map((d) => (
         <p key={d.panel.service + d.panel.roles.join()} className="muted">
           No series for {d.panel.service} ({d.panel.signals.join(", ")}).
         </p>
       ))}
-      {series.data === undefined && series.error === null && panels.length > 0 && (
-        <p className="muted">Loading series…</p>
+      {series.data === undefined && seriesError === null && panels.length > 0 && (
+        <Skeleton label="Loading the series…" block className="skeleton-chart" />
       )}
       {series.data !== undefined &&
         (view === "chart" ? (
@@ -167,7 +173,7 @@ export function Timeline({ runId, verdict, alert }: { runId: string; verdict: Ve
                 role="img"
                 aria-label={`Time series of ${drawn.map((d) => `${d.panel.service} ${d.signal ?? ""}`).join(", ")} with the alert, windows, onset and changes marked; the table view lists them.`}
               >
-                <Suspense fallback={<p className="muted">Loading chart…</p>}>
+                <Suspense fallback={<Skeleton label="Loading the chart…" block className="skeleton-chart" />}>
                   <TimelineChart option={option} height={chartHeight(drawn.length)} />
                 </Suspense>
               </div>

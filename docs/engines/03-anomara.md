@@ -42,6 +42,10 @@ Notation: `B` = series points with `t_ns` in `alert.windows.baseline`; `I` = poi
 
 - `g` (effective step): for `source = metrics`, the median duration of runs of equal consecutive values (a run lasts from its first point to the next run's first point), but at least the median spacing of observations. `g` is computed once per series over all its points; a series that never changes uses the median spacing. RCAEval metrics are 1 s rows that change about every 15 s, so `g ≈ 15 s` there ([rcaeval_facts §Metric step and windows][rf-step]). For traces and logs, and for a metric series with fewer than two points, `g` = `grid.bucket_s` (10 s, the Signalyth bucket).
 - **Known limitation (#245):** a near-constant series that changes only a few times gets a much coarser step than its scrape interval; on three RE2 cases this affected 2–4% of metric series, almost all `socket` series (measured 24 Nov 2026 on cpu-fault cases; socket-fault cases not measured). Such a series can fall under `robust_z.min_baseline_steps` (§3.2 step 8). Deferred to v1.1.
+- **Live guards: a metric step floor and a grid cap (#685).** Both are set only by the live profile, `config/profiles/live/anomara.yaml` (ADR [live-profile](../adr/20261204-ak-live-profile.md)). `config/anomara.yaml` leaves both keys out, so benchmark runs read neither, and their outputs and config hash are unchanged.
+  - **Why.** Live telemetry can flatten several attribute sets into one series, with points microseconds apart. In the v1.0.0 customer trial, the Go SDK's `otel.sdk.exporter.operation.duration_*` points came a median 132 µs apart. That made the 20-minute snapshot's grid millions of buckets long, and BOCPD (§3.4) walked them for more than 25 min.
+  - **`grid.min_metric_step_s`** floors every metric step, a metric with fewer than two points included. Without it the floor is 1 ns, the rule above. The live profile sets 1 s.
+  - **`grid.max_steps`** caps the number of `g` buckets in a series' grid over [baseline start, incident end). A series over the cap is not scored (§6). The live profile sets 10,000. At the 1 s floor a live grid has at most 1,680 steps, so the cap is only a backstop.
 - **Grid series**: the last observed value in each epoch-aligned `g` bucket. The grid holds the buckets that start inside the span; points before the first whole bucket are dropped. Used by BOCPD and silence. Robust z, persistence and N-Sigma are computed on the original points; persistence uses the grid only to count covered buckets.
 
 ### 3.2 `robust_z` — robust z with a multi-part scale floor
@@ -170,6 +174,8 @@ Zero-shot time-series foundation models only tie classical detectors on TSB-AD-U
 |---|---|---|---|
 | `duckdb.threads`, `duckdb.memory_limit` | `1`, `"2GB"` | —, bytes | core's per-engine DuckDB convention (M0 lead decision 2026-11-06); not read by Anomara's own code |
 | `grid.bucket_s` | `10` | s | mirrors Signalyth `buckets.traces_s` / `buckets.logs_s`; also the step of a metric series with fewer than two points (§3.1) |
+| `grid.min_metric_step_s` | absent (floor 1 ns); live profile `1` | s | the live metric step floor (§3.1, #685). The live value is a priori: at or below every metric interval in use (OpenTelemetry SDK export every 60 s and Prometheus scrape every 1 min by default; RCAEval's 1 s rows, [rcaeval_facts §Metric step and windows][rf-step]) |
+| `grid.max_steps` | absent (no cap); live profile `10000` | grid steps | a series with a longer grid is not scored (§3.1, §6). The live value is a priori: about 6× the longest live grid at the 1 s floor (1,680 steps) |
 | `robust_z.mad_factor` | `1.4826` | — | normal consistency constant |
 | `robust_z.iqr_divisor` | `1.349` | — | normal consistency constant |
 | `robust_z.eta` | `0.02` | ratio | a priori, 2% of \|median\| |
@@ -208,7 +214,9 @@ Zero-shot time-series foundation models only tie classical detectors on TSB-AD-U
 | `tsfm.weights_path`, `tsfm.weights_sha256` | null | relative POSIX path under `VEYLTRACE_DATA`; 64 hex | pinned offline weights; both required when `enabled` |
 | `tsfm.max_context` | `512` | grid points | a priori |
 
-Validation (a ConfigError before any series is scored): `bocpd.lambda` > 1; `bocpd.threshold` in (0, 1]; `t_onset.clamp_s` is an integer pair with low ≤ 0 ≤ high; `robust_z.epsilon.other."*"` must be set; every `*_s` key is an integer ≥ 1; a `tsfm` section holds exactly the five `tsfm.*` keys, and `enabled: true` needs both weights keys.
+Validation (a ConfigError before any series is scored): `bocpd.lambda` > 1; `bocpd.threshold` in (0, 1]; `t_onset.clamp_s` is an integer pair with low ≤ 0 ≤ high; `robust_z.epsilon.other."*"` must be set; every `*_s` key is an integer ≥ 1; `grid` holds only `bucket_s`, `min_metric_step_s` and `max_steps`, and each guard is an integer ≥ 1 or null (a misspelt guard must not pass silently, since the default file does not hold it); a `tsfm` section holds exactly the five `tsfm.*` keys, and `enabled: true` needs both weights keys.
+
+**Live profile.** A run of dataset `live` merges `config/profiles/live/anomara.yaml` over this file before the overrides, and locks the merged values (core's resolver; ADR [live-profile](../adr/20261204-ak-live-profile.md)). Today that file sets only the two `grid` guards.
 
 Anomara also reads `causalith.entry.*` (hints, exclude) for the shared entry rule, in `run()` and in `detect_alert`; those keys are documented in [05-causalith §4](05-causalith.md).
 
@@ -232,6 +240,7 @@ Anomara also reads `causalith.entry.*` (hints, exclude) for the shared entry rul
 | No entry service or no entry SLI | `detect_alert` returns `None`; `onsets.entry_services` as found (may be empty) |
 | `alert.json` windows clamped (`clamped = true`) | used as given; short baselines fall under §3.2 step 8 |
 | Empty `signal_cube.series` | zero-row `anomalies`; `onsets` with `t_onset = t_alert` (`t_alert_fallback`), all per-service onsets and sources null, `silent = false` |
+| A series' grid over [baseline start, incident end) has more steps than `grid.max_steps` (set only by the live profile, §3.1) | Not scored. Every row is flat: score 0, no onset, `silence` stays `down`. The run logs a `series_not_scored` warning (series id, grid size, cap). It adds an `EngineResult` note naming up to five such series, and the step metric `series_not_scored` counts them; the metric is reported whenever the cap is set. The `anomalies` contract has no reason column, so no artefact says why. |
 | NaN in a series | treated as missing |
 
 ## 7. Tests
@@ -252,9 +261,19 @@ Anomara also reads `causalith.entry.*` (hints, exclude) for the shared entry rul
 
 **Real-case smoke**: one RE2 case per system and one RE3 case: schema-valid, row count = series × detectors, two runs identical, time within §8.
 
+**Live guards (#685)**, in `tests/test_live_profile.py`, `test_series.py` and `test_settings.py`:
+- A series whose 8 values per 10 s export arrive 132 µs apart has a 132 µs step and 12.7 million grid steps without the floor.
+- Under the live profile, the same input runs in well under a second, and no BOCPD grid is longer than 1,680 steps.
+- With only the cap set, that series is not scored, with the note and the warning; the other series are scored.
+- Default runs have no cap and no `series_not_scored` metric.
+
 ## 8. Performance budget
 
 Per RE2 case: ≤ 4 s and ≤ 0.5 GB (*estimate*, allocation of the 30 s / 3 GB budget). Robust statistics over ~500 series × 1,200 points took about 9 ms in a NumPy benchmark ([rcaeval_facts §Engineering][rf-eng]). BOCPD on grids of ≈ 96–150 steps with up to a few thousand series stays within budget (*estimate*). One measured data point, not the O-11 acceptance run: on one RE2-TT case on a fast machine (Apple M4, 23 Nov 2026) the Anomara step takes 2.8 s, most of it in `bocpd.run_length_posterior`. The slowest-laptop measurement is open (§10, O-11). TSFM (§3.9, off by default) is outside the budget (ablation only) and has not been timed.
+
+**Live telemetry (#685).** BOCPD's time loop costs about 70 µs per grid step for one series, and 134 µs per step for a stack of ten. That was measured on 4 Dec 2026 on the Windows trial laptop (24 logical CPUs), one-off. So a grid's length matters more than its series count.
+- **The stall.** The customer trial's microsecond-spaced series made the grid millions of steps long. Its no-fault snapshot (case `47691f704b23`) spent more than 25 min in Anomara inside the trial's gateway, and 1,257.6 s in a run by itself without the profile.
+- **Under the live profile (§3.1)** the same snapshot takes 0.64 s in Anomara and 5.0 s end to end. Only 4 of its 2,392 `anomalies` rows change: the below-threshold BOCPD scores of the four floored series. The NO_FAULT verdict is the same ([06 §8](../06-gateway-and-console.md#8-performance-budget)).
 
 ## 9. Evaluation hooks and ablations
 
