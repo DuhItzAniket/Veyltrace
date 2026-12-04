@@ -20,7 +20,7 @@ import { api } from "../api";
 import { canSaveFiles, canShare, copyText, saveFile, shareText } from "../share";
 import { OUTCOME_TEXT, type SheetOutcome, markdownQuery, sheetOutcome } from "./IncidentCard";
 import { iso } from "./timelineModel";
-import { Headline, rootName } from "./Verdict";
+import { Headline } from "./Verdict";
 import {
   AiModeChip,
   Drawer,
@@ -235,15 +235,7 @@ function ReportSheet({ status, build }: { status: RunStatus; build: () => Promis
 
 // ---------- the printable report page ----------
 
-/** "checkout (cpu)" as the verdict names it, with the role its status gives it. */
-function rootLine(verdict: Verdict): string {
-  const root = verdict.root;
-  if (root === null) return "None named.";
-  if (verdict.status === "INCONCLUSIVE") return `${rootName(root)}: leading candidate, not confirmed`;
-  if (verdict.status === "LIKELY") return `${rootName(root)}: likely, not confirmed`;
-  return rootName(root);
-}
-
+/** The verdict as the run page's banner words it (Verdict.tsx Headline names the root and its role). */
 function VerdictPart({
   verdict,
   card,
@@ -266,10 +258,6 @@ function VerdictPart({
       <Headline verdict={verdict} />
       <p className="report-card-title">{card.title}</p>
       <dl className="report-facts">
-        <div>
-          <dt>Root cause</dt>
-          <dd>{rootLine(verdict)}</dd>
-        </div>
         <div>
           <dt>Confidence</dt>
           <dd>{c.level}</dd>

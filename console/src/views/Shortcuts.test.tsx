@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CONFIRMED, renderAt, stubGateway } from "../test/gateway";
+import { HEADER_SEARCH_COLLAPSED } from "./Search";
 import { openShortcuts, typingIn } from "./Shortcuts";
 
 afterEach(() => {
@@ -114,6 +115,20 @@ describe("shortcuts", () => {
       name: "Search cases and runs",
     });
     expect(document.activeElement).toBe(field);
+  });
+
+  it("opens the search page on / where the header shows only the search icon", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === HEADER_SEARCH_COLLAPSED,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    stubGateway();
+    renderAt("/");
+    press("/");
+    await screen.findByRole("heading", { level: 2, name: "Search" });
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: /Search cases and runs/ }));
   });
 
   it("does nothing while the person types in a field or holds Ctrl, Alt or ⌘", () => {

@@ -21,6 +21,8 @@ import { AiModeChip, Chip, Failure, RunStateChip, Skeleton, StatusChip, shownErr
 const DEBOUNCE_MS = 200;
 /** The inputs `/` focuses (Shortcuts.tsx): the header's field, or the search page's own. */
 export const SEARCH_FIELD = "input[data-search-field]";
+/** Where the header shows an icon button instead of its field (Search.css keeps the same width). */
+export const HEADER_SEARCH_COLLAPSED = "(max-width: 1100px)";
 
 /** One piece of a text: `hit` when it is part of a match of some query word. */
 export interface Part {

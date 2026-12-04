@@ -112,9 +112,6 @@ p.report-actions {
 .report-hashes dd {
   margin: 0;
 }
-.report-facts div:first-child {
-  grid-column: 1 / -1;
-}
 .report-hashes {
   display: grid;
   gap: 0.4rem;

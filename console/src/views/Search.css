@@ -31,22 +31,20 @@
 .header-search-form input[type="search"]:focus {
   background: var(--bg);
 }
-/* The icon button stands in for the field on a phone (below). */
-.header-search-button {
+/* The icon button stands in for the field where the header has no room for it (below). The
+   selectors name both classes: `.btn` sets a display of its own. */
+.header-search .header-search-button {
   display: none;
   min-width: var(--target);
   padding: 0;
 }
-@media (max-width: 960px) {
-  .header-search-form input[type="search"] {
-    width: 8.5rem;
-  }
-}
-@media (max-width: 760px) {
-  .header-search-form {
+/* Keep in step with HEADER_SEARCH_COLLAPSED in Search.tsx: below this width the navigation, the
+   health chip and the theme switch fill the header row (measured at 800 px). */
+@media (max-width: 1100px) {
+  .header-search .header-search-form {
     display: none;
   }
-  .header-search-button {
+  .header-search .header-search-button {
     display: inline-flex;
   }
 }

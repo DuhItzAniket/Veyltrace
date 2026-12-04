@@ -10,8 +10,7 @@ import "./Shortcuts.css";
 import { useEffect, useRef, useState } from "react";
 import { type NavigateFunction, useNavigate } from "react-router";
 
-import { NARROW_SCREEN } from "../tokens";
-import { SEARCH_FIELD } from "./Search";
+import { HEADER_SEARCH_COLLAPSED, SEARCH_FIELD } from "./Search";
 import { Drawer } from "./ui";
 
 /** Dispatched on `window` to open the list of shortcuts. */
@@ -44,13 +43,14 @@ export function typingIn(target: EventTarget | null): boolean {
 }
 
 /**
- * `/`: the search page's own field when it is open, else the header's field, except on a phone,
- * where the header shows only an icon (Search.css), so the search page opens.
+ * `/`: the search page's own field when it is open, else the header's field, except where the
+ * header shows only an icon (a narrow window or a phone, Search.css), so the search page opens.
  */
 function focusSearch(navigate: NavigateFunction): void {
   const page = document.querySelector<HTMLInputElement>(`.search-page ${SEARCH_FIELD}`);
-  const phone = typeof window.matchMedia === "function" && window.matchMedia(NARROW_SCREEN).matches;
-  const header = phone ? null : document.querySelector<HTMLInputElement>(SEARCH_FIELD);
+  const narrow =
+    typeof window.matchMedia === "function" && window.matchMedia(HEADER_SEARCH_COLLAPSED).matches;
+  const header = narrow ? null : document.querySelector<HTMLInputElement>(SEARCH_FIELD);
   // The printable report hides the header (App.tsx): its field cannot take the focus there.
   const field = page ?? (header?.closest("[hidden]") === null ? header : null);
   if (field === null) {
