@@ -103,6 +103,8 @@ uv run python -m veyltrace_gateway          # http://127.0.0.1:8000/
    - **In a container on Linux with Docker Engine:** neither address works. Inside a container, `127.0.0.1` is the container itself. `host.docker.internal`, added with `--add-host=host.docker.internal:host-gateway`, points at the Docker bridge, where the receiver does not listen. Run the Collector with host networking (`network_mode: host`) and `http://127.0.0.1:4319`, or run it on the host (not tested).
 3. **Wait until the gateway holds 20 minutes of data.** Its alert watcher then diagnoses a snapshot when an entry service breaks its latency or error SLO. You can also click **Diagnose now** in the Live view, about 90 to 120 s after a problem starts.
 
+**Your own system (files):** telemetry you already exported with the Collector's `file` exporter can be imported instead: Cases > **Import telemetry** in the console checks the files, makes a case and runs it, with no configuration to edit ([import guide](docs/guide/import-telemetry.md)).
+
 Every live verdict is saved as a snapshot and replays like an offline case. Live verdicts are uncalibrated. Live mode has no change feed yet, so deploys and flag flips are not evidence there. In a one-laptop trial of v1.0.0 on the OpenTelemetry Demo, Veyltrace named the right service for one severe outage, but for none of 7 injected faults; a re-test of v1.0.1 on 3 of those faults gave the same result, 0 of 3 ([limits](docs/guide/live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict)). The lab's own demo is wired up by `lab/up.py --profile ob --live-export` ([docs/06-live-demo.md](docs/06-live-demo.md)).
 
 ### Remote access and shared use

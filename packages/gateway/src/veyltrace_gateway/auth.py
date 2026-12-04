@@ -22,7 +22,10 @@ so one lost phone is revoked without touching the others. It is not the multi-te
   `security.claim_body_max_bytes` is 413 `payload_too_large`, refused from its Content-Length or
   as soon as the streamed bytes pass the cap, never read further.
 - State-changing API requests (any method but GET, HEAD, OPTIONS) count against the `writes` bucket.
-  Run, replay and live diagnose/snapshot requests are audited as `diagnose_requested`.
+  Run, replay, live diagnose/snapshot and imported-case diagnose requests are audited as
+  `diagnose_requested`, telemetry imports as `import_requested`.
+- `POST /api/v1/imports` carries whole files, so `BodyLimit` caps its body at `imports.max_mb`
+  (413 `payload_too_large`) inside the token guard: no import body is read without a valid token.
 - The Host-header allowlist applies to the loopback listener: CORS does not stop a page whose own
   name resolves to 127.0.0.1 (DNS rebinding), a Host check does. A request without a Host header is
   not a browser request and passes. The LAN listener has no such check: its clients use LAN names,
@@ -59,6 +62,7 @@ from veyltrace_gateway.guard import ADMIN_KEY, DEVICE_KEY, Security, client_addr
 __all__ = [
     "CLIENT_HEADER",
     "TOKEN_FILE",
+    "BodyLimit",
     "ClaimLimit",
     "HostAllowlist",
     "OriginGuard",
@@ -79,7 +83,11 @@ _TOKEN_FILE_MODE: Final = 0o600
 #: Methods that never change state (RFC 9110 §9.2.1 safe methods); everything else is guarded.
 _SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
 #: Routes whose POST starts an analysis or a snapshot, audited as `diagnose_requested`.
-_DIAGNOSE_RE: Final = re.compile(r"/api/v1/(runs|live/diagnose|live/snapshot|runs/[0-9a-f]{16}/replay)")
+_DIAGNOSE_RE: Final = re.compile(
+    r"/api/v1/(runs|live/diagnose|live/snapshot|runs/[0-9a-f]{16}/replay|imports/[0-9a-f]{12}/diagnose)"
+)
+#: The telemetry import (06 §3.7), audited as `import_requested`.
+_IMPORT_PATH: Final = "/api/v1/imports"
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -333,6 +341,34 @@ async def _too_large(send: Send, cap: int) -> None:
     await send_error(send, 413, "payload_too_large", f"a pairing claim is at most {cap} bytes (06 §3.6)")
 
 
+class BodyLimit:
+    """A size cap on one POST route's body, before FastAPI reads it: refused from its
+    Content-Length or as soon as the streamed bytes pass `cap` (413 `payload_too_large` with
+    `message`). The telemetry import carries whole files (06 §3.7), so it gets one; it sits inside
+    the token guard, so only a client with a valid token gets this far."""
+
+    def __init__(self, app: ASGIApp, *, path: str, cap: int, message: str) -> None:
+        self._app, self._path, self._cap, self._message = app, path, cap, message
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") != self._path or scope.get("method") != "POST":
+            await self._app(scope, receive, send)
+            return
+        declared = _header(scope, b"content-length")
+        if declared is not None and not declared.strip().isdigit():
+            await send_error(send, 400, "invalid_request", "Content-Length is not a number")
+            return
+        if declared is not None and int(declared) > self._cap:
+            await send_error(send, 413, "payload_too_large", self._message)
+            return
+        body = await _read_capped(receive, self._cap)
+        if isinstance(body, bytes):
+            await self._app(scope, _replay(body, receive), send)
+        elif body == "too_large":
+            await send_error(send, 413, "payload_too_large", self._message)
+        # else the client left mid-body: there is no one to answer
+
+
 def _revocable(receive: Receive, sec: Security, device_id: str) -> Receive:
     """`receive` that reports a disconnect once the device is revoked, so a long-lived stream
     (`/live/events` and `/runs/{run_id}/events`, which poll `request.is_disconnected`) ends for a
@@ -411,11 +447,16 @@ class TokenGuard:
                     )  # fmt: skip
                     await _rate_limited(send, wait)
                     return
-                if _DIAGNOSE_RE.fullmatch(str(scope.get("path", ""))):
+                path = str(scope.get("path", ""))
+                audited = (
+                    "diagnose_requested" if _DIAGNOSE_RE.fullmatch(path)
+                    else "import_requested" if path == _IMPORT_PATH
+                    else None
+                )  # fmt: skip
+                if audited is not None:
                     device = sec.device(dict(scope))
                     sec.audit.write(
-                        "diagnose_requested", client=address, listener=listener,
-                        route=str(scope.get("path", "")),
+                        audited, client=address, listener=listener, route=path,
                         device_id=device.device_id if device else None,
                         device_name=device.name if device else None,
                     )  # fmt: skip

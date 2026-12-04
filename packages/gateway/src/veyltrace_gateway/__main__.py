@@ -15,7 +15,8 @@ always refused, because the receiver has no auth. Each refusal exits 4. With
 `api.tls_cert`/`api.tls_key` the loopback listener speaks HTTPS too. The receiver runs in a daemon
 thread, so Ctrl+C on the API server stops both. The receiver decodes OTLP through Infralume's converter
 `veyltrace_infralume.otlp` (06 §3.3, O-07), imported at start-up; while it is not installed,
-start-up logs `otlp_converter_missing` and the receiver answers 503. At shutdown open requests (the
+start-up logs `otlp_converter_missing` and the receiver answers 503. The same converter serves the
+telemetry import (06 §3.7) whether live is on or not. At shutdown open requests (the
 console's event streams) get `SHUTDOWN_GRACE_S` before uvicorn cuts them, so the app's shutdown
 always runs: it closes the job runner, which kills a running analysis worker (06 §2, #685).
 
@@ -223,8 +224,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     buffer, counters = (
         _start_receiver(settings, listener, converter) if listener is not None else (None, None)
     )
+    # The import needs the converter even with live off; with live on, the receiver's is reused.
+    importer = converter if listener is not None else load_converter()
     try:
-        app = create_app(settings, live=buffer, counters=counters, security=security)
+        app = create_app(settings, live=buffer, counters=counters, security=security, converter=importer)
     except ConfigError as exc:  # e.g. a malformed config/llm.yaml; the receiver thread is a daemon
         print(f"error: {exc}", file=sys.stderr)
         return int(exc.exit_code)

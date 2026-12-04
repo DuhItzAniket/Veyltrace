@@ -1,0 +1,151 @@
+/* Import telemetry (views/Import.tsx; docs/06 §5.2). Tokens only, so light and dark both work. */
+
+.import-steps {
+  display: grid;
+  gap: 0;
+}
+.import-step h3 {
+  margin: 0 0 0.6rem;
+}
+.import-step > p {
+  margin: 0 0 0.75rem;
+}
+
+.import-example summary {
+  cursor: pointer;
+  width: max-content;
+  max-width: 100%;
+  color: var(--link);
+  font-weight: 550;
+}
+.import-example pre {
+  margin: 0.6rem 0;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.import-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 0.75rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.import-drop p {
+  margin: 0;
+}
+.import-drop .small {
+  flex-basis: 100%;
+}
+.import-drop-over {
+  border-color: var(--brand-strong);
+  background: var(--brand-weak);
+}
+/* The file input is visually hidden; its label is the button, so it shows the focus ring. */
+.import-drop:focus-within label.btn {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.import-files {
+  margin-top: 0.75rem;
+  display: grid;
+  gap: 0.25rem;
+}
+.import-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+}
+.import-file-name {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.import-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem 1.5rem;
+}
+.import-fields input {
+  min-height: var(--target);
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  max-width: 100%;
+}
+
+.import-progress {
+  min-height: 1.4em;
+  margin: 0.5rem 0 0;
+  color: var(--text-muted);
+}
+
+.import-reports {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.import-report {
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--ok);
+  border-radius: var(--radius-sm);
+}
+.import-report-bad {
+  border-left-color: var(--bad);
+}
+.import-report-head {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.import-problems,
+.import-notes {
+  margin: 0.4rem 0 0;
+  padding-left: 1.25rem;
+}
+.import-problems li {
+  color: var(--text);
+}
+.import-notes li {
+  color: var(--text-muted);
+}
+
+.import-actions {
+  margin-top: 0.75rem;
+}
+
+.import-earlier {
+  margin-top: 1.5rem;
+}
+.import-list {
+  display: grid;
+  gap: 0.5rem;
+}
+.import-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.import-item p {
+  margin: 0.15rem 0 0;
+}

@@ -163,6 +163,19 @@ security:
     # may write per address, so a flood cannot rotate the history of pairings and revokes away.
     audit_refusals: {per_min: 30, burst: 30}
 
+imports:
+  # "Import telemetry" (06 §3.7): OTLP/JSON files, as the Collector's `file` exporter writes them,
+  # become a case of the `live` dataset. The files travel as one JSON request, read whole into
+  # memory before they are checked, so the cap is hard: a bigger body is 413 before it is parsed.
+  # Largest request body in MiB, all files together (a priori: about 20 min of a small system's
+  # traces, metrics and logs; parsing needs several times this in RAM on the engine's machine).
+  max_mb: 64
+  # Files one import may carry (a priori: one per signal and per rotated file of a short export).
+  max_files: 20
+  # Problems listed per file at most; the rest are counted, so one broken file cannot make an
+  # answer of thousands of lines (a priori: a screenful).
+  max_problems_per_file: 20
+
 watcher:
   # The live alert watcher (06 §3.4): every interval it calls Anomara's detect_alert on the buffer;
   # a breach starting more than cooldown_s after the last alert fires a new one (s; a priori).

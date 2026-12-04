@@ -493,6 +493,10 @@ fn show_main(app: &AppHandle, port: u16) -> tauri::Result<()> {
         .center()
         // The console's view of the shell (console/src/shell.ts), set before its scripts run.
         .initialization_script(&bridge)
+        // The console's Import page takes files by drag and drop; WebView2 delivers HTML5 drop
+        // events only without Tauri's own handler (the shell reads no DragDropEvent). A file dropped
+        // elsewhere navigates to a file: URL, which on_navigation refuses and never opens (#685).
+        .disable_drag_drop_handler()
         .on_navigation(move |url| {
             let port = on_nav.state::<Shell>().port.load(Ordering::SeqCst);
             match pages::main_navigation(url, port) {
