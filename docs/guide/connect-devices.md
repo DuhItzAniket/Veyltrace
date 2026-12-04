@@ -214,12 +214,12 @@ On Android 13 and later, the phone asks for permission to show notifications whe
 - **Keep watching with the screen off** (Android, off by default) keeps the app running with a permanent, silent notification. Android stops apps in the background within minutes otherwise.
 - **iOS** shows alerts only while the app is open. Background alerts on iOS would need Apple's push service, which Veyltrace does not use.
 
-**Battery.** While watching, the phone holds one idle HTTPS connection. The gateway sends a short keep-alive line every 25 s (`live.events_keepalive_s`), so the phone notices a dead connection. Measured figure: TBD (filled in after the phone test).
+**Battery.** While watching, the phone holds one idle HTTPS connection. The gateway sends a short keep-alive line every 25 s (`live.events_keepalive_s`), so the phone notices a dead connection. On a Moto g35 (Android 15) the app used about 0.16 mAh in 8 minutes of watching with the screen off, including two alerts and a verdict lookup: roughly 1.2 mAh an hour, under 1% of a 4,600 mAh battery a day (*estimate*: Android's own `batterystats` power model over one 8-minute run on 4 Dec 2026, not a current measurement).
 
 **Limits.**
 - An alert that fires while the phone has no connection may arrive late, or not at all.
 - Restarting the gateway empties its list of live events.
-- Some phones' battery savers stop background apps anyway. If alerts stop with the screen off, allow Veyltrace to run in the background in the phone's battery settings.
+- Some phones' battery savers stop background apps anyway, foreground service or not. On the Moto g35 we tested, Motorola's background cleaner closed Veyltrace about 90 seconds after the screen went off, which also removed its notifications; with Veyltrace set to **Battery: Unrestricted** (Settings > Apps > Veyltrace > App battery usage), it kept watching for more than 5 minutes with the screen off and both the alert and the verdict arrived. If alerts stop with the screen off, set Veyltrace to Unrestricted.
 - Alerts are a convenience, not a pager. For anything that must wake someone, keep your existing alerting.
 
 ## 10. Troubleshooting
