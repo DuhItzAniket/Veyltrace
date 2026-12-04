@@ -1,0 +1,320 @@
+// Gateway health in the header (docs/06 §5.2): one chip with a word and a shape from GET /health,
+// and a panel that explains each part (the gateway, the AI model, live telemetry) in plain words with
+// what to do. The gateway reports `degraded` when the AI model does not answer (06 §3.2); that model
+// is optional while new runs use AI off or replay, so then the chip is a neutral "AI model offline
+// (optional)", not an amber warning that every new user learns to ignore. With live telemetry on, a
+// live diagnosis also queues the AI modes of `live.ai_modes` (off and record by default), which
+// /health does not report: then the chip drops "(optional)" and the panel says when it is needed.
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useRef } from "react";
+import { Link, useLocation } from "react-router";
+
+import type { Health } from "../../../contracts/generated/ts/api";
+import { api, gatewayOrigin, isUnreachable, pageHasNoGateway, resolvedOrigin } from "../api";
+import { Chip, Skeleton, type Tone } from "./ui";
+
+const HEALTH_POLL_MS = 30_000; // a priori: notices a stopped gateway within half a minute when idle
+
+/** New runs call the model: the gateway's default AI mode is record (replay reads cassettes). */
+function aiNeeded(h: Health): boolean {
+  return h.ai.default_mode === "record";
+}
+
+/** Live diagnoses may call the model: `live.ai_modes` (not in /health) adds record by default. */
+function liveMayNeedAi(h: Health): boolean {
+  return h.live.enabled && !aiNeeded(h);
+}
+
+const LIVE_AI =
+  "A live diagnosis also queues an AI record run when the gateway's live.ai_modes includes record (the default), and that run's AI step fails without the model.";
+
+/** The runtime a person starts to bring the model back, by `llm.provider` (08 §4). */
+const RUNTIME: Record<string, string> = {
+  ollama: "Ollama",
+  llamacpp: "llama.cpp",
+  openai_compat: "the OpenAI-compatible server",
+};
+
+export interface ChipState {
+  tone: Tone;
+  shape: string;
+  /** The chip's text. */
+  label: string;
+  /** The state in a few words, for the chip's accessible name. */
+  word: string;
+}
+
+/**
+ * The header chip for a /health answer (or its failure). `unset`: the phone app's first start, with
+ * no gateway saved yet, which is not a failure.
+ */
+export function healthChip(h: Health | undefined, error: Error | null, unset: boolean): ChipState {
+  if (unset) return { tone: "neutral", shape: "○", label: "No gateway set", word: "not set up" };
+  if (error !== null) {
+    return isUnreachable(error)
+      ? { tone: "bad", shape: "✖", label: "Gateway unreachable", word: "unreachable" }
+      : { tone: "bad", shape: "✖", label: "Gateway error", word: "error" };
+  }
+  if (h === undefined) return { tone: "neutral", shape: "○", label: "Checking gateway…", word: "checking" };
+  if (h.status === "ok") return { tone: "ok", shape: "●", label: "Gateway ok", word: "ok" };
+  if (h.ai.reachable === false) {
+    if (aiNeeded(h)) return { tone: "warn", shape: "▲", label: "AI model offline", word: "AI model offline" };
+    // Live diagnoses may need it: not "optional", and not a warning the console cannot back up.
+    if (liveMayNeedAi(h))
+      return { tone: "neutral", shape: "○", label: "AI model offline", word: "AI model offline" };
+    return {
+      tone: "neutral",
+      shape: "○",
+      label: "AI model offline (optional)",
+      word: "ok, AI model offline (optional)",
+    };
+  }
+  return { tone: "warn", shape: "▲", label: "Gateway degraded", word: "degraded" };
+}
+
+/** One sentence on what the AI model's state means for runs; "" when there is nothing to say. */
+export function healthNote(h: Health): string {
+  if (h.ai.reachable !== false) return h.status === "ok" ? "" : "The gateway reports a problem.";
+  if (aiNeeded(h))
+    return "The AI model is offline, and new runs use AI record by default: choose AI off for a run, or start the model.";
+  return liveMayNeedAi(h)
+    ? "The AI model is offline: runs with AI off work, and live diagnoses with AI record (live.ai_modes) need it."
+    : "The optional AI model is offline: runs with AI off work.";
+}
+
+function defaultModeText(h: Health): string {
+  switch (h.ai.default_mode) {
+    case "off":
+      return h.live.enabled
+        ? "Runs you start use AI off by default, so they do not need it."
+        : "New runs use AI off by default, so they do not need it.";
+    case "record":
+      return "New runs use AI record by default: the model proposes candidates and the verifier checks them.";
+    case "replay":
+      return "New runs use AI replay by default: they reuse recorded model answers and do not call it.";
+  }
+}
+
+interface Item {
+  title: string;
+  tone: Tone;
+  shape: string;
+  word: string;
+  text: ReactNode;
+  todo?: ReactNode;
+}
+
+function gatewayItem(h: Health | undefined, error: Error | null, unset: boolean, address: string): Item {
+  const connection = <Link to="/connection">Connection</Link>;
+  if (unset) {
+    return {
+      title: "Gateway",
+      tone: "neutral",
+      shape: "○",
+      word: "not set up",
+      text: "No gateway is set on this device yet.",
+      todo: <>Open {connection} and enter its address and token, or paste the pairing text.</>,
+    };
+  }
+  if (error !== null) {
+    return isUnreachable(error)
+      ? {
+          title: "Gateway",
+          tone: "bad",
+          shape: "✖",
+          word: "unreachable",
+          text: (
+            <>
+              Can&apos;t reach <code>{address}</code>.
+            </>
+          ),
+          todo: (
+            <>
+              Check that Veyltrace is running there and that this device can reach it. To use another gateway,
+              open {connection}.
+            </>
+          ),
+        }
+      : {
+          title: "Gateway",
+          tone: "bad",
+          shape: "✖",
+          word: "error",
+          text: (
+            <>
+              <code>{address}</code> answered with an error.
+            </>
+          ),
+          todo: <>Check the address in {connection}.</>,
+        };
+  }
+  if (h === undefined) {
+    return {
+      title: "Gateway",
+      tone: "neutral",
+      shape: "○",
+      word: "checking",
+      text: <Skeleton label={`Checking ${address}…`} lines={1} />,
+    };
+  }
+  return {
+    title: "Gateway",
+    tone: "ok",
+    shape: "●",
+    word: "connected",
+    text: (
+      <>
+        Connected to <code>{address}</code>: Veyltrace {h.version}, build{" "}
+        <code title={h.code_commit}>{h.code_commit.slice(0, 12)}</code>.
+      </>
+    ),
+  };
+}
+
+function aiItem(h: Health): Item {
+  const model = `${h.ai.provider} ${h.ai.model}`;
+  const runtime = RUNTIME[h.ai.provider] ?? h.ai.provider;
+  const mode = defaultModeText(h);
+  if (h.ai.reachable === true) {
+    return {
+      title: "AI model",
+      tone: "ok",
+      shape: "●",
+      word: "reachable",
+      text: `${model} answers. ${mode}`,
+    };
+  }
+  if (h.ai.reachable === null) {
+    return {
+      title: "AI model",
+      tone: "neutral",
+      shape: "○",
+      word: "not checked",
+      text: `The gateway has not checked ${model}. ${mode}`,
+    };
+  }
+  if (aiNeeded(h))
+    return {
+      title: "AI model",
+      tone: "warn",
+      shape: "▲",
+      word: "offline",
+      text: `${model} does not answer, and new runs use AI record by default, so their AI step fails.`,
+      todo: `Start ${runtime} with ${h.ai.model} on the computer that runs Veyltrace, or choose AI off when you start a run.`,
+    };
+  if (liveMayNeedAi(h))
+    return {
+      title: "AI model",
+      tone: "neutral",
+      shape: "○",
+      word: "offline",
+      text: `${model} does not answer. ${mode} ${LIVE_AI}`,
+      todo: `Start ${runtime} with ${h.ai.model} on the computer that runs Veyltrace, or, to diagnose live with AI off only, set live.ai_modes to [off] in the gateway's gateway.yaml.`,
+    };
+  return {
+    title: "AI model",
+    tone: "neutral",
+    shape: "○",
+    word: "offline (optional)",
+    text: `${model} does not answer. ${mode}`,
+    todo: `To use AI, start ${runtime} with ${h.ai.model} on the computer that runs Veyltrace.`,
+  };
+}
+
+function liveItem(h: Health): Item {
+  const live = <Link to="/live">Live</Link>;
+  if (!h.live.enabled) {
+    return {
+      title: "Live telemetry",
+      tone: "off",
+      shape: "○",
+      word: "off",
+      text: "This gateway does not receive OpenTelemetry data.",
+      todo: <>{live} says how to turn it on.</>,
+    };
+  }
+  return h.live.receiving
+    ? {
+        title: "Live telemetry",
+        tone: "ok",
+        shape: "●",
+        word: "receiving",
+        text: "OpenTelemetry data is arriving.",
+      }
+    : {
+        title: "Live telemetry",
+        tone: "neutral",
+        shape: "○",
+        word: "waiting",
+        text: "The receiver is on, but no data arrived recently.",
+        todo: <>Check that your OpenTelemetry Collector or SDK exports to this gateway (see {live}).</>,
+      };
+}
+
+/** Gateway health from GET /health (06 §3.2): status as word and shape, the details in plain words. */
+export function HealthChip() {
+  const health = useQuery({
+    queryKey: ["health"],
+    queryFn: () => api.health(),
+    staleTime: HEALTH_POLL_MS,
+    refetchInterval: HEALTH_POLL_MS,
+  });
+  const box = useRef<HTMLDetailsElement>(null);
+  const location = useLocation();
+  useEffect(() => {
+    if (box.current !== null) box.current.open = false;
+  }, [location]);
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (box.current?.open === true && e.target instanceof Node && !box.current.contains(e.target)) {
+        box.current.open = false;
+      }
+    };
+    // Escape closes the panel and gives focus back to the chip, like the run view's sheets.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || box.current?.open !== true) return;
+      box.current.open = false;
+      box.current.querySelector("summary")?.focus();
+    };
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  const h = health.data;
+  // The phone app's first start: nothing is set up yet, which is not a failure (no red ✖).
+  const unset = gatewayOrigin() === "" && pageHasNoGateway();
+  const chip = healthChip(h, health.error, unset);
+  const address = resolvedOrigin() === "" ? "this page's origin" : resolvedOrigin();
+  // A failed check hides the rest: the AI and live parts would be the last answer's, not now's.
+  const items = [gatewayItem(h, health.error, unset, address)];
+  if (h !== undefined && health.error === null && !unset) items.push(aiItem(h), liveItem(h));
+  return (
+    <details className="health" ref={box}>
+      <summary aria-label={`Gateway health: ${chip.word}`}>
+        <Chip tone={chip.tone} shape={chip.shape}>
+          <span className="chip-label">{chip.label}</span>
+        </Chip>
+      </summary>
+      <div className="health-panel">
+        <h2>Gateway health</h2>
+        <ul className="plain health-items">
+          {items.map((item) => (
+            <li key={item.title} className="health-item">
+              <div className="health-item-head">
+                <h3>{item.title}</h3>
+                <Chip tone={item.tone} shape={item.shape}>
+                  {item.word}
+                </Chip>
+              </div>
+              <div className="health-item-text">{item.text}</div>
+              {item.todo !== undefined && <p className="muted small">{item.todo}</p>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}

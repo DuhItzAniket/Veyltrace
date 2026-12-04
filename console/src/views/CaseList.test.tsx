@@ -56,7 +56,7 @@ describe("case list", () => {
     // Final review of #679: such a run showed `done` with no sign that the model was unreachable.
     stubGateway({ "/health": { ...health, status: "degraded", ai: { ...health.ai, reachable: false } } });
     renderAt("/");
-    await screen.findByText("Gateway degraded");
+    await screen.findByText("AI model offline (optional)");
     const row = within((await screen.findByText("067c1ba0c360")).closest("tr") as HTMLElement);
     const select = row.getByLabelText<HTMLSelectElement>("AI mode for 067c1ba0c360");
     expect(within(select).getByRole("option", { name: "AI record (model unreachable)" })).toBeTruthy();
@@ -144,6 +144,21 @@ describe("case list", () => {
     renderAt("/?dataset=nope"); // the stub answers 404 for an unknown dataset, as the gateway does
     expect((await screen.findByRole("alert")).textContent).toContain("not_found");
     expect(screen.queryByText("Loading cases…")).toBeNull();
+  });
+
+  it("shows the list's shape while it loads, not an empty or failed list", async () => {
+    stubGateway();
+    const gateway = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+      new URL(input instanceof Request ? input.url : input.toString()).pathname === "/api/v1/cases"
+        ? new Promise<Response>(() => undefined) // still on its way
+        : gateway(input, init),
+    );
+    renderAt("/");
+    expect(await screen.findByText("Loading cases…")).toBeTruthy();
+    expect(document.querySelectorAll(".skeleton-row")).toHaveLength(4);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/no cases yet|No datasets/)).toBeNull();
   });
 
   it("lists a failed run the gateway reports next to the case's finished runs", async () => {

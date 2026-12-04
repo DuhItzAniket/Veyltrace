@@ -2,19 +2,46 @@
 // sends. Empty URL = the page's own origin (the gateway serves the console). "Test" checks both
 // /health (reachable, version; exempt from auth) and /datasets (the token is accepted) before
 // anything is saved. The shell routes here with `?reason=unauthorized` on a 401 and with
-// `?reason=no-gateway` when the origin in use serves no API (the phone app's first start). Pairing
+// `?reason=no-gateway` when the origin in use serves no API (the phone app's first start), passing
+// the page it came from. A successful test drops that notice from the URL, and Save replaces this
+// history entry with the page to continue on, so Back never returns to a stale notice. Pairing
 // (paste the QR code's text) and the theme choice sit beside the form, so this is the one settings page.
 import { useQueryClient } from "@tanstack/react-query";
-import { type SyntheticEvent, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
-import { ApiError, api, connection, gatewayOrigin, pageHasNoGateway, setConnection } from "../api";
+import {
+  ApiError,
+  GatewayUnreachable,
+  api,
+  connection,
+  gatewayOrigin,
+  isUnreachable,
+  pageHasNoGateway,
+  resolvedOrigin,
+  setConnection,
+} from "../api";
 import { type Connection as Saved, normaliseOrigin, parsePairing, saveConnection } from "../connection";
+import { healthNote } from "./Health";
 import { ThemeSwitch } from "./ThemeSwitch";
+import { ErrorDetails } from "./ui";
 
 type TestResult =
-  { kind: "ok"; health: Health } | { kind: "unauthorized" } | { kind: "error"; message: string };
+  | { kind: "ok"; health: Health }
+  | { kind: "unauthorized"; tokenSent: boolean }
+  | { kind: "error"; text: string; error: Error };
+
+/** What a failed test means, in words a person can act on; the error itself goes under Details. */
+function testFailureText(error: Error, where: string): string {
+  if (isUnreachable(error))
+    return `Can't reach ${where}. Check the address and port, that Veyltrace is running there, and that this device can reach it (the same Wi-Fi, or Tailscale).`;
+  if (error instanceof ApiError && error.code === "not_a_gateway")
+    return `Something answers at ${where}, but it is not a Veyltrace server. Check the address and the port.`;
+  if (error instanceof ApiError)
+    return `The server answered with an error: ${error.message.replace(/\.$/, "")}.`;
+  return "The test did not finish: something unexpected went wrong.";
+}
 
 async function test(candidate: Saved): Promise<TestResult> {
   try {
@@ -22,16 +49,27 @@ async function test(candidate: Saved): Promise<TestResult> {
     await api.datasets(candidate);
     return { kind: "ok", health };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) return { kind: "unauthorized" };
-    const text = error instanceof Error ? error.message : String(error);
-    return { kind: "error", message: `${text}. Check the URL, that the gateway runs, and its CORS list.` };
+    if (error instanceof ApiError && error.status === 401)
+      return { kind: "unauthorized", tokenSent: candidate.token !== "" };
+    const e = error instanceof Error ? error : new Error(String(error));
+    const where = resolvedOrigin(candidate) === "" ? "this address" : resolvedOrigin(candidate);
+    return { kind: "error", text: testFailureText(e, where), error: e };
   }
+}
+
+/** The page the shell left for this screen (a 401 or no gateway), to continue on after Save. */
+function cameFrom(state: unknown): string | null {
+  if (typeof state !== "object" || state === null || !("from" in state)) return null;
+  const from = state.from;
+  return typeof from === "string" && from.startsWith("/") && !from.startsWith("/connection") ? from : null;
 }
 
 export function Connection() {
   const [params] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const client = useQueryClient();
+  const from = cameFrom(location.state);
   const saved = connection();
   const [origin, setOrigin] = useState(saved.origin);
   const [token, setToken] = useState(saved.token);
@@ -42,13 +80,35 @@ export function Connection() {
   const [pairingBad, setPairingBad] = useState(false);
   const normalised = normaliseOrigin(origin);
   const invalid = normalised === null;
+  // A test is a request that can outlive this screen: these say, when it ends, whether the screen
+  // is still there and which history entry is on screen.
+  const mounted = useRef(false);
+  const shown = useRef(location.key);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    shown.current = location.key;
+  }, [location.key]);
 
   const candidate = (): Saved => ({ origin: normalised ?? "", token: token.trim() });
 
   const onTest = async () => {
+    const entry = location.key;
     setTesting(true);
-    setResult(await test(candidate()));
+    const outcome = await test(candidate());
+    // The person left this screen while the test ran (another page, or Back): its result is no
+    // longer theirs to see, and the page now on screen is not this one to rewrite.
+    if (!mounted.current) return;
+    setResult(outcome);
     setTesting(false);
+    // A test that connects makes the 401 or no-gateway notice stale: drop it from this entry, if
+    // this entry is still the one on screen.
+    if (outcome.kind === "ok" && params.get("reason") !== null && shown.current === entry)
+      void navigate({ search: "" }, { replace: true, state: location.state as unknown });
   };
 
   const onSave = (e: SyntheticEvent) => {
@@ -58,7 +118,8 @@ export function Connection() {
     saveConnection(next);
     setConnection(next);
     client.clear(); // every cached response came from the old connection
-    void navigate("/");
+    // Replace this entry: Back must not come back to the form or to its notice.
+    void navigate(from ?? "/", { replace: true });
   };
 
   const onForget = () => {
@@ -98,9 +159,9 @@ export function Connection() {
             ●
           </span>
           <p>
-            No Veyltrace gateway answers here yet. Enter the address and token of your engine, or paste the
-            pairing text from <code>python -m veyltrace_gateway pair</code> or the desktop app&apos;s Pair a
-            phone window.
+            No Veyltrace gateway answers here yet. Enter the address and token of the computer that runs
+            Veyltrace, or paste the pairing text from its Pair a phone window (in the desktop app: Engine &gt;
+            Pair a phone…).
           </p>
         </div>
       )}
@@ -109,10 +170,21 @@ export function Connection() {
           <span className="shape" aria-hidden="true">
             ▲
           </span>
-          <p>
-            The gateway refused the request (401): it needs a token, or the saved one is wrong. Enter the
-            token that <code>python -m veyltrace_gateway pair</code> printed.
-          </p>
+          <div className="notice-body">
+            <p>
+              The gateway refused the request: it needs an access token, or the saved one is no longer
+              accepted. Enter the token, or paste new pairing text under Pair with a QR code (in the desktop
+              app: Engine &gt; Pair a phone…), then save.
+            </p>
+            <details className="error-details">
+              <summary>Details</summary>
+              <p className="small">
+                <code>
+                  HTTP 401 Unauthorized from {resolvedOrigin() === "" ? "this page" : resolvedOrigin()}.
+                </code>
+              </p>
+            </details>
+          </div>
         </div>
       )}
       <div className="settings">
@@ -196,8 +268,8 @@ export function Connection() {
                   ✔
                 </span>
                 <p>
-                  Connected: gateway {result.health.version}, status {result.health.status}, commit{" "}
-                  <code>{result.health.code_commit.slice(0, 12)}</code>.
+                  Connected: Veyltrace {result.health.version}, build{" "}
+                  <code>{result.health.code_commit.slice(0, 12)}</code>. {healthNote(result.health)}
                 </p>
               </div>
             )}
@@ -206,7 +278,11 @@ export function Connection() {
                 <span className="shape" aria-hidden="true">
                   ✖
                 </span>
-                <p>Reached the gateway, but it refused this token (401).</p>
+                <p>
+                  {result.tokenSent
+                    ? "Reached the gateway, but it refused this token. Check the token, or pair again."
+                    : "Reached the gateway, but it needs an access token. Enter the token, or paste the pairing text."}
+                </p>
               </div>
             )}
             {result?.kind === "error" && (
@@ -214,13 +290,25 @@ export function Connection() {
                 <span className="shape" aria-hidden="true">
                   ✖
                 </span>
-                <p>Could not reach the gateway: {result.message}</p>
+                <div className="notice-body">
+                  <p>{result.text}</p>
+                  <ErrorDetails error={result.error}>
+                    {/* Only a request that got no answer at all: a proxy's 502 to 504 is an answer. */}
+                    {result.error instanceof GatewayUnreachable && (
+                      <p className="small muted">
+                        A browser reports a stopped server, a wrong address, a missing network and a request
+                        that its cross-origin (CORS) rules block, such as a console origin missing from the
+                        gateway&apos;s <code>api.cors_origins</code>, all with this same error.
+                      </p>
+                    )}
+                  </ErrorDetails>
+                </div>
               </div>
             )}
           </div>
           <div className="actions">
             <button type="submit" className="btn btn-primary" disabled={invalid}>
-              Save and open cases
+              {from === null ? "Save and open cases" : "Save and continue"}
             </button>
             <button type="button" className="btn" disabled={invalid || testing} onClick={() => void onTest()}>
               {testing ? "Testing…" : "Test connection"}
@@ -256,7 +344,7 @@ export function Connection() {
               />
               <small id="pairing-help">
                 {pairingBad
-                  ? "This is not the pairing text: paste what the QR code of python -m veyltrace_gateway pair (or the desktop app's Pair a phone window) holds."
+                  ? "This is not the pairing text: paste the text of the QR code that the Pair a phone window shows (in the desktop app: Engine > Pair a phone…)."
                   : "Fills in the gateway URL and access token; nothing is saved until you save the form."}
               </small>
               <div className="actions">

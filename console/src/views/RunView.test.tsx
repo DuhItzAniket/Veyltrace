@@ -408,6 +408,41 @@ describe("run view: mandatory trials, AI provenance and telemetry", () => {
     expect(await b.findByText("4 of 5 mandatory trials passed for payment (T10 not run)")).toBeTruthy();
   });
 
+  it("shows parts still loading as loading, never as not loaded", async () => {
+    // Final review of the v1.0 trial: "The run manifest did not load" flashed before every run page.
+    stubGateway();
+    const gateway = globalThis.fetch;
+    const slow = /\/(run-manifest|config-lock)$|\/cases\/synth\//;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) =>
+      slow.test(new URL(input instanceof Request ? input.url : input.toString()).pathname)
+        ? new Promise<Response>(() => undefined) // still on its way
+        : gateway(input, init),
+    );
+    renderAt(`/runs/${CONFIRMED}`);
+    const b = await banner();
+    expect(b.getByText("Counting the mandatory trials…")).toBeTruthy();
+    expect(b.queryByText(/trials passed/)).toBeNull();
+    expect(screen.getByText("Loading the AI provenance…")).toBeTruthy();
+    expect(screen.getByText("Loading the telemetry sources…")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/did not load|not loaded|could not be read/);
+  });
+
+  it("says a manifest could not be read only once the gateway said so", async () => {
+    const missing = new Raw(
+      () =>
+        new Response(JSON.stringify({ error: { code: "artifact_missing", message: "no run manifest" } }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    stubGateway({ [`/runs/${CONFIRMED}/run-manifest`]: missing });
+    renderAt(`/runs/${CONFIRMED}`);
+    const ai = within(await screen.findByRole("region", { name: "AI provenance" }));
+    expect(
+      await ai.findByText("The run manifest could not be read, so the model details are not shown."),
+    ).toBeTruthy();
+  });
+
   it("never shows the alert hint of the case manifest", async () => {
     stubGateway({
       "/cases/synth/067c1ba0c360": { ...caseFixture, t_alert_hint_ns: 1767226920000000000 },

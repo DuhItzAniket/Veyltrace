@@ -1,15 +1,28 @@
 // Case list (docs/06 §5.2 "/"): datasets, cases with system, sources and every run with its job
 // state, AI mode and verdict status, and a Run button with the AI mode (defaulting to the gateway's
-// jobs.default_ai_mode from /health). Dataset and page live in the URL so the view can be shared.
+// jobs.default_ai_mode from /health). Dataset and page live in the URL so the view can be shared;
+// changing them replaces the history entry (Back leaves the list instead of undoing a choice), and
+// the chosen dataset is remembered on this device for the next visit (prefs.ts).
 // On a phone the table turns into one card per case (styles.css, `.case-table`).
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import type { CaseSummary, RunRequest, RunStatus } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
+import { loadDataset, saveDataset } from "../prefs";
 import { SourceChips } from "./Provenance";
-import { AiModeChip, Chip, Failure, Pager, RunStateChip, StatusChip } from "./ui";
+import {
+  AiModeChip,
+  Chip,
+  Failure,
+  Pager,
+  RefreshFailure,
+  RunStateChip,
+  StatusChip,
+  refreshError,
+  shownError,
+} from "./ui";
 
 const PAGE = 50; // cases per page (a priori: one screen of rows)
 const AI_MODES: RunRequest["ai_mode"][] = ["off", "record", "replay"];
@@ -153,9 +166,26 @@ function CaseRow(props: {
             The gateway cannot reach the model, so an AI record run proposes nothing and Relentra fails.
           </p>
         )}
-        {start.error !== null && <Failure error={start.error} />}
+        {start.error !== null && <Failure error={start.error} action="start the run" />}
       </td>
     </tr>
+  );
+}
+
+/** The case table's shape while the datasets or the cases load; never an empty or failed list. */
+function CasesSkeleton({ label }: { label: string }) {
+  return (
+    <div className="table-wrap skeleton-table">
+      <p className="visually-hidden">{label}</p>
+      {[0, 1, 2, 3].map((row) => (
+        <div className="skeleton-row" key={row} aria-hidden="true">
+          <span className="skeleton-bar" />
+          <span className="skeleton-bar" />
+          <span className="skeleton-bar" />
+          <span className="skeleton-bar" />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -163,15 +193,24 @@ export function CaseList() {
   const [params, setParams] = useSearchParams();
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api.datasets() });
-  // Default: the first dataset with cases other than `live` (listed first; its snapshots have an
-  // unknown system and no runs, a poor first page), then `live`, then the first one.
+  const list = datasets.data;
+  const chosen = params.get("dataset");
+  const remembered = loadDataset();
+  // Default: the dataset chosen last time on this device, when this gateway has it; else the first
+  // dataset with cases other than `live` (listed first; its snapshots have an unknown system and no
+  // runs, a poor first page), then `live`, then the first one.
   const dataset =
-    params.get("dataset") ??
+    chosen ??
     (
-      datasets.data?.find((d) => d.cases > 0 && d.dataset !== LIVE_DATASET) ??
-      datasets.data?.find((d) => d.cases > 0) ??
-      datasets.data?.[0]
+      list?.find((d) => d.dataset === remembered) ??
+      list?.find((d) => d.cases > 0 && d.dataset !== LIVE_DATASET) ??
+      list?.find((d) => d.cases > 0) ??
+      list?.[0]
     )?.dataset;
+  useEffect(() => {
+    // Remember a dataset this gateway has, whether the picker or a link (?dataset=) chose it.
+    if (chosen !== null && list?.some((d) => d.dataset === chosen) === true) saveDataset(chosen);
+  }, [chosen, list]);
   const offset = Number(params.get("offset") ?? "0");
   const cases = useQuery({
     queryKey: ["cases", dataset, offset],
@@ -188,10 +227,10 @@ export function CaseList() {
   });
   const states = new Map((runs.data ?? []).map((r) => [r.run_id, r]));
   const defaultMode = health.data?.ai.default_mode ?? "off";
-
-  if (datasets.error !== null) return <Failure error={datasets.error} />;
-  if (datasets.data === undefined) return <p className="muted">Loading datasets…</p>;
-  if (dataset === undefined) return <p className="empty">No datasets on this machine yet.</p>;
+  const datasetsError = shownError(datasets);
+  const casesError = shownError(cases);
+  // The job states poll every 2 s while a run is queued or running; any refresh can be refused.
+  const stale = refreshError(datasets) ?? refreshError(cases) ?? refreshError(runs);
   const page = cases.data;
   return (
     <section aria-labelledby="cases-heading">
@@ -202,64 +241,76 @@ export function CaseList() {
             {page === undefined ? "Each case with its runs and their verdicts." : cases_(page.total)}
           </p>
         </div>
-        <div className="toolbar">
-          <label className="inline-field">
-            Dataset
-            <select
-              value={dataset}
-              onChange={(e) => {
-                setParams({ dataset: e.target.value });
-              }}
-            >
-              {datasets.data.map((d) => (
-                <option key={d.dataset} value={d.dataset}>
-                  {d.dataset} ({cases_(d.cases)})
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+        {list !== undefined && dataset !== undefined && (
+          <div className="toolbar">
+            <label className="inline-field">
+              Dataset
+              <select
+                value={dataset}
+                onChange={(e) => {
+                  setParams({ dataset: e.target.value }, { replace: true });
+                }}
+              >
+                {list.map((d) => (
+                  <option key={d.dataset} value={d.dataset}>
+                    {d.dataset} ({cases_(d.cases)})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
       </div>
-      {cases.error !== null && <Failure error={cases.error} />}
-      {page === undefined ? (
-        cases.error === null && <p className="muted">Loading cases…</p>
-      ) : page.items.length === 0 ? (
-        <p className="empty">This dataset has no cases yet.</p>
+      {datasetsError !== null && <Failure error={datasetsError} />}
+      {stale !== null && <RefreshFailure error={stale} />}
+      {list === undefined ? (
+        datasetsError === null && <CasesSkeleton label="Loading datasets…" />
+      ) : dataset === undefined ? (
+        <p className="empty">No datasets on this machine yet.</p>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="case-table stack-table">
-              <caption className="visually-hidden">Cases of {dataset}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Case</th>
-                  <th scope="col">System</th>
-                  <th scope="col">Sources</th>
-                  <th scope="col">Runs</th>
-                  <th scope="col">New run</th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.items.map((c) => (
-                  <CaseRow
-                    key={c.case_id}
-                    c={c}
-                    states={states}
-                    defaultMode={defaultMode}
-                    aiReachable={health.data?.ai.reachable}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Pager
-            offset={page.offset}
-            limit={page.limit}
-            total={page.total}
-            onPage={(next) => {
-              setParams({ dataset, offset: String(next) });
-            }}
-          />
+          {casesError !== null && <Failure error={casesError} />}
+          {page === undefined ? (
+            casesError === null && <CasesSkeleton label="Loading cases…" />
+          ) : page.items.length === 0 ? (
+            <p className="empty">This dataset has no cases yet.</p>
+          ) : (
+            <>
+              <div className="table-wrap">
+                <table className="case-table stack-table">
+                  <caption className="visually-hidden">Cases of {dataset}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Case</th>
+                      <th scope="col">System</th>
+                      <th scope="col">Sources</th>
+                      <th scope="col">Runs</th>
+                      <th scope="col">New run</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {page.items.map((c) => (
+                      <CaseRow
+                        key={c.case_id}
+                        c={c}
+                        states={states}
+                        defaultMode={defaultMode}
+                        aiReachable={health.data?.ai.reachable}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pager
+                offset={page.offset}
+                limit={page.limit}
+                total={page.total}
+                onPage={(next) => {
+                  setParams({ dataset, offset: String(next) }, { replace: true });
+                }}
+              />
+            </>
+          )}
         </>
       )}
     </section>

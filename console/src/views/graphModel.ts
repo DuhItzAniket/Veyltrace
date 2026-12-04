@@ -30,6 +30,11 @@ export interface GraphModel {
   edges: EdgeView[];
   /** Layout roots: the entry services, else the nodes nobody calls, else the first node. */
   roots: string[];
+  /**
+   * What a graph too large to read whole opens on (GraphCanvas.tsx): the card path from its
+   * candidate to the entry service, else the candidate set, else the roots. The first is the anchor.
+   */
+  focus: string[];
 }
 
 const byId = <T extends { id: string }>(a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -82,7 +87,11 @@ export function buildGraph(
   const first = nodes[0]?.id;
   const roots =
     entries.length > 0 ? entries : uncalled.length > 0 ? uncalled : first === undefined ? [] : [first];
-  return { nodes, edges, roots };
+  const drawn = (ids: readonly string[]) => [...new Set(ids)].filter((id) => known.has(id));
+  const pathNodes = drawn(path);
+  const setNodes = drawn(candidateSet);
+  const focus = pathNodes.length > 0 ? pathNodes : setNodes.length > 0 ? setNodes : roots;
+  return { nodes, edges, roots, focus };
 }
 
 /** "yes", "no" or "unknown" for graph.edges.anomalous (null). */

@@ -3,7 +3,7 @@
 // proposals, rejected proposals with their reasons, and the case's sources map. Never shows
 // case_manifest.t_alert_hint_ns (rule 7; the gateway also redacts it).
 import type { CaseManifest, RunManifest, Sources, Verdict } from "../../../contracts/generated/ts/api";
-import { AiModeChip, Chip } from "./ui";
+import { AiModeChip, Chip, Skeleton } from "./ui";
 
 // Keyed by the generated type, so tsc fails if the contract's source list changes.
 const SOURCES = Object.keys({ metrics: 1, logs: 1, traces: 1, events: 1 } satisfies Record<
@@ -46,8 +46,11 @@ export function Provenance(props: {
   manifest: RunManifest | undefined;
   caseManifest: CaseManifest | undefined;
   aiMode: RunManifest["ai"]["mode"];
+  /** The run manifest or the case manifest could not be read; until then each is loading. */
+  manifestFailed: boolean;
+  caseManifestFailed: boolean;
 }) {
-  const { verdict, manifest, caseManifest, aiMode } = props;
+  const { verdict, manifest, caseManifest, aiMode, manifestFailed, caseManifestFailed } = props;
   const ai = manifest?.ai;
   const proposed = verdict.ranked.filter((r) => r.origin === "proposal");
   return (
@@ -61,7 +64,11 @@ export function Provenance(props: {
           <p className="notice notice-info">Replayed from cassette: the model was not called in this run.</p>
         )}
         {ai === undefined ? (
-          <p className="muted">The run manifest did not load.</p>
+          manifestFailed ? (
+            <p className="muted">The run manifest could not be read, so the model details are not shown.</p>
+          ) : (
+            <Skeleton label="Loading the AI provenance…" lines={3} />
+          )
         ) : ai.mode === "off" ? (
           <p className="muted">AI off: no model ran; every candidate comes from the statistical slate.</p>
         ) : (
@@ -107,7 +114,11 @@ export function Provenance(props: {
           {caseManifest !== undefined && <span className="muted">system {caseManifest.system}</span>}
         </div>
         {caseManifest === undefined ? (
-          <p className="muted">The case manifest did not load.</p>
+          caseManifestFailed ? (
+            <p className="muted">The case manifest could not be read, so the sources are not shown.</p>
+          ) : (
+            <Skeleton label="Loading the telemetry sources…" lines={2} />
+          )
         ) : (
           <>
             <SourceChips sources={caseManifest.sources} />
