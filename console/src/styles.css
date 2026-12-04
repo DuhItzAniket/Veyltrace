@@ -164,6 +164,16 @@ code,
   outline-offset: 2px;
   border-radius: 4px;
 }
+/* Headings and the main region that a page focuses itself (tabindex -1: a new step, a Help topic,
+   Skip to content) so a screen reader reads them. They are not controls and never take Tab, so no
+   ring: the browser counts a focus on load as "visible" and drew a thick box round the heading.
+   Every control keeps its ring. */
+h1[tabindex="-1"]:focus,
+h2[tabindex="-1"]:focus,
+h3[tabindex="-1"]:focus,
+main[tabindex="-1"]:focus {
+  outline: none;
+}
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -409,15 +419,38 @@ input::placeholder {
   font-size: 0.85rem;
   letter-spacing: 0;
 }
+/* The navigation scrolls sideways when the header has no room for it, and fades the end that has
+   more links (App.tsx sets data-more), so no word is cut off without a sign that it scrolls. */
+.nav {
+  min-width: 0;
+}
 .nav ul {
   display: flex;
   gap: 0.25rem;
   list-style: none;
   margin: 0;
   padding: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nav ul::-webkit-scrollbar {
+  display: none;
+}
+.nav li {
+  flex: none;
+}
+.nav[data-more="right"] ul {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.nav[data-more="left"] ul {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+}
+.nav[data-more="both"] ul {
+  mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
 }
 .nav a {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   min-height: var(--target);
   padding: 0 0.75rem;
@@ -437,6 +470,7 @@ input::placeholder {
 }
 .header-tools {
   margin-left: auto;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -453,6 +487,20 @@ input::placeholder {
 }
 .health summary .chip {
   min-height: 30px;
+  white-space: nowrap;
+}
+/* The chip's full label on a wide header, a word or two below 960 px (Health.tsx `short`); the
+   summary's aria-label always says the whole state. */
+.health .chip-label-short {
+  display: none;
+}
+@media (max-width: 960px) {
+  .health .chip-label {
+    display: none;
+  }
+  .health .chip-label-short {
+    display: inline;
+  }
 }
 .health-panel {
   position: absolute;
@@ -496,6 +544,12 @@ input::placeholder {
 }
 .health-item p {
   margin: 0.25rem 0 0;
+}
+.health-foot {
+  margin: 0.7rem 0 0;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.9rem;
 }
 .theme-switch {
   display: inline-flex;
@@ -1504,13 +1558,6 @@ textarea {
   padding: 0 0.9rem;
   font-size: 0.9rem;
 }
-/* Beats the phone rule that hides the header switch's words. */
-.theme-switch.theme-switch-large .label-text {
-  position: static;
-  width: auto;
-  height: auto;
-  clip-path: none;
-}
 .token-row {
   display: flex;
   gap: 0.5rem;
@@ -2228,17 +2275,8 @@ details.disclosure[open] > summary {
   }
   .nav {
     order: 3;
-    width: 100%;
-    margin: 0 calc(-1 * var(--gutter));
-    padding: 0 var(--gutter) 0.3rem;
-    overflow-x: auto;
-  }
-  .theme-switch .label-text {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    flex: 1 0 100%;
+    padding-bottom: 0.3rem;
   }
   .page {
     padding-top: 1rem;
@@ -2281,8 +2319,8 @@ details.disclosure[open] > summary {
 }
 
 @media (max-width: 760px) {
-  /* The chip sits left of the theme switch, so a panel anchored to its right edge ran off the left
-     edge of a phone. Anchor it to the sticky header instead: right-aligned under it, never wider
+  /* A panel anchored to the chip's right edge ran off the left edge of a phone. Anchor it to the
+     sticky header instead: right-aligned under it, never wider
      than the screen, and scrollable when it is taller. */
   .health {
     position: static;
@@ -2339,22 +2377,15 @@ details.disclosure[open] > summary {
 }
 
 @media (max-width: 440px) {
-  .health .chip-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .health summary .chip {
-    min-width: var(--target);
-    justify-content: center;
-  }
-  .health summary .chip .shape {
-    font-size: 1rem;
-  }
   .header-tools {
-    gap: 0.4rem;
+    gap: 0.25rem;
+  }
+  /* Five links fit a 360 px screen side by side; narrower ones scroll with the fade. */
+  .nav ul {
+    gap: 0;
+  }
+  .nav a {
+    padding: 0 0.5rem;
   }
 }
 
@@ -2368,9 +2399,17 @@ details.disclosure[open] > summary {
    at least 44 px each way (06 §5.4): the v1.0 Android audit measured the theme switch at 31 x 37 dp
    and the health chip at 36 dp (AND-12). --target is 44px here; 06 §5.4 says why 44 and not 48. */
 @media (max-width: 760px), (pointer: coarse) {
-  a.brand,
-  .health summary .chip {
+  a.brand {
     min-height: var(--target);
+  }
+  /* The health chip is the phone's way to the connection details: a full 48 dp target (AND-12),
+     around a chip of the usual size. */
+  .health summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    min-width: 48px;
   }
   .btn-small,
   .badge {

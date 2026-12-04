@@ -18,6 +18,7 @@ import {
   findTopic,
 } from "../help/topics";
 import { useNarrowScreen } from "../tokens";
+import { useDocumentTitle } from "../title";
 import "./Help.css";
 
 const SEARCH_ID = "help-search";
@@ -303,6 +304,7 @@ export function Help() {
   const results = searchTopics(query);
   const topic = findTopic(id);
   const searching = terms.length > 0;
+  useDocumentTitle(topic === undefined ? "Help" : `${topic.title} · Help`);
 
   const setQuery = (q: string) => {
     setParams(

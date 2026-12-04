@@ -18,6 +18,7 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import type { Card, Receipt, RunStatus, Verdict } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
 import { canSaveFiles, canShare, copyText, saveFile, shareText } from "../share";
+import { useDocumentTitle } from "../title";
 import { OUTCOME_TEXT, type SheetOutcome, markdownQuery, sheetOutcome } from "./IncidentCard";
 import { iso } from "./timelineModel";
 import { Headline } from "./Verdict";
@@ -558,6 +559,7 @@ export function ReportPage() {
   const error = shownError(status) ?? shownError(verdict) ?? shownError(card);
   const v = verdict.data;
   const c = card.data;
+  useDocumentTitle(`Report ${runId.slice(0, 8)}${v === undefined ? "" : ` · ${v.status}`}`);
   return (
     <article className="report" aria-labelledby="report-heading">
       <div className="report-actions">

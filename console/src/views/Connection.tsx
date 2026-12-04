@@ -48,6 +48,7 @@ import {
 } from "../connection";
 import { cancelScan, requestCameraPermission, scanQr } from "../scanner";
 import { vaultActive } from "../vault";
+import { useDocumentTitle } from "../title";
 import { healthNote } from "./Health";
 import { PhoneAlerts } from "./PhoneAlerts";
 import { type ScanSession, startScanSession } from "./scanSession";
@@ -264,6 +265,7 @@ function cameFrom(state: unknown): string | null {
 }
 
 export function Connection() {
+  useDocumentTitle("Connection");
   const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();

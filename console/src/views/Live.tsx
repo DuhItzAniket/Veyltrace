@@ -15,6 +15,7 @@ import type { Health, LiveSeries, LiveStatus, RunStatus } from "../../../contrac
 import { ApiError, type SseMessage, api, streamLiveEvents } from "../api";
 import { STEPS } from "../steps";
 import { useReducedMotion, useTokens } from "../tokens";
+import { useDocumentTitle } from "../title";
 import { RunEntry } from "./CaseList";
 import { type LiveSignal, SIGNAL_LABEL, formatValue, linesFor, liveOption } from "./liveOption";
 import { iso } from "./timelineModel";
@@ -842,6 +843,7 @@ function LiveOff() {
 // ---------- page ----------
 
 export function Live() {
+  useDocumentTitle("Live");
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
   const enabled = health.data?.live.enabled === true;
   const status = useQuery({

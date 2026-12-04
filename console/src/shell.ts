@@ -5,8 +5,12 @@
 // - the console asks for a shell action by navigating to `http://shell-action.invalid/<name>`, which
 //   the main window's navigation handler runs and cancels (`.invalid` never resolves, RFC 2606), as
 //   the shell's own pages do (src-tauri/src/desktop/pages.rs).
+// The Updates window takes the console's theme (`?theme=light|dark`, the theme on screen now), so it
+// does not open white over a dark console (audit "Visual appeal" 7; pages.rs `console_request_of`).
 // In a browser and in the phone apps there is no such shell: `shellInfo()` is null and
 // `shellAction()` does nothing and says so.
+
+import { resolvedTheme } from "./theme";
 
 /** What the desktop shell says about itself. */
 export interface ShellInfo {
@@ -41,6 +45,9 @@ export type ShellAction =
   | "restart-engine";
 
 export const SHELL_ACTION_HOST = "shell-action.invalid";
+
+/** Actions whose shell window follows the console's theme (pages.rs accepts `theme` on these). */
+const THEMED: ReadonlySet<ShellAction> = new Set<ShellAction>(["updates"]);
 
 function str(raw: object, key: string): string | null {
   const value: unknown = Reflect.get(raw, key);
@@ -84,6 +91,7 @@ export const navigation = {
  */
 export function shellAction(action: ShellAction): boolean {
   if (shellInfo() === null) return false;
-  navigation.go(`http://${SHELL_ACTION_HOST}/${action}`);
+  const query = THEMED.has(action) ? `?theme=${resolvedTheme()}` : "";
+  navigation.go(`http://${SHELL_ACTION_HOST}/${action}${query}`);
   return true;
 }

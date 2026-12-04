@@ -72,13 +72,25 @@ afterEach(() => {
 });
 
 describe("Settings in a browser", () => {
-  it("has appearance, alerts, devices, the guide, privacy and about, but no updates", async () => {
+  it("has connection, appearance, alerts, devices, the guide, privacy and about, but no updates", async () => {
     stubGateway({ "/devices": devices });
     renderAt("/settings");
     expect(await screen.findByRole("heading", { level: 2, name: "Settings" })).toBeTruthy();
     const main = within(screen.getByRole("main"));
     const headings = main.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Appearance", "Alerts", "Devices", "First-run guide", "Privacy", "About"]);
+    expect(headings).toEqual([
+      "Connection",
+      "Appearance",
+      "Alerts",
+      "Devices",
+      "First-run guide",
+      "Privacy",
+      "About",
+    ]);
+    // The header no longer links the Connection screen: Settings does.
+    expect(card("Connection").getByRole("link", { name: "Change the connection" }).getAttribute("href")).toBe(
+      "/connection",
+    );
     expect(card("Appearance").getByRole("radio", { name: "Dark" })).toBeTruthy();
     expect(card("Alerts").getByRole("link", { name: "Live" }).getAttribute("href")).toBe("/live");
     const list = within(await screen.findByRole("list", { name: "Paired devices" }));
@@ -124,7 +136,8 @@ describe("Settings in the desktop app", () => {
     expect(updates.getByText("1.1.0")).toBeTruthy();
     expect(updates.getByText("Off: the app checks only when you ask")).toBeTruthy();
     fireEvent.click(updates.getByRole("button", { name: "Check for updates…" }));
-    expect(go).toHaveBeenLastCalledWith("http://shell-action.invalid/updates");
+    // The Updates window follows the theme on screen (no choice saved, no dark system setting here).
+    expect(go).toHaveBeenLastCalledWith("http://shell-action.invalid/updates?theme=light");
     const privacy = card("Privacy");
     expect(privacy.getByText(SHELL.logsDir)).toBeTruthy();
     fireEvent.click(privacy.getByRole("button", { name: "Open folder: Logs" }));

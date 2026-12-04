@@ -14,6 +14,7 @@ import { useSearchParams } from "react-router";
 import type { DeviceInfo, PairingCode } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
 import { formatFingerprint } from "../connection";
+import { useDocumentTitle } from "../title";
 import {
   ADMIN_ONLY,
   DeviceButtons,
@@ -310,6 +311,7 @@ function PairingPanel({
 }
 
 export function Devices() {
+  useDocumentTitle("Devices");
   const [polling, setPolling] = useState(false);
   const devices = useQuery({
     queryKey: ["devices"],

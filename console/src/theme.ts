@@ -47,3 +47,12 @@ export function applyTheme(choice: ThemeChoice, persist = true): void {
     // Storage blocked: the choice holds for this page load only.
   }
 }
+
+/** The theme on screen now: the choice, or for "system" what the operating system asks for. */
+export function resolvedTheme(): "light" | "dark" {
+  const choice = current ?? loadTheme();
+  if (choice !== "system") return choice;
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}

@@ -52,6 +52,8 @@ export interface ChipState {
   shape: string;
   /** The chip's text. */
   label: string;
+  /** A word or two for a narrow header (a phone), where the full label does not fit. */
+  short: string;
   /** The state in a few words, for the chip's accessible name. */
   word: string;
 }
@@ -66,28 +68,45 @@ export function healthChip(
   unset: boolean,
   aiChecking = false,
 ): ChipState {
-  if (unset) return { tone: "neutral", shape: "○", label: "No gateway set", word: "not set up" };
+  if (unset)
+    return { tone: "neutral", shape: "○", short: "Not set up", label: "No gateway set", word: "not set up" };
   if (error !== null) {
     return isUnreachable(error)
-      ? { tone: "bad", shape: "✖", label: "Gateway unreachable", word: "unreachable" }
-      : { tone: "bad", shape: "✖", label: "Gateway error", word: "error" };
+      ? { tone: "bad", shape: "✖", short: "Unreachable", label: "Gateway unreachable", word: "unreachable" }
+      : { tone: "bad", shape: "✖", short: "Error", label: "Gateway error", word: "error" };
   }
-  if (h === undefined) return { tone: "neutral", shape: "○", label: "Checking gateway…", word: "checking" };
+  if (h === undefined)
+    return { tone: "neutral", shape: "○", short: "Checking…", label: "Checking gateway…", word: "checking" };
   // `aiChecking`: the gateway's first model check may still be running; its answer decides the chip.
   if (aiChecking && h.ai.reachable === null && h.status === "ok") {
-    return { tone: "neutral", shape: "○", label: "Checking AI model…", word: "ok, checking the AI model" };
+    return {
+      tone: "neutral",
+      shape: "○",
+      short: "Connected",
+      label: "Checking AI model…",
+      word: "ok, checking the AI model",
+    };
   }
   if (h.ai.reachable === false) {
-    if (aiNeeded(h)) return { tone: "warn", shape: "▲", label: "AI model offline", word: "AI model offline" };
+    if (aiNeeded(h))
+      return {
+        tone: "warn",
+        shape: "▲",
+        short: "AI offline",
+        label: "AI model offline",
+        word: "AI model offline",
+      };
     return {
       tone: "neutral",
       shape: "○",
       label: "AI model offline (optional)",
+      short: "Connected",
       word: "ok, AI model offline (optional)",
     };
   }
-  if (h.status === "ok") return { tone: "ok", shape: "●", label: "Gateway ok", word: "ok" };
-  return { tone: "warn", shape: "▲", label: "Gateway degraded", word: "degraded" };
+  if (h.status === "ok")
+    return { tone: "ok", shape: "●", short: "Connected", label: "Gateway ok", word: "ok" };
+  return { tone: "warn", shape: "▲", short: "Degraded", label: "Gateway degraded", word: "degraded" };
 }
 
 /**
@@ -346,6 +365,9 @@ export function HealthChip() {
       <summary aria-label={`Gateway health: ${chip.word}`}>
         <Chip tone={chip.tone} shape={chip.shape}>
           <span className="chip-label">{chip.label}</span>
+          <span className="chip-label-short" aria-hidden="true">
+            {chip.short}
+          </span>
         </Chip>
       </summary>
       <div className="health-panel">
@@ -364,6 +386,10 @@ export function HealthChip() {
             </li>
           ))}
         </ul>
+        {/* The header has no Connection link: this panel and Settings lead there. */}
+        <p className="health-foot">
+          <Link to="/connection">Open Connection</Link>
+        </p>
       </div>
     </details>
   );

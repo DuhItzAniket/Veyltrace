@@ -14,6 +14,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { SearchCase, SearchRun } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
+import { useDocumentTitle } from "../title";
 import { PAGE as CASES_PAGE } from "./CaseList";
 import { AiModeChip, Chip, Failure, RunStateChip, Skeleton, StatusChip, shownError } from "./ui";
 
@@ -203,6 +204,7 @@ function onResultsKey(e: KeyboardEvent<HTMLElement>, input: HTMLInputElement | n
 }
 
 export function Search() {
+  useDocumentTitle("Search");
   const [params, setParams] = useSearchParams();
   const query = params.get("q") ?? "";
   const [asked, askNow] = useSettled(query, DEBOUNCE_MS);

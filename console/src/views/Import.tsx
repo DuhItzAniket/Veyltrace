@@ -20,6 +20,7 @@ import type {
   ImportResult,
 } from "../../../contracts/generated/ts/api";
 import { ApiError, api, pageHasNoGateway } from "../api";
+import { useDocumentTitle } from "../title";
 import { Failure, Skeleton, shownError } from "./ui";
 
 /** The dataset imported cases join (the engine's snapshot dataset, veyltrace_gateway.imports). */
@@ -465,6 +466,7 @@ function EarlierImports({ items }: { items: ImportRecord[] }) {
 }
 
 export function Import() {
+  useDocumentTitle("Import telemetry");
   const imports = useQuery({ queryKey: ["imports"], queryFn: () => api.imports() });
   const phone = pageHasNoGateway();
   const listError = shownError(imports);

@@ -242,8 +242,8 @@ describe("history on a page: choices replace, sheets push", () => {
 
   it("never touches the history for a theme change", async () => {
     stubGateway();
-    const h = renderHistory(["/"]);
-    await screen.findByText("067c1ba0c360");
+    const h = renderHistory(["/settings"]);
+    await screen.findByRole("heading", { level: 2, name: "Settings" });
     const steps = h.log.length;
     fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
     fireEvent.click(screen.getByRole("radio", { name: "Light" }));
@@ -431,9 +431,8 @@ describe("the last page and dataset across restarts", () => {
     stubGateway();
     renderHistory([`/runs/${CONFIRMED}`]);
     expect(await screen.findByRole("heading", { level: 2, name: `Run ${CONFIRMED}` })).toBeTruthy();
-    fireEvent.click(
-      within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Connection" }),
-    );
+    // The header has no Connection link: the health panel's link leads there from any page.
+    fireEvent.click(screen.getByRole("link", { name: "Open Connection" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
     expect(loadRoute(resolvedOrigin())).toBe(`/runs/${CONFIRMED}`);
   });

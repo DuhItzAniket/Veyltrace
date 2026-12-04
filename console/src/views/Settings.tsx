@@ -1,5 +1,6 @@
 // Settings (#685 Phase 3; audits W-04, W-18, AND-12, AND-19): one page for what this device can
-// change and what it keeps. Appearance (the theme; the header switch may go, this one stays), alerts
+// change and what it keeps. Connection (the server this device uses; the header no longer links
+// the Connection screen, so this section and the health panel do), appearance (the theme; the header switch may go, this one stays), alerts
 // (the phone app's watcher; elsewhere where alerts show), the paired devices with Rename and Revoke
 // (shared with the Devices page), the first-run guide again, updates (desktop app only: what the
 // shell says through `window.__VEYLTRACE_SHELL__`, and its Updates window through a shell action),
@@ -19,6 +20,7 @@ import {
   switchConnection,
 } from "../api";
 import { clearOnboarded } from "../prefs";
+import { useDocumentTitle } from "../title";
 import { type ShellAction, type ShellInfo, shellAction, shellInfo } from "../shell";
 import { ADMIN_ONLY, DeviceButtons, When, isAdminRequired, useDeviceActions } from "./deviceActions";
 import { PhoneAlerts } from "./PhoneAlerts";
@@ -40,6 +42,29 @@ const LINKS: readonly { href: string; text: string }[] = [
 function noServerYet(): boolean {
   if (phoneLink() !== null) return connection().origin === "";
   return gatewayOrigin() === "" && pageHasNoGateway();
+}
+
+function ConnectionSection({ shell }: { shell: ShellInfo | null }) {
+  const unset = noServerYet();
+  const server = resolvedOrigin();
+  return (
+    <section className="card" aria-labelledby="settings-connection">
+      <h3 id="settings-connection">Connection</h3>
+      {unset ? (
+        <p>This device is not connected to a Veyltrace server yet.</p>
+      ) : (
+        <p>
+          {shell !== null ? "This app uses the Veyltrace engine " : "This device uses the Veyltrace server "}
+          {server === "" ? "that serves this page" : <code>{server}</code>}.
+        </p>
+      )}
+      <p>
+        <Link to="/connection">
+          {unset ? "Connect to a server" : shell !== null ? "Engine and connection" : "Change the connection"}
+        </Link>
+      </p>
+    </section>
+  );
 }
 
 function AppearanceSection() {
@@ -352,6 +377,7 @@ function AboutSection({ shell }: { shell: ShellInfo | null }) {
 }
 
 export function Settings() {
+  useDocumentTitle("Settings");
   const shell = shellInfo();
   return (
     <section aria-labelledby="settings-heading">
@@ -359,11 +385,12 @@ export function Settings() {
         <div>
           <h2 id="settings-heading">Settings</h2>
           <p className="muted">
-            How this device looks, the devices paired with this server, and what is kept where.
+            The server this device uses, how it looks, the paired devices, and what is kept where.
           </p>
         </div>
       </div>
       <div className="settings-grid">
+        <ConnectionSection shell={shell} />
         <AppearanceSection />
         <AlertsSection />
         <DevicesSection />
