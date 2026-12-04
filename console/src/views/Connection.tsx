@@ -786,7 +786,7 @@ export function Connection() {
               />
               <small id="origin-help">
                 {invalid
-                  ? "Enter an http:// or https:// URL, for example https://laptop.tailnet.ts.net:8443."
+                  ? "Enter an http:// or https:// URL, for example https://my-pc.tailnet.ts.net:8443."
                   : plainRefused
                     ? PLAIN_HTTP
                     : target !== ""

@@ -130,12 +130,12 @@ describe("guide on a computer", () => {
     expect(screen.getByText("Step 1 of 4")).toBeTruthy();
     const choices = within(screen.getByRole("group", { name: "How will you use Veyltrace?" }));
     expect(choices.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual([
-      "laptop",
+      "pc",
       "phone",
       "docker",
     ]);
-    expect(choices.getByRole("radio", { name: /Laptop only/ })).toHaveProperty("checked", true);
-    fireEvent.click(choices.getByRole("radio", { name: /Laptop plus phone/ }));
+    expect(choices.getByRole("radio", { name: /PC only/ })).toHaveProperty("checked", true);
+    fireEvent.click(choices.getByRole("radio", { name: /PC plus phone/ }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
     const check = await stepHeading("Check the engine");

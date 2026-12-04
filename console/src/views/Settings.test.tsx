@@ -40,7 +40,7 @@ function device(overrides: Partial<DeviceInfo>): DeviceInfo {
 const devices: DeviceList = {
   items: [
     device({}),
-    device({ device_id: "1a2b3c4d5e6f7081", name: "Work laptop", scope: "admin", current: true }),
+    device({ device_id: "1a2b3c4d5e6f7081", name: "Work PC", scope: "admin", current: true }),
     device({ device_id: "2a3b4c5d6e7f8091", name: "Token paired before v1.1", legacy: true }),
   ],
   pairing_url: LAN,
@@ -231,8 +231,8 @@ describe("renaming a device", () => {
     fireEvent.change(field, { target: { value: "   " } });
     expect(save).toHaveProperty("disabled", true);
     expect(dialog.getByText("Type a name with at least one letter or digit.")).toBeTruthy();
-    fireEvent.change(field, { target: { value: "Work  laptop" } });
-    expect(dialog.getByText(/Another device is already called Work laptop/)).toBeTruthy();
+    fireEvent.change(field, { target: { value: "Work  PC" } });
+    expect(dialog.getByText(/Another device is already called Work PC/)).toBeTruthy();
     fireEvent.change(field, { target: { value: " Kitchen   tablet " } });
     fireEvent.click(save);
     await waitFor(() => {

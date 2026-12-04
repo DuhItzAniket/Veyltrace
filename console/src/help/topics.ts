@@ -136,13 +136,13 @@ export const TOPICS: readonly HelpTopic[] = [
         blocks: [
           dl(
             [
-              "Laptop only (the default)",
+              "PC only (the default)",
               [
                 "You use Veyltrace on one computer. The desktop app runs the engine and shows this console. Nothing on the network can reach it, and no token is needed on this computer.",
               ],
             ],
             [
-              "Laptop plus phone",
+              "PC plus phone",
               [
                 "Your computer runs the engine, and your phone app connects to it over HTTPS to follow runs and get alerts, at home or through Tailscale. In the desktop app, turn on ",
                 b("Engine > Listen on the local network"),

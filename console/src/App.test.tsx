@@ -98,11 +98,11 @@ describe("theme", () => {
 describe("connection", () => {
   it("normalises a typed gateway URL to its origin and refuses other schemes", () => {
     expect(normaliseOrigin("")).toBe("");
-    expect(normaliseOrigin(" https://laptop.example.ts.net:8443/console/ ")).toBe(
-      "https://laptop.example.ts.net:8443",
+    expect(normaliseOrigin(" https://my-pc.example.ts.net:8443/console/ ")).toBe(
+      "https://my-pc.example.ts.net:8443",
     );
     expect(normaliseOrigin("ftp://x")).toBeNull();
-    expect(normaliseOrigin("laptop:8000")).toBeNull();
+    expect(normaliseOrigin("my-pc:8000")).toBeNull();
   });
 
   it("sends the saved token as a bearer header to the saved origin, never in the URL", async () => {
@@ -243,7 +243,7 @@ describe("connection", () => {
   it("disables saving an origin that is not an http(s) URL", async () => {
     stubGateway();
     renderAt("/connection");
-    fireEvent.change(await screen.findByLabelText("Gateway URL"), { target: { value: "laptop:8000" } });
+    fireEvent.change(await screen.findByLabelText("Gateway URL"), { target: { value: "my-pc:8000" } });
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save and open cases" }).disabled).toBe(
       true,
     );

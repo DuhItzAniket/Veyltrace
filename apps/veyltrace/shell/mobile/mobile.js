@@ -14,7 +14,7 @@ import {
   writeConnection,
 } from "./connect-lib.js";
 
-/** Per-request timeout (a priori: a LAN answer takes milliseconds, a sleeping laptop never answers). */
+/** Per-request timeout (a priori: a LAN answer takes milliseconds, a sleeping PC never answers). */
 const REQUEST_TIMEOUT_MS = 8000;
 
 const $ = (id) => document.getElementById(id);

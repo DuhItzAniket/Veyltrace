@@ -1,6 +1,6 @@
 // First-run guide (#685 Phase 3, decision 3; audit W-03): a few steps that say what Veyltrace needs and
-// end on a real analysis. On a computer (the desktop app or a browser): choose a setup (this laptop,
-// the laptop plus a phone, or a server with Docker), check the engine (AI is optional and never a
+// end on a real analysis. On a computer (the desktop app or a browser): choose a setup (this PC alone,
+// the PC plus a phone, or a server with Docker), check the engine (AI is optional and never a
 // failure), the setup's own step (pair a phone, or the Docker commands), and a sample incident run with
 // AI off. In the phone app: what the app does, pair (the Connection screen's scan), alerts, done.
 //
@@ -42,17 +42,17 @@ export function FirstRunGate() {
   return null;
 }
 
-type Setup = "laptop" | "phone" | "docker";
+type Setup = "pc" | "phone" | "docker";
 
 const SETUPS: readonly { id: Setup; title: string; line: string }[] = [
   {
-    id: "laptop",
-    title: "Laptop only",
+    id: "pc",
+    title: "PC only",
     line: "Analyse incidents on this computer. Nothing else to set up.",
   },
   {
     id: "phone",
-    title: "Laptop plus phone",
+    title: "PC plus phone",
     line: "Also read verdicts and get alerts on your phone, paired with this computer over your Wi-Fi.",
   },
   {
@@ -69,7 +69,9 @@ const SAMPLE_DATASET = "synth"; // the bundled synthetic incidents (docs/04)
 const SAMPLE_PAGE = 50; // as the case list asks, so both share one cached page
 
 function setupOf(raw: string | null): Setup {
-  return SETUPS.find((s) => s.id === raw)?.id ?? "laptop";
+  // "laptop" was this setup's id before the copy said "PC"; an old bookmarked link still opens it.
+  const id = raw === "laptop" ? "pc" : raw;
+  return SETUPS.find((s) => s.id === id)?.id ?? "pc";
 }
 
 function stepOf(raw: string | null, count: number): number {
@@ -235,7 +237,7 @@ const DOCKER_PAIR =
   "docker exec -it veyltrace python -m veyltrace_gateway pair --host 0.0.0.0 --port 8443 --url https://<server address>:8443";
 
 function SetupStep({ setup }: { setup: Setup }) {
-  if (setup === "laptop") {
+  if (setup === "pc") {
     return (
       <div className="welcome-body">
         <div className="notice notice-ok">
