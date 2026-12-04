@@ -240,6 +240,33 @@ describe("history on a page: choices replace, sheets push", () => {
     window.location.hash = "";
   });
 
+  it("leaves the report off the history when Back to the run goes back to the run", async () => {
+    // Before: the link pushed the run again, so the phone's Back from the run reopened the report.
+    stubGateway();
+    const h = renderHistory(["/", `/runs/${CONFIRMED}`]);
+    const group = within(await screen.findByRole("group", { name: "Export report" }));
+    fireEvent.click(group.getByRole("link", { name: "Open the report to save as PDF" }));
+    fireEvent.click(await screen.findByRole("link", { name: "← Back to the run" }));
+    expect(await screen.findByRole("heading", { level: 2, name: `Run ${CONFIRMED}` })).toBeTruthy();
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "POP", path: `/runs/${CONFIRMED}` });
+    });
+    h.back();
+    expect(h.last()).toEqual({ action: "POP", path: "/" });
+  });
+
+  it("puts the run in the report's place when the report was opened directly", async () => {
+    stubGateway();
+    const h = renderHistory(["/", `/runs/${CONFIRMED}/report`]);
+    fireEvent.click(await screen.findByRole("link", { name: "← Back to the run" }));
+    expect(await screen.findByRole("heading", { level: 2, name: `Run ${CONFIRMED}` })).toBeTruthy();
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "REPLACE", path: `/runs/${CONFIRMED}` });
+    });
+    h.back();
+    expect(h.last()).toEqual({ action: "POP", path: "/" });
+  });
+
   it("never touches the history for a theme change", async () => {
     stubGateway();
     const h = renderHistory(["/settings"]);

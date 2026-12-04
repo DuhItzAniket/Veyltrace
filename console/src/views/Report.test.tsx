@@ -171,6 +171,21 @@ describe("printable report", () => {
     expect(report.queryByRole("button", { name: "Save as PDF" })).toBeNull();
   });
 
+  it("has its own <h1> and keeps the offline banner in view above the report", async () => {
+    // Before: the hidden app header took the page's only <h1> and the offline banner with it.
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    renderAt(`/runs/${CONFIRMED}/report`);
+    expect(screen.getByRole("heading", { level: 1, name: "Veyltrace report" })).toBeTruthy();
+    expect(screen.queryByRole("banner")).toBeNull();
+    await waitFor(() => {
+      expect(document.querySelector(".offline-text")?.textContent).toBe(
+        "Can't reach your Veyltrace server. Retrying…",
+      );
+    });
+    const banner = present(document.querySelector(".offline"), "the offline banner");
+    expect(banner.closest("[hidden]")).toBeNull();
+  });
+
   it("brings the header back on the run page", async () => {
     stubGateway();
     renderAt(`/runs/${CONFIRMED}/report`);

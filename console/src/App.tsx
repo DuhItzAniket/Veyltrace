@@ -229,7 +229,8 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
   const desktopApp = inApp() && phoneLink() === null;
   const navList = useRef<HTMLUListElement>(null);
   const more = useScrollMore(navList);
-  // The printable report (Report.tsx) is a page of its own: the app header is hidden above it.
+  // The printable report (Report.tsx) is a page of its own: the app header is hidden above it, and
+  // the report has its own <h1>. The offline banner still shows there, above the report (not printed).
   const report = matchPath("/runs/:runId/report", pathname) !== null;
   const header = useRef<HTMLElement>(null);
   useHeaderHeight(header);
@@ -298,8 +299,9 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
             <HealthChip />
           </div>
         </div>
-        <OfflineBanner />
+        {!report && <OfflineBanner />}
       </header>
+      {report && <OfflineBanner />}
       <main id="main" className="page" tabIndex={-1}>
         <Routes>
           <Route path="/" element={<CaseList />} />

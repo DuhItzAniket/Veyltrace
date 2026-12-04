@@ -50,6 +50,7 @@ p.report-actions {
 }
 .report-kicker {
   margin: 0;
+  line-height: 1.5;
   font-size: 0.8rem;
   font-weight: 650;
   letter-spacing: 0.06em;

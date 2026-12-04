@@ -4,16 +4,17 @@
 //   `report-<run>.md` where files can be saved (a browser, the desktop app); in the phone apps
 //   shared through the system share sheet or copied, with the text in a sheet (`?report=md`), as
 //   card.md is (IncidentCard.tsx, share.ts).
-// - PDF: a print-friendly page, `/runs/:runId/report` (shown without the app header, App.tsx), whose
-//   "Save as PDF" button opens the print dialog (WebView2's and every browser's offer "Save as
-//   PDF"). The phone apps have no print dialog, so they offer the Markdown only.
+// - PDF: a print-friendly page, `/runs/:runId/report` (shown without the app header, App.tsx, so it
+//   has its own <h1>), whose "Save as PDF" button opens the print dialog (WebView2's and every
+//   browser's offer "Save as PDF"). The phone apps have no print dialog, so they offer the Markdown
+//   only. Its "Back to the run" never leaves the report in the history.
 // Every value is an artifact value (verdict.json, card.json, receipt.json, run_manifest.json,
 // graph); the console counts and lays out, and decides nothing (console AGENTS.md "Never").
 import "./Report.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import type { Card, Receipt, RunStatus, Verdict } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
@@ -34,6 +35,8 @@ import {
   useCloseSheet,
 } from "./ui";
 
+/** Link state of the run page's PDF link: the report's Back returns to that history entry. */
+const FROM_RUN = { fromRun: true } as const;
 const MARKDOWN = "text/markdown";
 const finished = { staleTime: Infinity } as const; // a finished run's artifacts never change (06 §5.1)
 
@@ -164,6 +167,7 @@ export function ReportExport({ status }: { status: RunStatus }) {
         {canPrint() && (
           <Link
             to={`/runs/${runId}/report`}
+            state={FROM_RUN}
             className="btn btn-small"
             aria-label="Open the report to save as PDF"
           >
@@ -538,9 +542,16 @@ function ReceiptPart({ runId }: { runId: string }) {
   );
 }
 
+/** True when the report was opened from its run page, so that page is the history entry before it. */
+function cameFromRun(state: unknown): boolean {
+  return typeof state === "object" && state !== null && "fromRun" in state && state.fromRun === true;
+}
+
 /** `/runs/:runId/report`: the run as one printable page, with "Save as PDF" where there is a print dialog. */
 export function ReportPage() {
   const { runId = "" } = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const status = useQuery({ queryKey: ["run", runId], queryFn: () => api.run(runId) });
   const s = status.data;
   const done = s?.state === "done";
@@ -563,7 +574,18 @@ export function ReportPage() {
   return (
     <article className="report" aria-labelledby="report-heading">
       <div className="report-actions">
-        <Link to={`/runs/${runId}`}>← Back to the run</Link>
+        <Link
+          to={`/runs/${runId}`}
+          onClick={(e) => {
+            // The report must not stay in the history behind the run: go back to the run's entry
+            // when the run page opened it, else put the run in the report's place.
+            e.preventDefault();
+            if (cameFromRun(location.state)) void navigate(-1);
+            else void navigate(`/runs/${runId}`, { replace: true });
+          }}
+        >
+          ← Back to the run
+        </Link>
         {canPrint() && (
           <button
             type="button"
@@ -584,7 +606,8 @@ export function ReportPage() {
         </p>
       )}
       <div className="report-head">
-        <p className="report-kicker">Veyltrace report</p>
+        {/* The page's only <h1>: the app header (with the brand heading) is hidden here. */}
+        <h1 className="report-kicker">Veyltrace report</h1>
         <h2 id="report-heading">
           Run <code>{runId}</code>
         </h2>
