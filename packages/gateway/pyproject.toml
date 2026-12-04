@@ -28,7 +28,9 @@ license = "Apache-2.0"
 # server object was renamed in 2.0); 2.3.0 is the release of 2026-10-02. veyltrace-faultloom: its
 # public `validate` and `read_domain`, so verify_hypothesis refuses a claim with FaultLoom's own
 # rules before any run (06 §4, engines/06 §3.5); the claim pass itself runs inside run_case.
-# Minimums otherwise; uv.lock pins.
+# cryptography: the self-signed certificate of a non-loopback listener and its SHA-256 fingerprint,
+# which phones pin (tls.py; 06 §3.6; ADR 20261204-ak-connections-and-security). Already in uv.lock
+# through mcp, so it adds no new package. Minimums otherwise; uv.lock pins.
 dependencies = [
     "veyltrace-core",
     "veyltrace-contracts",
@@ -44,6 +46,7 @@ dependencies = [
     "pyarrow>=17",
     "segno>=1.6",
     "mcp==2.3.0",
+    "cryptography>=44",
 ]
 
 [tool.uv.sources]
@@ -81,8 +84,10 @@ packages = ["src/veyltrace_gateway"]
 # mcp and anyio: the MCP server (veyltrace_gateway.mcp; 06 §4) and the worker thread its tools wait
 # in (anyio ships with the SDK and starlette). veyltrace_faultloom.validation: FaultLoom's public
 # validate and read_domain, which verify_hypothesis checks a caller's claims with (06 §4).
+# cryptography: the generated TLS certificate and its fingerprint (tls.py; 06 §3.6, #685).
 allow = [
     "anyio",
+    "cryptography",
     "fastapi",
     "google.protobuf",
     "mcp",

@@ -27,7 +27,7 @@ Automated RCA is now sold by every major cloud and observability vendor, but nob
 - **Honest output.** A conformal candidate set with a coverage target, plus `CONFIRMED`, `LIKELY`, `INCONCLUSIVE` or `NO_FAULT`. When evidence is missing, it says what telemetry would settle it.
 - **Change-aware.** Deploys, config and feature-flag changes are evidence, tested against planted decoy changes.
 - **Replayable.** Hashes of inputs, config, code, model file and recorded LLM outputs go into an in-toto receipt; `veyltrace replay` re-runs the verdict and checks the hash.
-- **Local.** Runs on a 16 GB laptop with CPU-only open-weight models; no telemetry leaves the machine by default.
+- **Local.** Runs on a 16 GB laptop with CPU-only open-weight models; no telemetry leaves the machine by default. The phone app sends none of its own; system components such as Android System WebView and Play services follow the phone's own settings.
 
 ## How it works
 

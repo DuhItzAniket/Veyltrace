@@ -48,34 +48,29 @@ is also the console's default.
 
 ### Phone pairing
 
-Engine > Pair a phone… shows this session's pairing again when there is one; it mints nothing
-and restarts nothing. Without one, or after New token…, it first opens a confirm page: a new
-token un-pairs every phone paired before and, while the engine listens on the network, restarts
-the engine, which stops a run in progress. Only Create token on that page runs
-`python -m veyltrace_gateway pair --json --host 0.0.0.0 --port P`. The gateway mints a new
-per-install token (it stores only the token's SHA-256), and the app draws the QR code from the
-command's payload: `{"token","url","veyltrace_pair"}`, never a URL with the token in its query.
-The engine reads its token when it starts, so a new token restarts an engine that is already
-listening on the network.
+Engine > Listen on the local network starts a second listener for phones (#685): HTTPS on
+`0.0.0.0:<LAN port>`, beside the plain-HTTP loopback listener this window keeps using. The engine
+runs `--allow-lan --lan-port <LAN port>`; the gateway generates a self-signed certificate once
+(under the data root, `gateway/tls/`), and every request on that listener needs a paired device's
+token. No token is minted to start it, and nothing about this window changes. The LAN port is
+chosen once and kept in `shell.json`, because paired phones saved it; if another program holds it,
+the error window says so.
 
-Engine > Listen on the local network needs a token, because a LAN bind without one refuses to
-start (exit 4). It reuses this session's pairing, or opens the same confirm page (Create token
-and listen on the network), and then restarts the engine with `--host 0.0.0.0 --allow-lan`. From then on,
-every API request needs the token. The app gives the token to its own console through the
-console's connection key in localStorage. The token stays in memory and is never logged. Plain
-HTTP on a LAN can be sniffed: off a trusted network, use `tailscale serve` or a reverse proxy
-with TLS (docs/06 §3.6).
+Engine > Pair a phone… opens the console's Devices page with a fresh one-time pairing code and its
+QR code (`/devices?pair=1`). The code is valid for 5 minutes and works once; the QR code carries
+the address, the code and the certificate's SHA-256 fingerprint, never a token. The phone app
+scans it in the app, claims the code and gets its own token. With the network listener off, the
+menu item first asks (a shell page, `shell/pair.html`), because turning it on restarts the engine.
+The Devices page lists every paired device with its last-seen time, and Revoke cuts one off at its
+next request. No token or code ever passes through the shell.
 
 On Windows, the first network bind makes Windows Firewall ask whether `python.exe` (in the
 install's `py\python\` folder) may accept connections. Allow it on private networks. If the
 prompt is dismissed or denied, the engine still starts but no phone gets an answer: allow
 `python.exe` under Windows Security > Firewall & network protection > Allow an app through
-firewall. The pairing window says the same.
+firewall. The pairing page says the same. The app never changes firewall rules itself.
 
-The phone app cannot scan the QR code itself yet (no camera permission, no barcode-scanner
-plugin; APP-06 phone scanning is not built). Scan it with the phone's camera app, copy the text,
-and paste it into the pairing field of the app's Connection screen, or type the address and
-token.
+Setups, Tailscale and the Docker server are in [docs/guide/connect-devices.md](../../docs/guide/connect-devices.md).
 
 ### AI
 
@@ -191,32 +186,76 @@ AppImage built from the release commit ([docs/10 §8](../../docs/10-sdlc-and-qua
 
 ## Phone app
 
-The Android and iOS apps have no engine. They show the console, which talks to a gateway on a
-computer over HTTP(S), exactly as it does in a browser. The webview's origin is
-`http://tauri.localhost` on Android and `tauri://localhost` on iOS, and both are in the gateway's
-`api.cors_origins` (`config/gateway.yaml`), so the console's requests, bearer token included, pass
-CORS.
+The Android and iOS apps have no engine. They show the bundled console, which reaches a gateway on
+a computer or a server through the app's own pinning forwarder (#685):
+
+- **Forwarder** (`src-tauri/src/link/`). On start the shell opens `127.0.0.1:<random port>` with a
+  random 32-byte key and tells the console both through an initialization script
+  (`window.__VEYLTRACE_LINK__`; no IPC command). The console sends every gateway request there,
+  naming the gateway and the pinned fingerprint in headers; the forwarder opens the TLS connection
+  and accepts only the certificate whose SHA-256 the pairing QR code carried (without a pin, a
+  publicly trusted certificate). The webview never speaks TLS to the gateway, which is why a
+  self-signed certificate can be pinned at all. Requests without the key are refused, plain
+  `http://` goes only to the phone's own loopback, and responses stream (the event streams work).
+- **QR scanning.** The camera permission is asked only when the person taps Scan QR code. On
+  Android the scanner is the app's own plugin, `veyltrace-scanner` (`ScannerPlugin.kt`): CameraX
+  frames decoded on the phone by zxing-cpp (Apache-2.0). The APK has no Google Play services, ML
+  Kit or Firebase code (lead decision, #685); it does have Google-maintained open-source
+  libraries (AndroidX, CameraX, Material Components). A scan that is cancelled before the camera
+  is ready never opens the camera (`ScanGate.kt`). On iOS it is
+  `tauri-plugin-barcode-scanner` (Apple's AVFoundation). These are the app's only IPC
+  permissions, one capabilities file per phone platform (`src-tauri/capabilities/android.json`,
+  `ios.json`); the desktop app grants none.
+- **Alerts** (`src-tauri/src/link/watch.rs`, `src-tauri/src/mobile.rs`). With Connection > Phone
+  alerts on, the app holds `GET /api/v1/live/events` open and posts a local notification
+  (`tauri-plugin-notification`) when the alert watcher fires and when a live diagnosis ends. No
+  push service. Android freezes apps that are off screen, so "Keep watching with the screen off"
+  starts a foreground service (`WatchService.kt`, type `specialUse`) with a permanent silent
+  notification; iOS has none, so alerts arrive only while the app is open. A revoked phone stops
+  watching and says so once; the shell then also stops the foreground service and saves the
+  setting as off without its token, so the next launch does not try again. On Android the alert
+  and verdict notifications are posted by `WatchPlugin.kt` on their own channel ("Alerts and
+  diagnoses") marked private, with a lock-screen public version that reads only "Veyltrace
+  alert": the full text names services and root causes. A phone whose lock screen is set to hide
+  sensitive content shows only that title; a phone set to show all notification content still
+  shows the full text on the lock screen. Each notification's id comes from its alert or run, so a
+  new alert never replaces an older unread one. The notification permission
+  is still asked through `tauri-plugin-notification`; iOS posts through that plugin.
 
 ### Connecting
 
-1. On the computer: the desktop app's Engine > Listen on the local network (it pairs first), or
-   `uv run python -m veyltrace_gateway pair` and then
-   `uv run python -m veyltrace_gateway --host 0.0.0.0 --allow-lan`.
-2. On the phone: open Veyltrace. With no saved connection, the console's API calls reach only
-   the app's own origin, which answers with the bundled `index.html`, so the console opens its
-   Connection screen with a "no gateway answers here yet" notice. Enter the engine address
-   (`http://<computer's LAN IP>:<port>`) and the token, or scan the pairing QR code with the
-   phone's camera app and paste its text into the pairing field, which fills in both. The app
-   has no scanner of its own.
+1. On the computer: Engine > Pair a phone… (desktop app), or start a checkout's gateway with
+   `--allow-lan --lan-port 8443` and run `uv run python -m veyltrace_gateway pair`.
+2. On the phone: open Veyltrace, Connection > Scan QR code, and point the camera at the code. The
+   app claims the code, saves the address, the pin and its own token, and opens the cases.
+3. Without a camera: type the address and the code; the app shows the certificate's fingerprint in
+   groups of four for you to compare with the computer's before it pairs.
 
-To try the app over USB without a LAN bind, forward the phone's loopback port to a loopback
-gateway with `adb reverse tcp:<port> tcp:<port>` and connect to `http://127.0.0.1:<port>`. With
-`api.auth_required: true` the loopback gateway still requires the token from `pair`. Remove the
-forward afterwards with `adb reverse --remove tcp:<port>`.
+**Device name.** A phone pairs under its model name by default, never the name the person gave
+the phone in Settings, which often holds their own name (lead decision, #685):
 
-The console stores the address and token under its connection key (`veyltrace.connection`) in the
-webview's localStorage, on that phone only. The token goes in an `Authorization` header, never in
-a URL.
+- Android: `Build.MANUFACTURER` and `Build.MODEL` (read by the shell from the
+  `ro.product.manufacturer` and `ro.product.model` properties, `src/mobile.rs`) made readable, with
+  the maker dropped when the model already names it: "motorola" and "moto g35 5G" give "Moto g35
+  5G", "samsung" and "SM-S911B" give "Samsung SM-S911B" (`link::device_model_name`). The shell
+  passes it to the console in `window.__VEYLTRACE_LINK__` (`device`).
+- iOS: "iPhone" or "iPad".
+- "Android phone" or "iPhone" only when the model is empty.
+
+The Connection screen shows the name in an editable field ("This device's name") before you scan
+or type the code, and the certificate step of the typed path shows it again. The computer's
+Devices list adds the first characters of the device id when two devices share a name ("Moto g35
+5G · b7e4"), so Revoke is never pressed on the wrong one. Renaming a device from the computer
+comes later.
+
+To try the app over USB without the network, forward the phone's loopback port to a loopback
+gateway with `adb reverse tcp:<port> tcp:<port>` and pair with `http://127.0.0.1:<port>` (the only
+plain-HTTP address the app accepts). Remove the forward afterwards with
+`adb reverse --remove tcp:<port>`.
+
+The console stores the address, pin and token under its connection key (`veyltrace.connection`)
+in the webview's storage, on that phone only; with alerts on, the shell keeps the same in the
+app's private `watch.json`. The token goes in an `Authorization` header, never in a URL.
 
 ### Which web content is bundled
 
@@ -242,29 +281,46 @@ source was used and every file.
 
 ### Network policy
 
-Android's network security config can scope cleartext only by domain name, not by IP range, so
-"cleartext only for 10/8, 172.16/12, 192.168/16 and 100.64/10" cannot be written there, and the
-paired address is known only at run time. The app therefore allows cleartext to any host
-(`res/xml/network_security_config.xml`, which records the rationale):
+The webview talks only to the app's own forwarder, so Android's network security config
+(`res/xml/network_security_config.xml`) allows cleartext to `127.0.0.1` and `localhost` only and
+forbids it everywhere else. The forwarder is Rust and does not use the Android trust store: a
+user-installed CA (an MDM, a corporate proxy, malware) cannot intercept a pinned connection.
+Backups are off (`allowBackup="false"`), so the token is not copied into a cloud backup.
 
-- the app contacts only the host the person typed or scanned;
-- a LAN bind requires the per-install bearer token (the gateway exits 4 without one), and every
-  API request carries it;
-- plain `http://` still sends the token unencrypted, and the console's Connection screen does not
-  warn about it (only the stand-in page of `--allow-fallback` test builds does), so use it only on
-  a network you trust.
+The UI runs in Android System WebView, which is part of the phone, not the APK. The manifest opts
+the app out of WebView usage and crash metrics (`android.webkit.WebView.MetricsOptOut`) and turns
+WebView Safe Browsing off (`android.webkit.WebView.EnableSafeBrowsing` false): the webview loads
+only the app's own files and the paired gateway through the forwarder, so Safe Browsing would
+protect nothing and would send URL hashes to Google. Both entries are in the built APKs (`aapt2`,
+5 Dec 2026); that WebView then sends nothing is *not verified* on the network. System components
+(WebView updates, Google Play services, Android itself) follow the phone's own settings, which
+the app does not control.
 
-`https://` works for any gateway with a publicly trusted certificate (`tailscale serve`, a reverse
-proxy). Release builds trust only the system CAs, because a user-installed CA (an MDM, a corporate
-proxy, malware) could otherwise intercept an https connection and read the token; a self-signed
-`api.tls_cert` therefore works only in debug builds (`debug-overrides` trusts user CAs). The only
-permission is `INTERNET`. Backups are off
-(`allowBackup="false"`), so the token is not copied into a cloud backup.
+Permissions of the APK. The app's own manifest declares the first four; the notification plugin and
+AndroidX add the rest when Gradle merges the manifests, so check the built APK
+(`aapt dump permissions`), not `AndroidManifest.xml`. The full table, with versions and how each
+was traced, is in [docs/security/threat-model.md §4.4.1](../../docs/security/threat-model.md).
+
+| Permission | Declared by | Granted | Why |
+|---|---|---|---|
+| `INTERNET` | the app's manifest | install time | the forwarder's HTTPS to the paired gateway; the webview reaches only the forwarder on `127.0.0.1` |
+| `FOREGROUND_SERVICE` | the app's manifest | install time | `WatchService`, only while "Keep watching with the screen off" is on |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | the app's manifest | install time | Android 14+ needs a type permission per foreground service; `WatchService` is `specialUse` |
+| `CAMERA` | the app's manifest (its scanner plugin) | runtime, asked when the person taps Scan QR code | the in-app QR scanner; refusing leaves typing the URL and code. The camera is declared optional, so phones without one can install |
+| `RECEIVE_BOOT_COMPLETED` | `tauri-plugin-notification` | install time | the plugin re-arms scheduled notifications after a reboot; **unused**: the app schedules none and does not start at boot |
+| `WAKE_LOCK` | `tauri-plugin-notification` | install time | the plugin's timed notifications; **unused** |
+| `POST_NOTIFICATIONS` | `tauri-plugin-notification` | runtime on Android 13+, asked when the person turns alerts on | the alert and verdict notifications and the foreground service's silent notification |
+| `dev.veyltrace.console.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | `androidx.core` (the app defines it, `protectionLevel="signature"`) | install time, only to apps signed with the app's key | keeps receivers registered at run time private below Android 13; AndroidX internals |
+
+There is no storage, location, contacts, network-state or phone-state permission. The two unused ones could be
+removed with `tools:node="remove"`; that is left for a later change with a check that the plugins
+still work without them.
 
 On iOS, `src-tauri/Info.ios.plist` (merged into the generated Info.plist) sets
 `NSLocalNetworkUsageDescription` (iOS 14+ asks before the first LAN request),
-`NSAllowsLocalNetworking`, and `NSAllowsArbitraryLoadsInWebContent` for an `http://` Tailscale
-address, which App Transport Security does not count as local. The rationale is the same as on Android.
+`NSAllowsLocalNetworking` (the webview's plain HTTP to the forwarder) and
+`NSCameraUsageDescription` (the scanner). The forwarder's own TLS is outside App Transport
+Security.
 
 ### Layout
 
@@ -293,10 +349,60 @@ Windows. The Tauri CLI symlinks the Rust library into `jniLibs/`, and Windows al
 in Developer Mode. Without it, the script copies the library and runs the same Gradle task.
 
 The Android project is committed (`src-tauri/gen/android/`, generated by `tauri android init`
-with Tauri CLI 2.12.6 and then edited). The edits are the manifest (INTERNET only, no backup,
-network security config), the network security config, the palette colours and theme,
-`MainActivity.kt` (insets), Java 17 and optional release signing in `app/build.gradle.kts`.
-Regenerating the project overwrites these edits, so compare with git afterwards.
+with Tauri CLI 2.12.6 and then edited). Regenerating it overwrites these hand edits, so compare
+with git afterwards and redo any that were lost:
+
+- `app/src/main/AndroidManifest.xml`: `INTERNET`, the foreground-service pair and `CAMERA`; the
+  camera features declared optional; `allowBackup="false"`; the network security config; the
+  `WatchService` declaration; `xmlns:tools` on `<manifest>`; inside `<application>` the WebView
+  meta-data `android.webkit.WebView.MetricsOptOut` = `true` and
+  `android.webkit.WebView.EnableSafeBrowsing` = `false`; and an `androidx.startup`
+  `InitializationProvider` entry (`tools:node="merge"`) whose
+  `androidx.emoji2.text.EmojiCompatInitializer` meta-data has `tools:node="remove"`, so AndroidX's
+  emoji font loader never starts (on Android 7 to 10 it asked Google Play services for a font at
+  every launch). Check with `aapt2 dump xmltree --file AndroidManifest.xml <apk>`: both WebView
+  entries present, no `emoji` line.
+- `app/src/main/res/xml/network_security_config.xml`: cleartext only to `127.0.0.1` and
+  `localhost`.
+- `app/src/main/res/values*/` (palette colours and theme) and `MainActivity.kt` (insets).
+- `app/src/main/java/dev/veyltrace/console/`: `WatchPlugin.kt` and `WatchService.kt` (alerts),
+  `ScannerPlugin.kt` (the QR scanner) and `ScanGate.kt` (which scan is current: a scan cancelled
+  or replaced before CameraX is ready never binds the camera, and its late frame never answers a
+  newer scan), all #685.
+- `app/src/androidTest/java/dev/veyltrace/console/`: `ScannerDecodeTest.kt` (the decoder) and
+  `ScanGateTest.kt` (the scanner's races, through `ScanGate`), run with `./gradlew connectedArm64DebugAndroidTest` from
+  `gen/android`, with a phone on adb.
+- `app/build.gradle.kts`: Java 17, optional release signing, the scanner's dependencies
+  (zxing-cpp 3.0.2, CameraX 1.5.2), the test runner and the test-only Java ZXing.
+
+`src-tauri/build.rs` gives the scanner plugin's four commands their permissions, and
+`src/mobile.rs` registers it; those live outside `gen/` and survive a regeneration.
+
+zxing-cpp is pinned at 3.0.2 (17 Feb 2026), a patch release of 3.0.0 with the same needs:
+`kotlin-stdlib` 2.2.21 and `camera-core` 1.5.2, which match the app's Kotlin Gradle plugin 2.2.10
+and CameraX 1.5.2. 3.1.0 and 3.1.1 need `kotlin-stdlib` 2.3.20, so the app's Kotlin would move to
+2.3. 3.2.0 and 3.2.1 (the newest, 3 Dec 2026) also need CameraX 1.6.2 (and `kotlin-stdlib`
+2.4.20). The ADR's dependency table has the details.
+
+#### Licences in the APK
+
+The release APK's libraries, from `app/build/outputs/sdk-dependencies/arm64Release/sdkDependencies.txt`
+and each library's Maven POM (checked 5 Dec 2026). [NOTICE](../../NOTICE) §4 has the full list.
+
+| Library | Version | Licence |
+|---|---|---|
+| zxing-cpp Android wrapper (`io.github.zxing-cpp:android`, native `libzxingcpp_android.so`) | 3.0.2 | Apache-2.0 |
+| CameraX (`androidx.camera`: core, camera2, lifecycle, view, video, featurecombinationquery) | 1.5.2 | Apache-2.0; `camera-core` also lists a BSD licence for libyuv |
+| AndroidX (appcompat, core, activity, lifecycle, webkit, emoji2, startup and others) | appcompat 1.7.1, webkit 1.14.0, emoji2 1.3.0 | Apache-2.0 |
+| Material Components (`com.google.android.material:material`) | 1.12.0 | Apache-2.0 |
+| Kotlin standard library, kotlinx.coroutines, kotlinx.serialization | 2.2.21, 1.9.0, 1.7.3 | Apache-2.0 |
+| Jackson (core, annotations, databind, datatype-json-org) | 2.15.3 | Apache-2.0 |
+| Guava listenablefuture, Error Prone, AutoValue, JetBrains and JSpecify annotations | 1.0, 2.15.0, 1.6.3, 23.0.0, 1.0.0 | Apache-2.0 |
+| Android code of Tauri, `tauri-plugin-notification`, `tauri-plugin-opener` | 2.12.7, 2.8.1, 2.7.3 | Apache-2.0 OR MIT |
+| Rust crates in `libveyltrace_app_lib.so` | `src-tauri/Cargo.lock` | not collected yet |
+
+The APK does not carry these licence texts yet, nor the Rust crates' notices: a known follow-up
+(ADR, Dependencies).
 
 #### Signing the Android release
 

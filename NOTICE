@@ -58,7 +58,43 @@ fails if a wheel ships no licence file.
 The Tauri shell is compiled from Rust crates (apps/veyltrace/src-tauri/Cargo.lock). Their
 notices are not collected into the bundle yet.
 
-4. The VeylLab dataset
+4. Bundled into the Android app (apps/veyltrace, the APK)
+---------------------------------------------------------
+
+The APK carries the console build (section 2), the Rust library of the Tauri shell, and the
+Java, Kotlin and native libraries that Gradle resolves for the app
+(apps/veyltrace/src-tauri/gen/android/app/build.gradle.kts). Versions are the ones in the
+release build's dependency list (app/build/outputs/sdk-dependencies/arm64Release), checked on
+5 Dec 2026. Licences are from each library's Maven POM.
+
+    zxing-cpp Android wrapper (io.github.zxing-cpp:android 3.0.2), with its native
+        libzxingcpp_android.so, Apache License 2.0
+    CameraX 1.5.2 (androidx.camera: camera-core, camera-camera2, camera-lifecycle,
+        camera-view, camera-video, featurecombinationquery), Apache License 2.0; the
+        camera-core POM also lists a BSD licence for libyuv, which its native libraries include
+    AndroidX (appcompat 1.7.1, core, activity, lifecycle, webkit 1.14.0, emoji2 1.3.0, startup
+        and others), Apache License 2.0
+    Material Components for Android (com.google.android.material:material 1.12.0),
+        Apache License 2.0
+    Kotlin standard library 2.2.21, kotlinx.coroutines 1.9.0 and kotlinx.serialization 1.7.3,
+        Apache License 2.0
+    Jackson 2.15.3 (core, annotations, databind, datatype-json-org), Apache License 2.0
+    Guava listenablefuture 1.0, Error Prone annotations 2.15.0, AutoValue annotations 1.6.3,
+        JetBrains annotations 23.0.0 and JSpecify 1.0.0, Apache License 2.0
+    The Android code of Tauri 2.12.7, tauri-plugin-notification 2.8.1 and
+        tauri-plugin-opener 2.7.3, Apache License 2.0 or MIT
+
+All 92 entries in that list (libraries and their BOMs) name the Apache License 2.0 in their
+POMs; camera-core adds the BSD licence for libyuv. The Rust crates compiled into the app's
+library (libveyltrace_app_lib.so) are the ones in apps/veyltrace/src-tauri/Cargo.lock. The
+crates added for the phone app are listed with their licences in the ADR; the licences of the
+whole Rust tree for Android have not been collected or checked yet.
+
+Follow-up: the APK does not yet carry these licence texts. Collecting them into the app (for
+example assets/THIRD_PARTY_NOTICES.txt, with the Apache License 2.0, libyuv's BSD notice and the
+Rust crates' notices) is a known gap (ADR 20261204-ak-connections-and-security).
+
+5. The VeylLab dataset
 ----------------------
 
 lab/release.py writes a NOTICE and the checked third-party licences into each VeylLab release

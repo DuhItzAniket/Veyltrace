@@ -1,6 +1,7 @@
 // Desktop shell pages. Rust passes data in `window.__VT__` through an initialization script and
 // receives button presses as navigations to http://shell-action.invalid/<name>, which it cancels.
-// The app registers no commands and grants no IPC permissions, to these pages or to the console.
+// The desktop app registers no commands and grants no IPC permissions, to these pages or to the
+// console (the phone app's mobile-only capability covers its QR scanner alone, #685).
 "use strict";
 
 const ACTION_ORIGIN = "http://shell-action.invalid/";
@@ -9,16 +10,6 @@ const data = window.__VT__ || {};
 function setText(id, value) {
   const el = document.getElementById(id);
   if (el) el.textContent = value == null ? "" : String(value);
-}
-
-// An address is copied by hand, so it may wrap only after ':' or '/', never inside the host or port.
-function setUrl(id, value) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.replaceChildren();
-  for (const part of String(value == null ? "" : value).split(/(?<=[:/])/)) {
-    el.append(document.createTextNode(part), document.createElement("wbr"));
-  }
 }
 
 // Called by Rust through `eval` while the engine starts.
@@ -39,32 +30,10 @@ function renderError() {
 }
 
 function renderPair() {
-  if (data.confirm) {
-    // Nothing is minted until the person presses Create token (a new token un-pairs every phone).
-    document.getElementById("confirm").hidden = false;
-    document.getElementById("done").hidden = true;
-    document.getElementById("confirm-restart").hidden = !data.lan;
-    document.getElementById("confirm-lan").hidden = !data.enableLan;
-    const create = document.getElementById("confirm-create");
-    create.dataset.action = data.enableLan ? "new-token-lan" : "new-token";
-    if (data.enableLan) create.textContent = "Create token and listen on the network";
-    return;
-  }
-  if (!data.ok) {
-    document.getElementById("failed").hidden = false;
-    setText("failed-message", data.message);
-    const output = document.getElementById("output");
-    output.textContent = data.output || "";
-    output.hidden = !data.output;
-    return;
-  }
-  document.getElementById("paired").hidden = false;
-  document.getElementById("lan-off").hidden = Boolean(data.lan);
-  document.getElementById("lan-on").hidden = !data.lan;
-  setUrl("url", data.url);
-  setText("token", data.token);
-  // The SVG comes from Rust's QR encoder; as an <img> it cannot run script either way.
-  document.getElementById("qr").src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.qrSvg || "");
+  // No token or pairing code ever reaches this page (#685): pairing happens in the console's
+  // Devices page once the network listener is on.
+  if (data.lanPort) setText("port-note", " (HTTPS on port " + String(data.lanPort) + ")");
+  document.getElementById("firewall").hidden = !data.windows;
 }
 
 function errorDetails() {

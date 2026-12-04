@@ -17,7 +17,9 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 /// Thread pins the CLI sets before numpy loads (core cli.py). Without them a desktop run could sum
@@ -29,9 +31,6 @@ pub const CONFIG_DIR_ENV: &str = "VEYLTRACE_CONFIG_DIR";
 /// The engine build stamp for installs outside git (APP-04): what `code_commit()` returned in the
 /// checkout the runtime was built from.
 pub const CODE_COMMIT_ENV: &str = "VEYLTRACE_CODE_COMMIT";
-/// The bind for "Listen on the local network": every IPv4 interface.
-const LAN_HOST: &str = "0.0.0.0";
-
 /// Everything the engine needs from the shell, for the gateway and for one-shot commands.
 #[derive(Clone, Debug)]
 pub struct EngineEnv {
@@ -71,24 +70,19 @@ impl EngineEnv {
         LaunchSpec { program: self.python.clone(), args: argv, env, cwd: self.cwd.clone() }
     }
 
-    /// The gateway on `127.0.0.1:port`, serving the bundled console on the same origin; with
-    /// `lan`, on every interface (`--allow-lan`; the gateway then requires its bearer token).
-    pub fn gateway(&self, port: u16, lan: bool) -> LaunchSpec {
+    /// The gateway on `127.0.0.1:port`, serving the bundled console on the same origin. With
+    /// `lan_port`, it also serves phones over HTTPS on `0.0.0.0:lan_port` (`--allow-lan
+    /// --lan-port`; #685): that listener always needs a device token and uses the gateway's
+    /// self-signed certificate, while this window keeps plain HTTP on loopback.
+    pub fn gateway(&self, port: u16, lan_port: Option<u16>) -> LaunchSpec {
         let port = port.to_string();
+        let lan = lan_port.map(|p| p.to_string());
         let console = self.console_dist.to_string_lossy();
         let mut args = vec!["--port", port.as_str(), "--console-dist", console.as_ref()];
-        if lan {
-            args.extend(["--host", LAN_HOST, "--allow-lan"]);
+        if let Some(lan) = lan.as_deref() {
+            args.extend(["--allow-lan", "--lan-port", lan]);
         }
         self.python("veyltrace_gateway", &args)
-    }
-
-    /// `python -m veyltrace_gateway pair --json` for the gateway on `port` in LAN mode: mints a
-    /// new token (the old one stops working) and prints one JSON line with the URL a phone uses
-    /// (this machine's LAN address), the token, and the QR payload.
-    pub fn pair(&self, port: u16) -> LaunchSpec {
-        let port = port.to_string();
-        self.python("veyltrace_gateway", &["pair", "--json", "--host", LAN_HOST, "--port", port.as_str()])
     }
 }
 
@@ -391,48 +385,12 @@ pub fn log_tail(path: &Path, max_lines: usize) -> String {
     lines[lines.len().saturating_sub(max_lines)..].join("\n")
 }
 
-/// Run a one-shot engine command and return its exit code and combined output, killing it after
-/// `timeout`.
-pub fn run_capture(spec: &LaunchSpec, timeout: Duration) -> io::Result<(Option<i32>, String)> {
-    let mut cmd = command(spec);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut tree = Tree::spawn(cmd)?;
-    let readers = [
-        tree.child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        tree.child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-    ]
-    .map(|stream| {
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut stream) = stream {
-                let _ = stream.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(status) = tree.exited() {
-            break Some(status);
-        }
-        if Instant::now() >= deadline {
-            tree.kill(); // the whole tree, so no grandchild keeps the pipes open
-            break None;
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
-    let mut output = String::new();
-    for reader in readers {
-        let bytes = reader.join().unwrap_or_default();
-        output.push_str(&String::from_utf8_lossy(&bytes));
-    }
-    Ok((status.and_then(|s| s.code()), output))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::thread;
+    use std::time::Duration;
 
     /// Held by a test while it starts a process, and by the test that closes a port and binds it
     /// again. A fork copies every open socket into the child until the child execs (`spawn`
@@ -461,7 +419,7 @@ mod tests {
 
     #[test]
     fn gateway_runs_isolated_on_loopback_with_pins_and_paths() {
-        let spec = env().gateway(51234, false);
+        let spec = env().gateway(51234, None);
         let args: Vec<_> = spec.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
             args,
@@ -488,22 +446,21 @@ mod tests {
     }
 
     #[test]
-    fn lan_mode_adds_the_explicit_flag() {
-        let spec = env().gateway(51234, true);
-        let tail: Vec<_> = spec.args[8..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(tail, ["--console-dist", "res/console", "--host", "0.0.0.0", "--allow-lan"]);
+    fn lan_mode_adds_a_second_https_listener_and_keeps_loopback() {
+        let spec = env().gateway(51234, Some(52345));
+        let tail: Vec<_> = spec.args[6..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            tail,
+            ["--port", "51234", "--console-dist", "res/console", "--allow-lan", "--lan-port", "52345"]
+        );
+        assert!(!tail.iter().any(|a| a == "--host"), "the main listener stays on loopback");
     }
 
     #[test]
     fn unstamped_runtime_sets_no_commit() {
         let mut env = env();
         env.code_commit.clear();
-        assert!(get(&env.gateway(1, false), CODE_COMMIT_ENV).is_none());
-        let pair: Vec<_> = env.pair(51234).args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(
-            pair[5..],
-            ["veyltrace_gateway", "pair", "--json", "--host", "0.0.0.0", "--port", "51234"]
-        );
+        assert!(get(&env.gateway(1, None), CODE_COMMIT_ENV).is_none());
     }
 
     #[test]
@@ -630,28 +587,5 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(status.signal(), Some(libc::SIGTERM));
-    }
-
-    #[test]
-    fn capture_returns_code_and_output_and_times_out() {
-        let _forks = no_forks();
-        let (program, ok_args, slow_args): (&str, Vec<&str>, Vec<&str>) = if cfg!(windows) {
-            ("cmd", vec!["/C", "echo hello & exit 3"], vec!["/C", "ping -n 30 127.0.0.1 >NUL"])
-        } else {
-            ("sh", vec!["-c", "echo hello; exit 3"], vec!["-c", "sleep 30"])
-        };
-        let spec = |args: &[&str]| LaunchSpec {
-            program: PathBuf::from(program),
-            args: args.iter().map(OsString::from).collect(),
-            env: vec![],
-            cwd: std::env::temp_dir(),
-        };
-        let (code, output) = run_capture(&spec(&ok_args), Duration::from_secs(20)).unwrap();
-        assert_eq!(code, Some(3));
-        assert!(output.contains("hello"));
-        let started = Instant::now();
-        let (code, _) = run_capture(&spec(&slow_args), Duration::from_millis(300)).unwrap();
-        assert_eq!(code, None);
-        assert!(started.elapsed() < Duration::from_secs(15));
     }
 }

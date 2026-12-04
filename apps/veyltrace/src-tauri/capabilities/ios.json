@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "ios-qr-scanner",
+  "description": "iOS only (#685): the bundled console may open the QR scanner (tauri-plugin-barcode-scanner, Apple's AVFoundation) and ask for its permission. Nothing else; the desktop app grants no capability, and no remote page gets any.",
+  "platforms": ["iOS"],
+  "windows": ["main"],
+  "permissions": [
+    "barcode-scanner:allow-scan",
+    "barcode-scanner:allow-cancel",
+    "barcode-scanner:allow-check-permissions",
+    "barcode-scanner:allow-request-permissions"
+  ]
+}

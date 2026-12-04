@@ -5,8 +5,9 @@
 # The runs root is core's paths.runs (config/core.yaml), the directory run_case writes to.
 
 api:
-  # Loopback by default (06 §3.6). A non-loopback host needs the explicit start flag --allow-lan
-  # and a paired bearer token (`python -m veyltrace_gateway pair`); without a token it exits 4.
+  # Loopback by default (06 §3.6). A non-loopback host needs the explicit start flag --allow-lan.
+  # Such a listener always speaks TLS and needs a device token (pair one with
+  # `python -m veyltrace_gateway pair`); until a device is paired it answers only /health.
   host: "127.0.0.1"
   port: 8000
   # Origins allowed by CORS, and by the Origin guard on POSTs (06 §3.6): the Vite dev server. The
@@ -24,16 +25,32 @@ api:
   # does not stop a page whose own name resolves to 127.0.0.1 (06 §3.6; a priori). Add the name a
   # reverse proxy or `tailscale serve` forwards. Lower case, no port. Any name here that is not
   # loopback makes the API reachable off this machine, so it turns the bearer token on (as a
-  # non-loopback bind does): run `python -m veyltrace_gateway pair` first, or start-up exits 4.
+  # non-loopback bind does): pair a device with `python -m veyltrace_gateway pair`.
   # The MCP HTTP transport (no auth) accepts only the loopback names.
   allowed_hosts: ["127.0.0.1", "localhost", "[::1]"]
-  # Require the bearer token on a loopback bind too (06 §3.6). A non-loopback bind, or a
-  # non-loopback name in allowed_hosts, always does.
+  # Require the bearer token on a loopback bind too (06 §3.6). A non-loopback bind, a
+  # non-loopback name in allowed_hosts, or a non-loopback public_url always does.
   auth_required: false
   # Optional TLS: PEM certificate and key, both or neither; relative paths are under
-  # ${VEYLTRACE_DATA} (keys never live in the repo). null serves plain HTTP (06 §3.6).
+  # ${VEYLTRACE_DATA} (keys never live in the repo). null serves plain HTTP on loopback (06 §3.6).
   tls_cert: null
   tls_key: null
+  # Plain HTTP binds loopback only (#685). A non-loopback listener without tls_cert gets a
+  # self-signed EC certificate generated once under ${VEYLTRACE_DATA}/gateway/tls/, which phones
+  # pin by its SHA-256 from the pairing QR code; false makes such a bind exit 4 instead.
+  tls_auto: true
+  # The second, HTTPS-only listener for other devices (setup b, "desktop host, phone monitor"):
+  # the loopback listener above keeps serving this machine over plain HTTP, and lan_host:lan_port
+  # serves phones over TLS with the token. null = off; --lan-port (with --allow-lan) sets the
+  # port. 8443 is the conventional alternative HTTPS port (a priori).
+  lan_host: "0.0.0.0"
+  lan_port: null
+  # The origin other devices pair with, when this machine's own LAN address is not it: the host's
+  # name or address for a Docker port mapping, or https://<name>.ts.net behind `tailscale serve`.
+  # null derives it from the LAN listener (https://<LAN address>:<port>). A host here that is not
+  # loopback turns the bearer token on for the loopback listener too: a reverse proxy that rewrites
+  # Host to 127.0.0.1 (nginx's default proxy_pass) would otherwise make every client the local admin.
+  public_url: null
   # Largest page a list route returns (06 §6; a priori).
   page_limit_max: 1000
   # Evidence rows per page when the request gives no limit (06 §3.2 "default limit 200"; a priori).
@@ -102,9 +119,49 @@ live:
   # Live events (alert fired, snapshot written, run progress) /live/events keeps, so a client
   # that reconnects with Last-Event-ID misses none (06 §3.4; a priori: a demo session's worth).
   events_max: 1000
+  # Seconds between keep-alive comments on an idle /live/events stream, so a phone watching for
+  # alerts notices a dead connection and NAT routers keep it open (#685; a priori: below the
+  # 30-60 s idle timeouts common in home routers and mobile networks).
+  events_keepalive_s: 25
   # Runs queued per snapshot, AI off first so its verdict appears first (06 §3.4). On a single
   # demo laptop with the 9B model, set [off] (02 §10).
   ai_modes: ["off", "record"]
+
+security:
+  # Pairing codes, per-device tokens, rate limits and the audit log (06 §3.6; ADR
+  # 20261204-ak-connections-and-security). Codes and tokens are stored only as SHA-256 under
+  # ${VEYLTRACE_DATA}/gateway/, never in the repo or runs/.
+  # How long a pairing code may be claimed (s; a priori: time to pick up a phone and scan).
+  pairing_ttl_s: 300
+  # Wrong codes after which every pending code is cancelled (a priori: a 50-bit code cannot be
+  # guessed in 20 tries; a flood of them means someone is trying).
+  pairing_max_failures: 20
+  # A device's "last seen" time is written to disk at most this often (s; a priori).
+  last_seen_flush_s: 60
+  # gateway/audit.log is rotated to audit.1.log at this size (MiB; a priori: years of events).
+  audit_max_mb: 10
+  # Rotated audit files kept beside audit.log (audit.1.log … audit.<n>.log); the oldest is deleted
+  # at the next rotation, so at most (1 + this) × audit_max_mb stay on disk (a priori).
+  audit_keep_files: 5
+  # Largest request body POST /pairing/claim accepts, in bytes; a bigger Content-Length, or a
+  # streamed body past it, is 413 before the body is parsed. The claim is the only route that
+  # needs no token on a token-required listener (a priori: a claim is two short strings).
+  claim_body_max_bytes: 4096
+  # Token buckets per client address (burst requests at once, refilled at per_min). A tripped
+  # bucket answers 429 with Retry-After. Behind tailscale serve or a proxy every client shares the
+  # proxy's address (X-Forwarded-For is not trusted). All a priori.
+  rate_limits:
+    # POST /pairing/claim: a person types a code a few times at most. The bucket is taken before
+    # the body is read, so malformed (422) and oversized (413) claims count too.
+    claim: {per_min: 6, burst: 5}
+    # Requests refused for a missing or wrong token.
+    auth_failures: {per_min: 20, burst: 10}
+    # State-changing requests (runs, replays, snapshots, pairing, revoke): far above a person
+    # clicking, far below a script.
+    writes: {per_min: 60, burst: 20}
+    # Audit-log lines that refusals without a token (cross-site requests, bad tokens, wrong codes)
+    # may write per address, so a flood cannot rotate the history of pairings and revokes away.
+    audit_refusals: {per_min: 30, burst: 30}
 
 watcher:
   # The live alert watcher (06 §3.4): every interval it calls Anomara's detect_alert on the buffer;

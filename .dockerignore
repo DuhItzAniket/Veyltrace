@@ -1,0 +1,53 @@
+# Build context of deploy/docker/Dockerfile (the only image built from this repository).
+# Allowlist: everything is out except what the image is built from. No data, runs, keys,
+# tokens, git history, bench code, lab, paper or apps ever reach the build (AGENTS Never 5, 6).
+*
+
+# The uv workspace: root files, the shipped members, and only bench's pyproject.toml (uv reads
+# every member's to use the lock; bench code is never installed).
+!pyproject.toml
+!uv.lock
+!packages/
+!contracts/generated/python/
+!bench/pyproject.toml
+
+# The engine config, copied byte for byte.
+!config/
+
+# The console and the generated API types it imports.
+!console/
+!contracts/generated/ts/
+
+# Licence texts shipped in the image.
+!LICENSE
+!NOTICE
+
+# Inside the allowed paths: build output, caches, tests and anything that must never ship.
+**/node_modules
+**/.pnpm-store
+console/dist
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.hypothesis
+**/*.egg-info
+**/dist
+**/build
+**/target
+# Test suites and golden fixtures: wheels ship only src/, and fixtures are tests' data.
+packages/*/tests
+packages/*/fixtures
+**/runs
+**/*.parquet
+**/*.arrow
+**/*.duckdb
+**/*.duckdb.wal
+**/.duck-tmp
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.gguf
+# A build stamp left by the desktop runtime build; the image takes VEYLTRACE_CODE_COMMIT instead.
+packages/core/src/veyltrace_core/_build_commit

@@ -24,7 +24,8 @@ console. The same guards as the real app apply (`add_guards`): Host allowlist, C
 # No `from __future__ import annotations`: FastAPI resolves the `limit` annotation, which uses the
 # settings, at route creation (a string annotation could not see the closure).
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Final, cast
@@ -63,8 +64,17 @@ from veyltrace_gateway.api_models import (
     RunRequest,
     RunStatus,
 )
-from veyltrace_gateway.app import API_PREFIX, ERRORS, HEALTH_PATH, LLM_SECTION, add_guards, build_health
+from veyltrace_gateway.app import (
+    API_PREFIX,
+    ERRORS,
+    HEALTH_PATH,
+    LLM_SECTION,
+    add_guards,
+    build_health,
+    memory_security,
+)
 from veyltrace_gateway.errors import ApiError
+from veyltrace_gateway.guard import Security
 from veyltrace_gateway.settings import GatewaySettings
 
 __all__ = ["FixtureStore", "create_fixture_app", "load_fixtures"]
@@ -291,6 +301,7 @@ def create_fixture_app(
     *,
     config_dir: Path | None = None,
     token_sha256: str | None = None,
+    security: Security | None = None,
 ) -> FastAPI:
     """The fixture gateway over `fixtures` (load_fixtures). Health reports `reachable` null and
     live off: nothing here talks to a model or receives telemetry."""
@@ -298,8 +309,23 @@ def create_fixture_app(
     llm = load_section_file(LLM_SECTION, config_dir=config_dir)
     health = build_health(settings, llm, code_commit()[0])
     health = health.model_copy(update={"live": health.live.model_copy(update={"enabled": False})})
-    app = FastAPI(title="Veyltrace gateway (fixtures)", version=__version__, docs_url=None, redoc_url=None)
-    add_guards(app, settings, token_sha256, config_dir)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            guards.devices.flush(force=True)  # last-seen times since the last interval (#685)
+
+    app = FastAPI(
+        title="Veyltrace gateway (fixtures)",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    guards = security if security is not None else memory_security(settings, token_sha256)
+    add_guards(app, settings, guards, config_dir)
 
     @app.get(HEALTH_PATH, response_model=Health)
     def get_health() -> Health:

@@ -1,28 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Veyltrace phone app (apps/veyltrace/README.md, "Network policy").
+<!-- Veyltrace phone app (apps/veyltrace/README.md, "Network policy"; #685).
 
-     The app talks to one gateway the person paired: a computer on their own LAN, a Tailscale
-     address, or an https reverse proxy. Android's network security config can only scope
-     cleartext by exact domain name, not by IP range, so "cleartext only for 10/8, 172.16/12,
-     192.168/16 and 100.64/10" cannot be written here, and the paired address is only known at
-     run time. Cleartext is therefore allowed for every host, on these grounds:
-     - the app contacts no host except the one the person typed or scanned;
-     - every API request carries the gateway's per-install bearer token, which a LAN bind requires
-       (the gateway refuses a LAN bind without one, exit 4); plain http sends that token
-       unencrypted, so it is for trusted networks only.
-     Release builds trust only the system CAs: a user-installed CA (an MDM, a corporate proxy,
-     malware) could otherwise intercept even an https gateway connection and read the token. https
-     works for any gateway with a publicly trusted certificate (tailscale serve, a reverse proxy).
-     Debug builds also trust user CAs, so a self-signed api.tls_cert can be tested. -->
+     The webview never talks to the gateway directly. Every gateway request goes to the app's own
+     pinning forwarder on 127.0.0.1 (src-tauri/src/link/), which opens the TLS connection itself
+     and accepts only the certificate whose SHA-256 the pairing QR code carried (or, without a pin,
+     a publicly trusted one). So the webview needs cleartext to 127.0.0.1 and localhost only:
+     plain http:// to the network is refused here and in the forwarder (plain HTTP is loopback
+     only, ADR 20261204-ak-connections-and-security). The forwarder is Rust, outside this config;
+     it does not use the Android trust store, so a user-installed CA (an MDM, a corporate proxy,
+     malware) cannot intercept a pinned connection either. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
-    <debug-overrides>
-        <trust-anchors>
-            <certificates src="user" />
-        </trust-anchors>
-    </debug-overrides>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
 </network-security-config>

@@ -11,11 +11,13 @@ a `reason`, not a degraded gateway. A request handler never calls an LLM, waits 
 starts a run. The lifespan starts the probe and the alert watcher, and at shutdown stops the
 watcher, then closes the job runner, which kills a run in progress (`JobRunner.close`).
 
-Middleware, outermost first: the Host-header allowlist (loopback binds only), the Origin guard
-(state-changing requests from another site), the console's static files, CORS, then the bearer
-token (when auth is on). So a rebinding page is refused before anything else, a cross-site POST
-cannot start a run on an open loopback gateway, the console loads without a token, and a 401 still
-carries CORS headers the browser can read.
+Middleware, outermost first: the Host-header allowlist (loopback listener only), the cross-site
+guard (state-changing requests from another site or a form), the console's static files, CORS (per
+listener), the token guard with the rate limits and the audit log, then the pairing claim's own
+rate limit and body cap (`veyltrace_gateway.auth`), so FastAPI never parses an oversized claim.
+So a rebinding page is refused before anything else, a cross-site POST cannot start a run on an
+open loopback gateway, the console loads without a token, and a 401 still carries CORS headers the
+browser can read. The pairing and device routes (`pairing_routes`) sit beside the API routes.
 """
 
 from __future__ import annotations
@@ -33,17 +35,22 @@ from veyltrace_core.errors import ConfigError
 from veyltrace_core.pipeline import code_commit, runs_root
 from veyltrace_gateway import __version__
 from veyltrace_gateway.api_models import ErrorBody, Health, HealthAI, HealthLive
-from veyltrace_gateway.auth import BearerAuth, HostAllowlist, OriginGuard
+from veyltrace_gateway.audit import AuditLog
+from veyltrace_gateway.auth import ClaimLimit, HostAllowlist, OriginGuard, TokenGuard
 from veyltrace_gateway.buffer import LiveBuffer
 from veyltrace_gateway.cases import case_router
+from veyltrace_gateway.devices import DeviceRegistry
 from veyltrace_gateway.errors import add_error_handlers
+from veyltrace_gateway.guard import LanInfo, Listener, Security
 from veyltrace_gateway.jobs import JobRunner
 from veyltrace_gateway.live import live_router
 from veyltrace_gateway.otlp import ReceiverCounters
+from veyltrace_gateway.pairing import PairingCodes
+from veyltrace_gateway.pairing_routes import pairing_router
 from veyltrace_gateway.probe import ProviderProbe
 from veyltrace_gateway.runs import run_router
 from veyltrace_gateway.session import LiveSession
-from veyltrace_gateway.settings import GatewaySettings, auth_needed, is_loopback, load_settings
+from veyltrace_gateway.settings import GatewaySettings, load_settings
 from veyltrace_gateway.snapshot import LIVE_DATASET
 from veyltrace_gateway.static import ConsoleStatic
 from veyltrace_gateway.submit import submit_router
@@ -59,7 +66,9 @@ __all__ = [
     "console_dist_path",
     "cors_allowed",
     "create_app",
+    "disk_security",
     "health_now",
+    "memory_security",
     "repo_path",
 ]
 
@@ -68,13 +77,18 @@ HEALTH_PATH: Final = f"{API_PREFIX}/health"
 LLM_SECTION: Final = "llm"
 #: Every API route documents the 06 §3.1 error envelope, so OpenAPI shows the body actually sent;
 #: 401 is the bearer-token refusal (§3.6), sent only while auth is on.
-ERRORS: Final[dict[int | str, dict[str, Any]]] = {c: {"model": ErrorBody} for c in (401, 404, 409, 422, 503)}
+ERRORS: Final[dict[int | str, dict[str, Any]]] = {
+    c: {"model": ErrorBody} for c in (401, 403, 404, 409, 422, 429, 503)
+}
+#: Routes the token guard lets through without a token: the probe, and the pairing claim (whose code
+#: is the credential, rate limited per address and size-capped by `auth.ClaimLimit`).
+CLAIM_PATH: Final = f"{API_PREFIX}/pairing/claim"
 #: Paths the console's static files never answer: the API and FastAPI's own schema route.
 _OPENAPI_PATH: Final = "/openapi.json"
 _NOT_STATIC: Final = ("/api", _OPENAPI_PATH)
 #: Last-Event-ID is not CORS-safelisted: the console resends it on every `/live/events` connect
 #: (`0` on the first, to list the session log), so a cross-origin console (phone app, Vite) needs it.
-_CORS_HEADERS: Final = ["Authorization", "Content-Type", "Last-Event-ID"]
+_CORS_HEADERS: Final = ["Authorization", "Content-Type", "Last-Event-ID", "X-Veyltrace-Client"]
 
 
 def build_health(settings: GatewaySettings, llm: Mapping[str, Any], commit: str) -> Health:
@@ -152,44 +166,96 @@ def console_dist_path(settings: GatewaySettings, config_dir: Path | None = None)
     return None if settings.console_dist is None else repo_path(settings.console_dist, config_dir)
 
 
-def add_guards(
-    app: FastAPI, settings: GatewaySettings, token_sha256: str | None, config_dir: Path | None
-) -> None:
-    """The middleware of 06 §3.6 in the order of the module docstring, and the error envelope.
-    Settings that need auth without a token are a ConfigError, so no entry point can serve a LAN
-    bind unauthenticated."""
-    if token_sha256 is None and auth_needed(settings):
-        msg = f"the gateway on {settings.host!r} needs a bearer token (06 §3.6); none was given"
-        raise ConfigError(msg)
-    # add_middleware wraps from the inside out: the last one added runs first (module docstring).
-    if token_sha256 is not None:
-        app.add_middleware(
-            BearerAuth,
-            token_sha256=token_sha256,
-            prefix="/api",
-            exempt=frozenset({HEALTH_PATH}),
-            also=frozenset({_OPENAPI_PATH}),
-        )
-    origins = cors_allowed(settings, token_sha256)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(origins),
-        allow_methods=["GET", "POST"],
-        allow_headers=_CORS_HEADERS,
+def memory_security(
+    settings: GatewaySettings, token_sha256: str | None = None, lan: LanInfo | None = None
+) -> Security:
+    """A `Security` that keeps devices and codes in memory and writes no audit log: tests, the
+    fixture gateway and `create_app(token_sha256=...)`; `token_sha256` is a v1.0 token."""
+    sec = settings.security
+    return Security(
+        settings,
+        DeviceRegistry(None, legacy_sha256=token_sha256, flush_s=sec.last_seen_flush_s),
+        PairingCodes(None, ttl_s=sec.pairing_ttl_s, max_failures=sec.pairing_max_failures),
+        AuditLog(None),
+        lan=lan,
     )
+
+
+def disk_security(settings: GatewaySettings, data: Path, lan: LanInfo | None = None) -> Security:
+    """The `Security` of a served gateway: devices, pairing codes, `last_seen.json` and the audit
+    log under `<data>/gateway/` (never in the repo or `runs/`)."""
+    sec, root = settings.security, data / "gateway"
+    return Security(
+        settings,
+        DeviceRegistry(root, flush_s=sec.last_seen_flush_s),
+        PairingCodes(root, ttl_s=sec.pairing_ttl_s, max_failures=sec.pairing_max_failures),
+        AuditLog(root / "audit.log", max_mb=sec.audit_max_mb, keep=sec.audit_keep_files),
+        lan=lan,
+    )
+
+
+class _ListenerCors:
+    """CORS per listener: the phone app's origins (`api.app_origins`) are allowed only on a listener
+    that requires the token, since every Tauri 2 app on a machine shares them (06 §3.6)."""
+
+    def __init__(self, app: Any, *, settings: GatewaySettings, security: Security) -> None:
+        self._security = security
+        self._apps: dict[bool, Any] = {
+            needs: CORSMiddleware(
+                app,
+                allow_origins=list(cors_allowed(settings, token_on=needs)),
+                allow_methods=["GET", "POST"],
+                allow_headers=_CORS_HEADERS,
+            )
+            for needs in (False, True)
+        }
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        listener: Listener = self._security.listener(scope) if scope["type"] == "http" else "loopback"
+        await self._apps[self._security.token_required(listener)](scope, receive, send)
+
+
+class _ListenerOrigins:
+    """The cross-site guard with the same per-listener origin lists as `_ListenerCors`."""
+
+    def __init__(self, app: Any, *, settings: GatewaySettings, security: Security) -> None:
+        self._security = security
+        self._guards = {
+            needs: OriginGuard(app, allowed=cors_allowed(settings, token_on=needs), security=security)
+            for needs in (False, True)
+        }
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        listener: Listener = self._security.listener(scope) if scope["type"] == "http" else "loopback"
+        await self._guards[self._security.token_required(listener)](scope, receive, send)
+
+
+def add_guards(app: FastAPI, settings: GatewaySettings, security: Security, config_dir: Path | None) -> None:
+    """The middleware of 06 §3.6 in the order of the module docstring, and the error envelope.
+    Every listener that needs a token gets the token guard; with no device paired yet it refuses
+    everything except the probe and the claim, so no entry point serves a LAN bind openly."""
+    # add_middleware wraps from the inside out: the last one added runs first (module docstring).
+    app.add_middleware(ClaimLimit, security=security, path=CLAIM_PATH)
+    app.add_middleware(
+        TokenGuard,
+        security=security,
+        prefix="/api",
+        exempt=frozenset({HEALTH_PATH, CLAIM_PATH}),
+        also=frozenset({_OPENAPI_PATH}),
+    )
+    app.add_middleware(_ListenerCors, settings=settings, security=security)
     dist = console_dist_path(settings, config_dir)
     if dist is not None:
         label = settings.console_dist or str(dist)
         app.add_middleware(ConsoleStatic, dist=dist, label=label, passthrough=_NOT_STATIC)
-    app.add_middleware(OriginGuard, allowed=origins)
-    if is_loopback(settings.host):
-        app.add_middleware(HostAllowlist, allowed=settings.allowed_hosts)
+    app.add_middleware(_ListenerOrigins, settings=settings, security=security)
+    app.add_middleware(HostAllowlist, allowed=settings.allowed_hosts, security=security)
     add_error_handlers(app)
 
 
-def cors_allowed(settings: GatewaySettings, token_sha256: str | None) -> tuple[str, ...]:
-    """`api.cors_origins`, plus `api.app_origins` while the bearer token is on (06 §3.6)."""
-    extra = settings.app_origins if token_sha256 is not None else ()
+def cors_allowed(settings: GatewaySettings, *, token_on: bool) -> tuple[str, ...]:
+    """`api.cors_origins`, plus `api.app_origins` on a listener that requires the token (06 §3.6)."""
+    extra = settings.app_origins if token_on else ()
     return tuple(dict.fromkeys((*settings.cors_origins, *extra)))
 
 
@@ -204,18 +270,19 @@ def create_app(
     token_sha256: str | None = None,
     probe: ProviderProbe | None = None,
     watcher: bool | None = None,
+    security: Security | None = None,
 ) -> FastAPI:
     """The ASGI app; `settings` default to `config/gateway.yaml`, `runs` to core's runs root (the
     directory `run_case` writes, `config/core.yaml` paths.runs), `jobs` to a runner over that root;
     the app's shutdown closes that runner, given or its own (`JobRunner.close`).
     `live` is the OTLP receiver's buffer when `live.enabled` (06 §3.4) and `counters` its request
-    counts; without a buffer the `/live/*` routes answer 503. `token_sha256` turns the bearer check
-    on (`veyltrace_gateway.auth.resolve_token`); settings that need auth without one are a
-    ConfigError (`add_guards`). `probe` defaults to one over `config/llm.yaml` when
-    `api.health_probe` is on; it first asks at start-up, in the background. The alert watcher
-    (06 §3.4) runs from start-up to shutdown when there is a buffer and `watcher` is true, which
-    it is by default exactly when `live.enabled`; `config/anomara.yaml` is loaded here, so a bad
-    one stops start-up."""
+    counts; without a buffer the `/live/*` routes answer 503. `security` holds the devices, pairing
+    codes, rate limits and audit log (`__main__` passes one over the data root); without it they
+    live in memory, with `token_sha256` as a v1.0 token (`memory_security`). `probe` defaults to
+    one over `config/llm.yaml` when `api.health_probe` is on; it first asks at start-up, in the
+    background. The alert watcher (06 §3.4) runs from start-up to shutdown when there is a buffer
+    and `watcher` is true, which it is by default exactly when `live.enabled`;
+    `config/anomara.yaml` is loaded here, so a bad one stops start-up."""
     resolved = settings if settings is not None else load_settings(config_dir)
     llm = load_section_file(LLM_SECTION, config_dir=config_dir)
     health = build_health(resolved, llm, code_commit()[0])
@@ -253,11 +320,13 @@ def create_app(
             if alerts is not None:
                 alerts.stop()  # first, so it queues no run into a closed runner
             runner.close()  # kills a run in progress; queued jobs end failed (cancelled)
+            guards.devices.flush(force=True)  # last-seen times since the last interval (#685)
 
     app = FastAPI(
         title="Veyltrace gateway", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
     )
-    add_guards(app, resolved, token_sha256, config_dir)
+    guards = security if security is not None else memory_security(resolved, token_sha256)
+    add_guards(app, resolved, guards, config_dir)
 
     @app.get(HEALTH_PATH, response_model=Health)
     def get_health() -> Health:
@@ -272,4 +341,5 @@ def create_app(
         prefix=API_PREFIX,
         responses=ERRORS,
     )
+    app.include_router(pairing_router(guards), prefix=API_PREFIX, responses=ERRORS)
     return app

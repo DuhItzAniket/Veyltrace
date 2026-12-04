@@ -26,7 +26,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   Reflect.deleteProperty(window.navigator, "clipboard");
   Reflect.deleteProperty(window, "isTauri");
-  setConnection({ origin: "", token: "" });
+  setConnection({ origin: "", token: "", pin: "" });
 });
 
 interface Step {
@@ -171,7 +171,10 @@ describe("history on a page: choices replace, sheets push", () => {
     const card = within(await screen.findByRole("region", { name: "Incident card" }));
     fireEvent.click(card.getByRole("button", { name: "Copy card.md" }));
     await screen.findByRole("dialog", { name: "card.md" });
-    expect(h.last()).toEqual({ action: "PUSH", path: `/runs/${CONFIRMED}?card=md` });
+    // The probe logs the navigation in an effect, which can run just after the sheet is on screen.
+    await waitFor(() => {
+      expect(h.last()).toEqual({ action: "PUSH", path: `/runs/${CONFIRMED}?card=md` });
+    });
     h.back(); // the phone's Back button
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();

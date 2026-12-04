@@ -5,11 +5,11 @@ finished record run's cassette is 409. "Finished" means the run has its receipt 
 # No `from __future__ import annotations`: FastAPI reads the route annotations at creation.
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Final
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from veyltrace_core import plugins
@@ -93,22 +93,27 @@ def submit_router(settings: GatewaySettings, runs_root: Path, runner: JobRunner)
         return _report(job)
 
     @router.get("/runs/{run_id}/events", response_class=StreamingResponse, responses=_EVENT_STREAM)
-    async def run_events(run_id: str) -> StreamingResponse:
+    async def run_events(run_id: str, request: Request) -> StreamingResponse:
         job = runner.get(run_id) if is_run_id(run_id) else None
         if job is None and finished_run(runs_root, run_id) is None:
             raise ApiError(404, "run_not_found", f"no run {run_id!r}")
-        return StreamingResponse(_events(job, settings.events_poll_s), media_type="text/event-stream")
+        stream = _events(job, settings.events_poll_s, request.is_disconnected)
+        return StreamingResponse(stream, media_type="text/event-stream")
 
     return router
 
 
-async def _events(job: Job | None, poll_s: float) -> AsyncIterator[bytes]:
-    """Step events as they happen, then done or failed; a finished run on disk is just `done`."""
+async def _events(
+    job: Job | None, poll_s: float, disconnected: Callable[[], Awaitable[bool]]
+) -> AsyncIterator[bytes]:
+    """Step events as they happen, then done or failed; a finished run on disk is just `done`. It
+    stops when the client goes, which includes a revoked device (`auth._revocable` reports its
+    disconnect), so a revoked phone does not keep receiving a long run's events (#685 review)."""
     if job is None:
         yield _sse("done", {})
         return
     sent = 0
-    while True:
+    while not await disconnected():
         new, final = job.events[sent:], job.state in _FINAL
         for event in new:
             yield _sse(str(event["event"]), event)

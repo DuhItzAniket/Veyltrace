@@ -1524,6 +1524,97 @@ textarea {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+/* Pairing (Connection screen) and the Devices page. */
+.settings-main {
+  min-width: 0;
+}
+.pair-card,
+.pair-form,
+.pair-panel,
+.pair-result {
+  display: grid;
+  gap: 0.75rem;
+}
+.pair-card p,
+.pair-panel p,
+.pair-form h4 {
+  margin: 0;
+}
+.pair-confirm {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--warn);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-weak);
+}
+.pair-confirm h4,
+.pair-confirm p {
+  margin: 0;
+}
+.code-input {
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.code-big {
+  font-family: var(--mono);
+  font-size: 1.6rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+}
+/* 16 groups of four: wraps between groups, never inside one. */
+code.fingerprint {
+  word-spacing: 0.15em;
+  overflow-wrap: normal;
+  white-space: normal;
+}
+.pair-code {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.25rem;
+  align-items: flex-start;
+}
+.pair-code dl {
+  flex: 1 1 16rem;
+}
+/* The QR code stays dark on white in both themes (scanners need it), with a quiet zone. */
+.pair-qr {
+  width: 220px;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.device-tag {
+  margin-left: 0.5rem;
+  vertical-align: middle;
+}
+.btn-danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--bg);
+}
+.btn-danger:hover:not(:disabled) {
+  background: var(--bad);
+  filter: brightness(0.94);
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--target);
+  font-weight: 550;
+  font-size: 0.9rem;
+}
+.switch-row input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--brand-strong);
+}
 
 /* ---------- responsive ---------- */
 
@@ -2305,4 +2396,59 @@ details.disclosure[open] > summary {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ---------- QR scan (phone app) ---------- */
+
+/* The scanner's windowed mode (src/scanner.ts) shows the camera behind the webview: while it scans, the page
+   is see-through and the app hidden; only the overlay (rendered into <body>) shows. */
+html.qr-scanning,
+html.qr-scanning body,
+html.qr-scanning #root {
+  background: transparent !important;
+}
+html.qr-scanning #root {
+  visibility: hidden;
+}
+.scan-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  padding: 1.5rem;
+  color: #fff;
+  background: transparent;
+  overflow: hidden;
+}
+/* The viewfinder: a clear square, the camera around it dimmed by the frame's own shadow. */
+.scan-frame {
+  width: min(70vw, 60vh, 320px);
+  aspect-ratio: 1;
+  border: 3px solid #fff;
+  border-radius: 16px;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 55%);
+}
+.scan-overlay p {
+  position: relative;
+  margin: 0;
+  max-width: 22rem;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.scan-cancel {
+  position: relative;
+  min-height: 48px;
+  min-width: 10rem;
+  font-size: 1.05rem;
+  background: #fff;
+  border-color: #fff;
+  color: #141918;
+}
+.scan-cancel:hover:not(:disabled) {
+  background: #edf1ef;
 }

@@ -7,17 +7,25 @@
 //! - Mobile (Android, iOS) has no engine: pyarrow and duckdb publish no phone wheels. The window
 //!   loads the bundled console build, which connects to a paired gateway (its Connect screen).
 //!
-//! Neither shape registers commands or grants IPC permissions to web content (no capabilities
-//! file): the console only talks HTTP to the gateway, exactly as it does in a browser.
+//! The desktop shape registers no commands and grants no IPC permission to web content: the
+//! console only talks HTTP to the gateway, exactly as it does in a browser. The phone shape grants
+//! one capability per platform, the QR scanner's (`capabilities/android.json` for the app's own
+//! zxing-cpp plugin, `capabilities/ios.json` for the barcode plugin), and sends every
+//! gateway request through its pinning forwarder (`link`, `mobile.rs`; #685).
 
 #[cfg(desktop)]
 mod desktop;
+mod link;
+#[cfg(mobile)]
+mod mobile;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(desktop)]
     let builder = desktop::configure(builder);
+    #[cfg(mobile)]
+    let builder = mobile::configure(builder);
     let app = builder
         .build(tauri::generate_context!())
         .unwrap_or_else(|err| panic!("cannot start the Veyltrace shell: {err}"));

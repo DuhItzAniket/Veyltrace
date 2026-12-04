@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { RunStatus, Verdict } from "../../../contracts/generated/ts/api";
-import { ApiError, GatewayUnreachable, isUnreachable } from "../api";
+import { ApiError, GatewayUnreachable, isPinMismatch, isUnreachable } from "../api";
 import { useGatewayAway } from "./away";
 
 /** The technical side of an error, for the Details disclosure: never the first thing a person reads. */
@@ -36,9 +36,11 @@ export function ErrorDetails(props: { error: Error; className?: string; children
 export function Failure({ error, action = "load this" }: { error: Error; action?: string }) {
   const text = isUnreachable(error)
     ? `Could not ${action}: can't reach your Veyltrace server. Check that it is running, then try again.`
-    : error instanceof ApiError
-      ? `Could not ${action}: ${error.message.replace(/\.$/, "")}.`
-      : `Could not ${action}: something unexpected went wrong.`;
+    : isPinMismatch(error)
+      ? `Could not ${action}: the server's certificate is not the one this device paired with. Pair this device again on the Connection screen.`
+      : error instanceof ApiError
+        ? `Could not ${action}: ${error.message.replace(/\.$/, "")}.`
+        : `Could not ${action}: something unexpected went wrong.`;
   return (
     <div role="alert" className="notice notice-bad">
       <span className="shape" aria-hidden="true">

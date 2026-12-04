@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import importlib
-import io
 import json
 import os
 import subprocess
@@ -23,9 +22,8 @@ from veyltrace_core.config import DATA_ENV, load_section_file
 from veyltrace_core.errors import ConfigError
 from veyltrace_core.testing import repo_root
 from veyltrace_gateway import __main__ as cli
-from veyltrace_gateway import pair
 from veyltrace_gateway.app import create_app
-from veyltrace_gateway.auth import load_token_sha256, resolve_token, store_token, token_path, token_sha256
+from veyltrace_gateway.auth import load_token_sha256, store_token, token_path, token_sha256
 from veyltrace_gateway.settings import GatewaySettings, auth_needed, load_settings, settings_from
 
 CONFIG = repo_root() / "config"
@@ -148,7 +146,7 @@ def test_health_is_exempt_and_other_routes_need_the_token(lan_app: Any) -> None:
     status, headers, body = _request(lan_app, "/api/v1/datasets")
     assert status == 401
     assert json.loads(body) == {
-        "error": {"code": "unauthorized", "message": "missing or wrong bearer token (06 §3.6)"}
+        "error": {"code": "unauthorized", "message": "missing, wrong or revoked device token (06 §3.6)"}
     }
     assert headers[b"www-authenticate"].startswith(b"Bearer")
     assert _request(lan_app, "/api/v1/datasets", [_bearer("wrong")])[0] == 401
@@ -215,17 +213,25 @@ def test_tauri_origins_are_allowed_only_while_the_token_is_on(tmp_path: Path, la
 HOST = (b"host", b"127.0.0.1:8000")
 
 
+CLIENT = (b"x-veyltrace-client", b"console")
+
+
 @pytest.mark.parametrize(
     ("headers", "refused"),
     [
         ([HOST, (b"origin", b"https://evil.example")], True),
+        ([HOST, (b"origin", b"https://evil.example"), CLIENT], True),
         ([HOST, (b"origin", b"null")], True),
-        ([HOST, (b"origin", b"tauri://localhost")], True),  # app origins need the token
+        ([HOST, (b"origin", b"tauri://localhost"), CLIENT], True),  # app origins need the token
         ([HOST, (b"sec-fetch-site", b"cross-site")], True),
-        ([HOST, (b"origin", b"http://127.0.0.1:8000")], False),  # the served console
-        ([HOST, (b"origin", VITE.encode())], False),
+        # #685: a browser request must also be non-simple, so a same-site form cannot post either
+        ([HOST, (b"origin", b"http://127.0.0.1:8000")], True),
+        ([HOST, (b"sec-fetch-site", b"same-origin")], True),
+        ([HOST, (b"origin", b"http://127.0.0.1:8000"), CLIENT], False),  # the served console
+        ([HOST, (b"origin", VITE.encode()), CLIENT], False),
+        ([HOST, (b"origin", VITE.encode()), (b"authorization", b"Bearer x")], False),
         ([HOST], False),  # curl, the CLI
-        ([HOST, (b"sec-fetch-site", b"same-origin")], False),
+        ([HOST, (b"sec-fetch-site", b"same-origin"), CLIENT], False),
     ],
 )
 def test_cross_site_posts_are_refused_on_an_open_gateway(
@@ -246,11 +252,16 @@ def test_loopback_without_auth_needs_no_token(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("changes", [{"host": "0.0.0.0"}, {"auth_required": True}])
-def test_app_refuses_to_serve_unauthenticated_when_auth_is_needed(
+def test_an_app_that_needs_auth_with_no_device_refuses_everything_but_health(
     tmp_path: Path, changes: dict[str, Any]
 ) -> None:
-    with pytest.raises(ConfigError, match="bearer token"):
-        create_app(_settings(**changes), config_dir=CONFIG, runs=tmp_path)
+    """#685: a gateway that needs a token may start before any device is paired (a code pairs the
+    first one), but until then it serves nothing except the probe and the claim."""
+    app = create_app(_settings(**changes), config_dir=CONFIG, runs=tmp_path)
+    assert _request(app, "/api/v1/datasets")[0] == 401
+    assert _request(app, "/api/v1/datasets", [_bearer()])[0] == 401
+    assert _request(app, "/api/v1/devices")[0] == 401
+    assert _request(app, "/api/v1/health")[0] == 200
 
 
 def test_loopback_with_auth_required_checks_the_token(tmp_path: Path) -> None:
@@ -281,18 +292,6 @@ def test_malformed_token_file_is_a_config_error(tmp_path: Path) -> None:
     path.write_bytes(b"not a hash\n")
     with pytest.raises(ConfigError, match="pair"):
         load_token_sha256(path)
-
-
-def test_resolve_token_rules(tmp_path: Path) -> None:
-    path = tmp_path / "token.sha256"
-    assert resolve_token(_settings(), path) is None
-    with pytest.raises(ConfigError, match="not loopback"):
-        resolve_token(_settings(host="192.168.1.5"), path)
-    with pytest.raises(ConfigError, match="auth_required"):
-        resolve_token(_settings(auth_required=True), path)
-    store_token(TOKEN, path)
-    assert resolve_token(_settings(host="192.168.1.5"), path) == token_sha256(TOKEN)
-    assert resolve_token(_settings(), path) is None  # loopback stays open unless auth_required
 
 
 def test_token_path_is_under_the_data_root(tmp_path: Path) -> None:
@@ -346,10 +345,8 @@ def test_a_forwarded_host_name_turns_the_token_on(tmp_path: Path) -> None:
     settings = _settings(allowed_hosts=FORWARDED, auth_required=False)
     assert auth_needed(settings)
     assert not auth_needed(_settings(allowed_hosts=("127.0.0.1", "localhost", "[::1]", "127.0.0.2")))
-    with pytest.raises(ConfigError, match="bearer token"):
-        create_app(settings, config_dir=CONFIG, runs=tmp_path)
-    with pytest.raises(ConfigError, match="allowed_hosts"):
-        resolve_token(settings, tmp_path / "token.sha256")
+    unpaired = create_app(settings, config_dir=CONFIG, runs=tmp_path)
+    assert _request(unpaired, "/api/v1/datasets", [(b"host", b"box.tail1234.ts.net")])[0] == 401
     app = create_app(settings, config_dir=CONFIG, runs=tmp_path, token_sha256=token_sha256(TOKEN))
     host = (b"host", b"box.tail1234.ts.net")
     assert _request(app, "/api/v1/datasets", [host])[0] == 401
@@ -369,10 +366,21 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def test_allow_lan_without_a_token_exits_4(data_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["--host", "0.0.0.0", "--port", "8101", "--allow-lan"]) == ConfigError.exit_code == 4
-    err = capsys.readouterr().err
-    assert "pair" in err and str(token_path(data_root)) in err
+def test_lan_bind_without_allow_lan_exits_4(data_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["--host", "0.0.0.0", "--port", "8101"]) == ConfigError.exit_code == 4
+    assert cli.main(["--port", "8101", "--lan-port", "8443"]) == 4
+    assert "--allow-lan" in capsys.readouterr().err
+    assert not (data_root / "gateway" / "tls").exists()  # refused before anything was generated
+
+
+def test_plain_http_off_loopback_cannot_start(data_root: Path, monkeypatch: pytest.MonkeyPatch,
+                                              capsys: pytest.CaptureFixture[str]) -> None:  # fmt: skip
+    """#685: plain HTTP binds loopback only; without TLS files and with tls_auto off it is exit 4."""
+    settings = dataclasses.replace(load_settings(CONFIG), tls_auto=False)
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    seen = _capture_uvicorn(monkeypatch)
+    assert cli.main(["--host", "0.0.0.0", "--port", "8101", "--allow-lan"]) == 4
+    assert "plain HTTP binds loopback only" in capsys.readouterr().err and not seen
 
 
 def _capture_uvicorn(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -387,23 +395,29 @@ def _capture_uvicorn(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return seen
 
 
-def test_allow_lan_with_a_token_serves_with_auth(
+def test_allow_lan_serves_https_with_a_generated_certificate_and_the_v1_token(
     data_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """#685: a v1.0 token keeps working (migrated as a device-scope device), and the LAN bind gets a
+    self-signed certificate instead of plain HTTP."""
     store_token(TOKEN, token_path(data_root))
     seen = _capture_uvicorn(monkeypatch)
     assert cli.main(["--host", "0.0.0.0", "--port", "8101", "--allow-lan"]) == 0
-    assert (seen["host"], seen["port"]) == ("0.0.0.0", 8101) and "ssl_certfile" not in seen
+    assert (seen["host"], seen["port"]) == ("0.0.0.0", 8101)
+    assert seen["ssl_certfile"] == str(data_root / "gateway" / "tls" / "cert.pem")
     assert seen["timeout_graceful_shutdown"] == cli.SHUTDOWN_GRACE_S  # so the job runner is closed
-    assert "plain HTTP" in capsys.readouterr().err
+    assert seen["proxy_headers"] is False  # review of #685: X-Forwarded-For must not set the client
+    err = capsys.readouterr().err
+    assert "self-signed" in err and "certificate SHA-256" in err
     assert _request(seen["app"], "/api/v1/datasets")[0] == 401
     assert _request(seen["app"], "/api/v1/datasets", [_bearer()])[0] == 200
+    assert _request(seen["app"], "/api/v1/devices", [_bearer()])[0] == 403  # device scope (review)
 
 
 def test_tls_keys_are_passed_to_uvicorn(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (data_root / "tls").mkdir(parents=True)
     for name in ("cert.pem", "key.pem"):
-        (data_root / "tls" / name).write_bytes(b"pem\n")
+        (data_root / "tls" / name).write_bytes(b"pem\n")  # the loopback listener: not read here
     settings = dataclasses.replace(load_settings(CONFIG), tls_cert="tls/cert.pem", tls_key="tls/key.pem")
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     seen = _capture_uvicorn(monkeypatch)
@@ -438,72 +452,6 @@ def test_gateway_entries_pin_blas_threads(module: str) -> None:
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "['1', '1', '3']"
     assert importlib.import_module(module).THREAD_ENV == core_cli.THREAD_ENV
-
-
-# --- pairing ----------------------------------------------------------------------------------
-
-
-def test_pair_json_mints_and_stores_the_token(data_root: Path) -> None:
-    out = io.StringIO()
-    assert pair.main(["--json", "--url", "https://box.tailnet.ts.net"], out=out) == 0
-    line = json.loads(out.getvalue())
-    token = line["token"]
-    assert len(token) >= 43 and line["url"] == "https://box.tailnet.ts.net"
-    assert load_token_sha256(token_path(data_root)) == token_sha256(token)
-    assert json.loads(line["pair"]) == {
-        "token": token,
-        "url": "https://box.tailnet.ts.net",
-        "veyltrace_pair": 1,
-    }
-    assert "?" not in line["url"] and "token=" not in line["pair"]  # never in a URL query
-
-
-def test_pair_prints_url_token_and_qr(data_root: Path) -> None:
-    out = io.StringIO()
-    assert pair.main(["--url", "http://192.168.1.5:8101/"], out=out) == 0
-    text = out.getvalue()
-    stored = load_token_sha256(token_path(data_root))
-    token = next(line.split()[-1] for line in text.splitlines() if line.strip().startswith("Token:"))
-    assert token_sha256(token) == stored
-    assert "URL:   http://192.168.1.5:8101\n" in text
-    assert "▀" in text or "█" in text  # the compact terminal QR code's block glyphs
-    first = token
-    assert pair.main(["--no-qr", "--url", "http://192.168.1.5:8101"], out=io.StringIO()) == 0
-    assert load_token_sha256(token_path(data_root)) != token_sha256(first)  # pairing rotates
-
-
-def test_pair_through_the_module_entry(data_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["pair", "--json", "--url", "http://10.0.0.2:8101"]) == 0
-    assert json.loads(capsys.readouterr().out)["url"] == "http://10.0.0.2:8101"
-    assert load_token_sha256(token_path(data_root)) is not None
-
-
-def test_pair_refuses_a_non_http_url(data_root: Path) -> None:
-    assert pair.main(["--url", "ftp://x"], out=io.StringIO()) == 2
-    assert load_token_sha256(token_path(data_root)) is None
-
-
-def test_pair_warns_about_a_loopback_url(data_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert pair.main(["--json"]) == 0  # default api.host is loopback: a phone cannot use it
-    captured = capsys.readouterr()
-    assert json.loads(captured.out)["url"] == "http://127.0.0.1:8000"
-    assert "loopback" in captured.err and "--url" in captured.err and "--host" in captured.err
-    assert pair.main(["--json", "--url", "https://box.tail1234.ts.net"]) == 0
-    # No warning; not `err == ""`, because a health-probe thread of an earlier test may log to
-    # stderr while this one runs (seen once in the #679 final review).
-    assert "loopback" not in capsys.readouterr().err
-    assert pair.loopback_warning("http://[::1]:8101") is not None
-    assert pair.loopback_warning("http://192.168.1.5:8101") is None
-
-
-def test_gateway_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pair, "lan_address", lambda: "192.168.1.5")
-    assert pair.gateway_url(_settings(host="0.0.0.0", port=8101)) == "http://192.168.1.5:8101"
-    assert pair.gateway_url(_settings(host="::", port=8101)) == "http://192.168.1.5:8101"
-    assert pair.gateway_url(_settings(host="::1", port=8101)) == "http://[::1]:8101"
-    assert pair.gateway_url(_settings(host="box.lan", port=1)) == "http://box.lan:1"
-    tls = _settings(host="10.0.0.2", port=8101, tls_cert="c.pem", tls_key="k.pem")
-    assert pair.gateway_url(tls) == "https://10.0.0.2:8101"
 
 
 # --- the built console, same origin ----------------------------------------------------------

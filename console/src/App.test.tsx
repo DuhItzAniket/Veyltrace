@@ -11,7 +11,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   window.localStorage.clear();
-  setConnection({ origin: "", token: "" });
+  setConnection({ origin: "", token: "", pin: "" });
   applyTheme("system", false);
 });
 
@@ -29,7 +29,12 @@ describe("app shell", () => {
     render(<App />);
     expect(screen.getByRole("heading", { level: 1, name: "Veyltrace console" })).toBeTruthy();
     const nav = within(screen.getByRole("navigation", { name: "Main" }));
-    expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual(["Cases", "Live", "Connection"]);
+    expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual([
+      "Cases",
+      "Live",
+      "Devices",
+      "Connection",
+    ]);
     expect(screen.getByRole("main")).toBeTruthy();
   });
 
@@ -102,14 +107,14 @@ describe("connection", () => {
     const calls = stubGateway();
     renderAt("/connection");
     fireEvent.change(await screen.findByLabelText("Gateway URL"), {
-      target: { value: "http://192.0.2.10:8000/" },
+      target: { value: "https://192.0.2.10:8443/" },
     });
     fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "s3cret-token" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and open cases" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Cases" })).toBeTruthy();
-    expect(loadConnection()).toEqual({ origin: "http://192.0.2.10:8000", token: "s3cret-token" });
+    expect(loadConnection()).toEqual({ origin: "https://192.0.2.10:8443", token: "s3cret-token", pin: "" });
     const later = calls.filter((c) => c.url.pathname === "/api/v1/datasets").at(-1);
-    expect(later?.url.origin).toBe("http://192.0.2.10:8000");
+    expect(later?.url.origin).toBe("https://192.0.2.10:8443");
     expect(later?.headers.get("authorization")).toBe("Bearer s3cret-token");
     expect(calls.every((c) => !c.url.search.includes("s3cret"))).toBe(true);
   });
@@ -215,8 +220,9 @@ describe("connection", () => {
 
   it("reads the pairing QR text and refuses anything else", () => {
     const text = '{"token":"t0k","url":"http://192.168.1.5:8107/","veyltrace_pair":1}';
-    expect(parsePairing(text)).toEqual({ origin: "http://192.168.1.5:8107", token: "t0k" });
-    expect(parsePairing('{"token":"t","url":"http://x","veyltrace_pair":2}')).toBeNull();
+    expect(parsePairing(text)).toEqual({ version: 1, origin: "http://192.168.1.5:8107", token: "t0k" });
+    // A v2 payload carries a code, never a token.
+    expect(parsePairing('{"token":"t","url":"https://x","veyltrace_pair":2}')).toBeNull();
     expect(parsePairing('{"token":"t","url":"ftp://x","veyltrace_pair":1}')).toBeNull();
     expect(parsePairing("not json")).toBeNull();
   });
