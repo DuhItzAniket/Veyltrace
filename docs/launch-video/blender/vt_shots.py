@@ -26,10 +26,16 @@ FRAMES_DIR = os.environ.get("VT_FRAMES", "C:/Users/Luikz/veyltrace-logs/video/st
 LINE = "Root" + chr(0x2011) + "cause analysis you can check."
 
 # Trial results per candidate, T1..T10 (P pass, F fail, U untestable, - not applicable); T1-T4 are
-# mandatory. They are the console's synth-confirmed fixture (console/src/fixtures/synth-confirmed/
-# verdict.json): T7 and T10 do not apply to these candidates, so Causentra omits them and their
-# arches stay dark (docs/engines/09-causentra.md section 3.4). make_textures.py uses the same strings.
-TRIALS = {"frontend": "FPPPUF-UP-", "checkout": "FPPPUF-PP-", "payment": "PPPPUF-PP-"}
+# mandatory. They are the console's synth-ai-record fixture (console/src/fixtures/synth-ai-record/
+# verdict.json, CONFIRMED on checkout, AI on): a trial that does not apply is omitted, so its arch
+# stays dark (docs/engines/09-causentra.md section 3.4). make_textures.py uses the same strings.
+TRIALS = {
+    "checkout": "PPPPPF-PP-",
+    "frontend": "FPPPFF-UP-",
+    "recommend": "FUPPFF-FP-",
+    "payment": "FUPPFF-FF-",
+    "cart": "FUPPFFFFF-",
+}
 
 # 4:5 (LinkedIn) framing per shot: share of the master's width kept, and horizontal shift.
 # render.py fits the camera on width with this share; on the white page the extra height is free.
@@ -191,7 +197,7 @@ def sh02(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     scene = _base(res, samples, pct, 96)
     city = vt_city.build_city(1, 110)
     vt_lib.studio_lights((0, 1.0, 0.5), r=13)
-    vt_city.fault(city, "payment", ["payment", "checkout", "frontend"], frame=8, ripple_frames=12)
+    vt_city.fault(city, "checkout", ["checkout", "frontend"], frame=8, ripple_frames=24)
     cue(8, "sputter")
     for f in (44, 56, 68, 80):  # the beacon's blinks (vt_city.fault: entry pulses every 12 frames)
         cue(f, "alert_ping")
@@ -506,7 +512,7 @@ def sh05(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     # the podium: the three candidates hop up to their ranks, one thunk each
     steps = stn["Causatrix"]["steps"]
     for i, (rank, name, style) in enumerate(
-        ((1, "payment", "dome"), (2, "checkout", "cube"), (3, "frontend", "cube"))
+        ((1, "checkout", "cube"), (2, "frontend", "cube"), (3, "recommend", "tall"))
     ):
         sx, h = steps[rank]
         p = vt_stations.pawn(name, (x + sx, y - 1.5, 0.06), style, scale=0.32)
@@ -553,36 +559,37 @@ def sh06(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     aim = (-0.15, -0.1, 1.55)
     vt_lib.studio_lights((0, 0, 1.2), r=6)
     lab = vt_stations.detective_lab((0, 0, 0))
-    xs = {"payment": -0.3, "checkout": 0.45, "frontend": 1.2}
+    xs = {"checkout": -0.3, "frontend": 0.45, "recommend": 1.2}
     pawns = [
         vt_stations.pawn(n, (x, -0.2, 1.12), st, scale=0.24)
         for n, x, st in (
-            ("payment", xs["payment"], "dome"),
             ("checkout", xs["checkout"], "cube"),
             ("frontend", xs["frontend"], "cube"),
+            ("recommend", xs["recommend"], "tall"),
         )
     ]
     vt_stations.plaque("Relentra", "Explain", (-1.2, -0.85, 1.06), scale=0.7, face=cam1)
-    tags = [vt_stations.ai_tag(pawns[0], h=2.3), vt_stations.ai_tag(pawns[1], h=2.3)]
+    tags = [vt_stations.ai_tag(pawns[0], h=2.3), vt_stations.ai_tag(pawns[2], h=2.3)]
     for t in tags:
         t.scale = (0.0, 0.0, 0.0)
         key(t, "scale", 1)
-    # the lens drifts over each candidate; it proposes payment, then checkout, and passes frontend
+    # the lens drifts over each candidate: it proposes checkout, passes frontend, proposes recommend
+    # (synth-ai-record's two proposals; Causentra later admits the first and rejects the second)
     lens = lab["lens"]
     for f, lx, lz in (
         (1, 0.5, 2.4),
-        (22, xs["payment"], 1.9),
-        (40, xs["payment"] + 0.04, 1.94),
-        (60, xs["checkout"], 1.9),
-        (76, xs["checkout"] + 0.04, 1.94),
-        (94, xs["frontend"], 1.92),
-        (106, xs["frontend"], 1.96),
-        (n_f, xs["frontend"] + 0.2, 2.2),
+        (22, xs["checkout"], 1.9),
+        (40, xs["checkout"] + 0.04, 1.94),
+        (58, xs["frontend"], 1.92),
+        (70, xs["frontend"] + 0.04, 1.96),
+        (88, xs["recommend"], 1.9),
+        (104, xs["recommend"] + 0.04, 1.94),
+        (n_f, xs["recommend"] + 0.2, 2.2),
     ):
-        lens.location = (lx, -0.25, lz)
+        lens.location = (lx, 0.25, lz)  # just behind the candidates, so their rings read in front
         key(lens, "location", f)
     cue(4, "whoosh_soft")
-    for t, f in zip(tags, (32, 68), strict=True):
+    for t, f in zip(tags, (32, 96), strict=True):
         _pop(t, f, 1.0)
         cue(f, "hm")
         cue(f + 4, "trial_untestable")
@@ -597,9 +604,9 @@ def sh06(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     bot.emote(1, "focus", look=(0.6, -0.1))
     bot.emote(30, "focus", look=(0.5, -0.1))
     bot.emote(38, "curious", look=(0.5, 0.2))  # first ring: head tilts one way
-    bot.blink(52)
-    bot.emote(66, "curious", look=(0.6, 0.2))
-    bot.emote(74, "doubt", look=(0.6, 0.1))  # second ring: tilts the other way, one eye narrowed
+    bot.blink(56)
+    bot.emote(90, "curious", look=(0.7, 0.2))
+    bot.emote(100, "doubt", look=(0.7, 0.1))  # second ring: tilts the other way, one eye narrowed
     bot.blink(100)
     _finish(bot, 1, n_f)
     return scene
@@ -613,7 +620,8 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
 
     Proposed or not, each candidate meets T1 first. An arch's lamp flashes the result as a candidate
     passes under it. Candidates that failed a mandatory trial (T1-T4, green caps) are turned aside;
-    payment passed all four, the gate opens and CONFIRMED lights up.
+    checkout passed all four, the gate opens and CONFIRMED lights up. Results, proposals and the
+    verdict are the console's synth-ai-record fixture (the case the laptop shows in shot 9).
     """
     n_f = 192
     scene = _base(res, samples, pct, n_f)
@@ -635,16 +643,24 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     for d in (g.door_l, g.door_r):
         key(d, "rotation_euler", 1)
 
-    styles = {"frontend": "cube", "checkout": "cube", "payment": "dome"}
-    start = {"frontend": 1, "checkout": 25, "payment": 49}
-    queue = {"frontend": -18.4, "checkout": -19.7, "payment": -21.0}
-    y_stop, walk = -1.35, 76
+    # every candidate in the decision pool walks the arches, root last; each then waits on its own
+    # spot before the gate (the five slate candidates of the synth-ai-record fixture)
+    order = [
+        "recommend",
+        "cart",
+        "payment",
+        "frontend",
+        "checkout",
+    ]  # recommend first: its proposal is rejected at the entrance
+    styles = {"frontend": "cube", "checkout": "cube", "payment": "dome", "recommend": "tall", "cart": "tall"}
+    slot = {"cart": -1.4, "payment": -0.7, "recommend": 0.7, "frontend": 1.4, "checkout": 0.0}
+    start = {n: 1 + 14 * i for i, n in enumerate(order)}
+    queue = {n: -18.4 - 1.3 * i for i, n in enumerate(order)}
+    y_stop, walk = -1.2, 70
     pawns = {}
-    for n in TRIALS:
-        p = vt_stations.pawn(n, (0, queue[n], 0.06), styles[n], scale=0.5)
+    for n in order:
+        p = vt_stations.pawn(n, (0, queue[n], 0.06), styles[n], scale=0.45)
         pawns[n] = p
-        if n in ("payment", "checkout"):
-            vt_stations.ai_tag(p, h=2.4)
         f0 = start[n]
         ya = queue[n]
         key(p.root, "location", 1)
@@ -653,7 +669,8 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
             t = (f - f0) / walk
             y = ya + (y_stop - ya) * vt_lib.ease_io(t)
             hopz = 0.06 + 0.12 * abs(math.sin(math.pi * (y - ya) / 0.75))  # little hops, ~2 per arch
-            p.root.location = (0.0, y, hopz)
+            side = slot[n] * vt_lib.ease_io(min(max((y + 2.4) / 1.2, 0.0), 1.0))  # past the last arch
+            p.root.location = (side, y, hopz)
             key(p.root, "location", f)
             # lamp flashes when this candidate passes under an arch (T_k is arch index 10 - k)
             for i, ay in enumerate(arch_y):
@@ -668,17 +685,39 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
                     vt_stations.set_trial(g, i, st, f + 8)
                     vt_stations.set_trial(g, i, "idle", f + 14)
             last_y = y
-    # the decision: candidates that failed a mandatory trial step aside and dim
-    dec = start["payment"] + walk + 6  # 131
-    for n, side in (("frontend", -1), ("checkout", 1)):
+    # Relentra's two proposals arrive with their candidates. checkout's was admitted (its ring stays;
+    # checkout is a slate candidate, so it keeps origin = slate and has no T10). recommend's was
+    # rejected at admission (claim_false: no supporting claim holds): its ring flashes red and breaks.
+    vt_stations.ai_tag(pawns["checkout"], h=2.4)
+    rej = vt_stations.ai_tag(pawns["recommend"], h=2.4)
+    f_rej = 20
+    key(rej, "scale", f_rej)
+    rej.scale = (1.2, 1.2, 1.2)
+    key(rej, "scale", f_rej + 4)
+    rej.scale = (0.0, 0.0, 0.0)
+    key(rej, "scale", f_rej + 12)
+    flash = vt_lib.torus("reject_flash", 0.8, 0.09, (0, 0, 2.4), vt_lib.mat_emit("reject", PAL["fault"], 0.0))
+    flash.parent = pawns["recommend"].root
+    rm = bpy.data.materials["reject"]
+    for f, e in ((1, 0.0), (f_rej, 0.0), (f_rej + 2, 3.0), (f_rej + 14, 0.0)):
+        vt_lib.set_emission(rm, e, f)
+    for f, sc in ((1, 0.0), (f_rej - 1, 0.0), (f_rej, 1.0), (f_rej + 14, 1.9), (f_rej + 15, 0.0)):
+        flash.scale = (sc, sc, sc)
+        key(flash, "scale", f)
+    cue(f_rej + 2, "trial_fail")
+    # the decision: candidates that failed a mandatory trial (all but checkout) turn aside and dim
+    dec = start["checkout"] + walk + 6  # 133
+    for n in order[:-1]:
         p = pawns[n]
-        p.root.location = (0.0, y_stop, 0.06)
+        sx = slot[n]
+        sgn = 1 if sx > 0 else -1
+        p.root.location = (sx, y_stop, 0.06)
         key(p.root, "location", dec - 2)
-        p.root.location = (side * 1.45, y_stop - 0.4, 0.06)
+        p.root.location = (sx + sgn * 0.35, y_stop - 0.45, 0.06)
         key(p.root, "location", dec + 12)
         p.root.rotation_euler = (0, 0, 0)
         key(p.root, "rotation_euler", dec)
-        p.root.rotation_euler = (0, side * math.radians(6), side * math.radians(-20))
+        p.root.rotation_euler = (0, sgn * math.radians(6), sgn * math.radians(-20))
         key(p.root, "rotation_euler", dec + 12)
         win = bpy.data.materials[f"win_pawn_{n}"]
         b = win.node_tree.nodes["Principled BSDF"]
@@ -687,7 +726,7 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
             b.inputs["Emission Strength"].default_value = stv
             b.inputs["Base Color"].keyframe_insert("default_value", frame=f)
             b.inputs["Emission Strength"].keyframe_insert("default_value", frame=f)
-    # the gate opens (with overshoot), the seal and CONFIRMED light green, payment goes through
+    # the gate opens (with overshoot), the seal and CONFIRMED light green, checkout goes through
     for d, sgn in ((g.door_l, 1), (g.door_r, -1)):
         key(d, "rotation_euler", dec + 4)
         d.rotation_euler = (0, 0, sgn * math.radians(78))
@@ -707,7 +746,7 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     vt_lib.set_emission(g.verdict_mat, 0.0, dec + 10)
     vt_lib.set_emission(g.verdict_mat, 3.2, dec + 18)  # a bright flash with bloom ...
     vt_lib.set_emission(g.verdict_mat, 2.4, dec + 30)  # ... settling to a steady glow
-    pay = pawns["payment"].root
+    pay = pawns["checkout"].root
     pay.location = (0.0, y_stop, 0.06)
     key(pay, "location", dec + 20)
     pay.location = (0.0, 1.6, 0.06)
@@ -715,7 +754,7 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     # camera: tracks the corridor, then settles on the gate by the decision and holds on CONFIRMED
     cam = _rig_camera(
         [
-            (1, (3.4, -21.5, 1.4), (0.0, -17.0, 0.6), 30),
+            (1, (3.8, -26.5, 1.6), (0.0, -20.0, 0.6), 30),
             (110, (4.6, -10.5, 2.2), (0.0, -5.0, 1.0), 32),
             (dec + 6, cam_end, aim_end, 28),
             (n_f, cam_push, aim_end, 29),
@@ -730,6 +769,8 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     bot.at(dec, yaw=35)
     bot.at(n_f, yaw=30)
     bot.emote(1, "focus", look=(0.6, -0.4))
+    bot.emote(22, "doubt", look=(0.6, -0.3))  # a proposal is not evidence: the ring breaks
+    bot.emote(36, "focus", look=(0.6, -0.4))
     bot.blink(60)
     bot.emote(dec - 6, "focus", look=(0.5, 0.3))
     bot.hop(dec + 12, height=0.4, dur=16)

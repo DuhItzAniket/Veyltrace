@@ -26,11 +26,12 @@ BAD = (192, 38, 45)
 BAD_WEAK = (253, 236, 236)
 
 # Trial results per candidate, as the arches show them in shot 7 (T1-T4 are mandatory; "-" = not
-# applicable, omitted as the console omits it). From the console's synth-confirmed fixture.
+# applicable, omitted as the console omits it). From the console's synth-ai-record fixture, the
+# case the film follows; the final render shows that fixture's real verdict view instead.
 TRIALS = {
-    "payment": "PPPPUF-PP-",
-    "checkout": "FPPPUF-PP-",
-    "frontend": "FPPPUF-UP-",
+    "checkout": "PPPPPF-PP-",
+    "frontend": "FPPPFF-UP-",
+    "recommend": "FUPPFF-FP-",
 }
 
 
@@ -104,10 +105,10 @@ def console_placeholder(out: Path, w: int = 2560, h: int = 1600) -> None:
     d.ellipse((x0 + 60, y + 60, x0 + 180, y + 180), outline=GREEN, width=10)
     d.line([(x0 + 90, y + 122), (x0 + 114, y + 146), (x0 + 152, y + 98)], fill=GREEN, width=12, joint="curve")
     d.text((x0 + 220, y + 100), "CONFIRMED", font=font(104), fill=TEXT, anchor="lm")
-    d.text((x0 + 220, y + 200), "Root cause: payment", font=font(60), fill=TEXT, anchor="lm")
+    d.text((x0 + 220, y + 200), "Root cause: checkout", font=font(60), fill=TEXT, anchor="lm")
     d.text(
         (x0 + 220, y + 282),
-        "All mandatory trials passed for payment (T1, T2, T3, T4)",
+        "All mandatory trials passed for checkout (T1, T2, T3, T4)",
         font=font(32),
         fill=MUTED,
         anchor="lm",
@@ -119,7 +120,7 @@ def console_placeholder(out: Path, w: int = 2560, h: int = 1600) -> None:
     d.rounded_rectangle(
         (x0 + 50, y + 90, x0 + 250, y + 136), radius=10, fill=GREEN_WEAK, outline=GREEN, width=2
     )
-    d.text((x0 + 150, y + 113), "payment", font=font(28), fill=GREEN_STRONG, anchor="mm")
+    d.text((x0 + 150, y + 113), "checkout", font=font(28), fill=GREEN_STRONG, anchor="mm")
     # ranked candidates
     y += 200
     d.rounded_rectangle((x0, y, x1, h - 80), radius=18, fill=SURFACE, outline=BORDER, width=2)
