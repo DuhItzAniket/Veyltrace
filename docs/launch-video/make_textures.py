@@ -97,21 +97,22 @@ def console_placeholder(out: Path, w: int = 2560, h: int = 1600) -> None:
     # verdict card
     x0, x1 = 110, w - 110
     y = 170
-    d.rounded_rectangle((x0, y, x1, y + 300), radius=18, fill=SURFACE, outline=BORDER, width=2)
-    d.rectangle((x0, y + 8, x0 + 12, y + 292), fill=GREEN)
-    d.ellipse((x0 + 60, y + 60, x0 + 160, y + 160), outline=GREEN, width=8)
-    d.line([(x0 + 85, y + 112), (x0 + 105, y + 132), (x0 + 138, y + 90)], fill=GREEN, width=10, joint="curve")
-    d.text((x0 + 200, y + 92), "CONFIRMED", font=font(76), fill=TEXT, anchor="lm")
-    d.text((x0 + 200, y + 172), "Root cause: payment", font=font(44), fill=TEXT, anchor="lm")
+    # the headline is drawn large: the film reads it from a wide shot (shot 9)
+    d.rounded_rectangle((x0, y, x1, y + 340), radius=18, fill=SURFACE, outline=BORDER, width=2)
+    d.rectangle((x0, y + 8, x0 + 12, y + 332), fill=GREEN)
+    d.ellipse((x0 + 60, y + 60, x0 + 180, y + 180), outline=GREEN, width=10)
+    d.line([(x0 + 90, y + 122), (x0 + 114, y + 146), (x0 + 152, y + 98)], fill=GREEN, width=12, joint="curve")
+    d.text((x0 + 220, y + 100), "CONFIRMED", font=font(104), fill=TEXT, anchor="lm")
+    d.text((x0 + 220, y + 200), "Root cause: payment", font=font(60), fill=TEXT, anchor="lm")
     d.text(
-        (x0 + 200, y + 240),
+        (x0 + 220, y + 282),
         "All mandatory trials passed for payment (T1, T2, T3, T4)",
         font=font(32),
         fill=MUTED,
         anchor="lm",
     )
     # candidate set
-    y += 340
+    y += 380
     d.rounded_rectangle((x0, y, x1, y + 160), radius=18, fill=SURFACE, outline=BORDER, width=2)
     d.text((x0 + 50, y + 50), "Candidate set", font=font(36), fill=TEXT, anchor="lm")
     d.rounded_rectangle(

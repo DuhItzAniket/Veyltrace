@@ -92,6 +92,16 @@ def boing(dur: float = 0.35, f_a: float = 300, f_b: float = 700) -> np.ndarray:
     return np.sin(ph) * env(n, 0.005, 0.09) * 0.6
 
 
+def hm(dur: float = 0.7) -> np.ndarray:
+    """A soft, questioning glass tone: a sine that dips a whole tone, with a slow vibrato."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f = np.geomspace(A5, G5, n) * (1 + 0.006 * np.sin(2 * np.pi * 5.5 * t))
+    ph = 2 * np.pi * np.cumsum(f) / SR
+    y = (np.sin(ph) + 0.25 * np.sin(2 * ph)) * env(n, 0.08, 0.25)
+    return y * 0.35
+
+
 def mix(*parts: np.ndarray) -> np.ndarray:
     """Sum cues of different lengths (zero-padded)."""
     n = max(len(p) for p in parts)
@@ -120,6 +130,13 @@ CUES = {
     "shimmer": lambda: sum(
         bell(f, 1.5, decay=0.4) * (0.25 / (i + 1)) for i, f in enumerate((C6, 1318.5, 1568.0))
     ),
+    # Signalyth's rings: one chime per level, rising up the C major scale
+    **{
+        f"chime{k}": (lambda f=f: bell(f, 0.7, decay=0.18) * 0.4)
+        for k, f in enumerate((C5, D5, E5, G5, A5, C6))
+    },
+    "clack": lambda: mix(tick(0.04) * 0.8, thud(420, 0.08) * 0.35),  # the loom's shuttle
+    "hm": hm,  # Relentra's soft, glassy "hm" as it proposes
 }
 
 

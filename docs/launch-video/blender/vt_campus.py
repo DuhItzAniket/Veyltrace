@@ -38,7 +38,9 @@ def build_campus(
     face: tuple[float, float, float] = OVERVIEW_CAM,
     letters: bool = True,
     letter_size: float = 2.3,
+    faces: dict[str, tuple[float, float, float]] | None = None,
 ) -> dict[str, object]:
+    """Build the campus; plaques turn to ``face`` (or, per station, to ``faces[name]``)."""
     out: dict[str, object] = {}
     pos = {name: (x, y) for name, _lane, (x, y), _p in STATIONS}
     # each district is named by big standing letters
@@ -68,13 +70,14 @@ def build_campus(
     x, y = pos["Causentra"]
     gate = st.courthouse_gate((x, y, 0), spacing=1.0)
     gate.root.scale = (0.6, 0.6, 0.6)
+    gate.verdict.hide_render = True  # undecided until shot 7: the campus never shows a verdict early
     out["Causentra"] = gate
     x, y = pos["Causivra"]
     v = st.receipt_vault((x, y, 0))
     v.root.scale = (0.6, 0.6, 0.6)
     out["Causivra"] = v
     for name, lane, (x, y), (px, py) in STATIONS:
-        st.plaque(name, lane, (x + px, y + py, 0.0), scale=1.0, face=face)
+        st.plaque(name, lane, (x + px, y + py, 0.0), scale=1.0, face=(faces or {}).get(name, face))
     # the route: the pipeline order, a green line on the page with packets riding it
     route = [(-19.5, -0.6), *[(x, y - 1.0) for _n, _l, (x, y), _p in STATIONS], (18.5, 3.0)]
     pts = [(rx, ry, 0.08) for rx, ry in route]

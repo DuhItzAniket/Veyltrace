@@ -123,11 +123,12 @@ def setup_render(
         c.use_auto_tile = True
         c.tile_size = 1024
     vs = scene.view_settings
-    # Standard keeps the page exactly white (AgX would grey it); the lighting is kept low enough
-    # that nothing else clips.
+    # Standard keeps the page exactly white (AgX would grey it). Exposure sits a little under 0 so
+    # white objects keep soft gradation; world_white lifts the page by the same amount, so the page
+    # itself still renders #ffffff (manager review, 5 Dec: "soft gradation, not flat white").
     vs.view_transform = "Standard"
     vs.look = "None"
-    vs.exposure = 0.0
+    vs.exposure = float(os.environ.get("VT_EXPOSURE", "-0.25"))
     r.image_settings.file_format = "PNG"
     r.image_settings.color_depth = "8"
 
@@ -200,7 +201,8 @@ def world_white(scene: bpy.types.Scene, light: float = 0.12, tint: RGBA = (0.9, 
     cam_bg = nt.nodes.new("ShaderNodeBackground")
     # VT_BGKEY=1 paints the page magenta so exposure_check.py can measure the objects alone.
     cam_bg.inputs["Color"].default_value = (1, 0, 1, 1) if os.environ.get("VT_BGKEY") else (1, 1, 1, 1)
-    cam_bg.inputs["Strength"].default_value = 1.0
+    # compensate the view exposure so the page lands on exactly 1.0 (#ffffff)
+    cam_bg.inputs["Strength"].default_value = 2.0 ** (-scene.view_settings.exposure)
     lit_bg = nt.nodes.new("ShaderNodeBackground")
     lit_bg.inputs["Color"].default_value = tint
     lit_bg.inputs["Strength"].default_value = light
@@ -228,7 +230,7 @@ def studio_lights(center: Vec3 = (0, 0, 0), r: float = 10.0, key_e: float = 1.0)
         size=0.7 * r,
     )
     area_light(
-        "fill", (cx + 1.0 * r, cy - 0.7 * r, cz + 0.35 * r), center, 650 * k, (0.74, 0.84, 1.0, 1), size=r
+        "fill", (cx + 1.0 * r, cy - 0.7 * r, cz + 0.35 * r), center, 520 * k, (0.74, 0.84, 1.0, 1), size=r
     )
     area_light(
         "rim",

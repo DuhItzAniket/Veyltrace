@@ -179,17 +179,20 @@ def courthouse_gate(loc: Vec3 = (0, 0, 0), n_trials: int = 10, spacing: float = 
             g.door_l = hinge
         else:
             g.door_r = hinge
-    # the verdict label: one of the four real labels; appears when the gate decides
+    # the verdict label: one of the four real labels; appears when the gate decides. It is the key
+    # word of the film, so the plate spans the pillars' fronts and the letters glow (slight bloom).
     g.verdict_mat = mat_emit("verdict_glow", PAL["green"], 0.0, base=PAL["green"])
     plate = rbox(
         "gate_verdict_plate",
-        (2.9, 0.08, 0.62),
-        (0, -0.78, 3.62),
+        (4.7, 0.1, 0.95),
+        (0, -0.6, 3.22),
         mat_plastic("plate", PAL["white"], 0.4),
-        bevel=0.08,
+        bevel=0.1,
     )
     parent(plate, root)
-    g.verdict = text("gate_verdict", "CONFIRMED", 0.42, (0, -0.85, 3.62), mat=g.verdict_mat, extrude=0.03)
+    g.verdict = text(
+        "gate_verdict", "CONFIRMED", 0.66, (0, -0.68, 3.22), mat=g.verdict_mat, extrude=0.03, bevel=0.0
+    )
     parent(g.verdict, root)
     floor = rbox(
         "gate_floor",
@@ -355,23 +358,39 @@ def detective_lab(loc: Vec3 = (0, 0, 0)) -> dict[str, bpy.types.Object]:
         for sy in (-1, 1):
             leg = cyl(f"lab_leg{sx}{sy}", 0.07, 1.0, (sx * 1.8, sy * 0.85, 0.5), wood)
             parent(leg, root)
-    # the lens floats over the slate (Relentra studies the candidates; it touches nothing)
+    # the lens floats over the slate (Relentra studies the candidates; it touches nothing). It is a
+    # magnifier tipped toward the viewer: pale, softly lit violet glass with a highlight streak, in
+    # a brass rim, short handle. (Refractive glass went dark on the page, and see-through glass
+    # picked up the shadow-catcher floor as grey grain, so the glass is drawn, not simulated.)
     lens_root = empty("lens", (-0.75, -0.2, 2.15))
     lens_root.parent = root
-    rim = torus("lens_rim", 0.42, 0.05, (0, 0, 0), brass, rot=(math.radians(15), 0, 0))
+    lens_root.rotation_euler = (math.radians(55), 0, 0)
+    rim = torus("lens_rim", 0.32, 0.04, (0, 0, 0), brass)
     parent(rim, lens_root)
-    from vt_lib import mat_glass
-
-    glass = cyl(
-        "lens_glass",
-        0.4,
-        0.03,
-        (0, 0, 0),
-        mat_glass("lens_glass", (0.85, 0.8, 1.0, 1)),
-        rot=(math.radians(15), 0, 0),
-    )
+    lens_mat = mat_emit("lens_glass_toon", (0.9, 0.88, 1.0, 1.0), 0.35, base=(0.88, 0.86, 1.0, 1.0))
+    lens_mat.node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value = 1.0
+    glass = cyl("lens_glass", 0.3, 0.02, (0, 0, 0), lens_mat)
     parent(glass, lens_root)
-    handle = cyl("lens_handle", 0.045, 0.5, (0.62, 0.0, 0.0), wood, rot=(0, math.radians(90), 0))
+    shine = torus(
+        "lens_shine",
+        0.2,
+        0.018,
+        (0, 0, 0.02),
+        mat_emit("lens_shine", PAL["white"], 1.2),
+        arc=math.radians(70),
+    )
+    shine.rotation_euler = (0, 0, math.radians(100))
+    parent(shine, lens_root)
+    collar = cyl("lens_collar", 0.05, 0.1, (0.38, 0.0, 0.0), brass, rot=(0, math.radians(90), 0))
+    parent(collar, lens_root)
+    handle = cyl(
+        "lens_handle",
+        0.045,
+        0.3,
+        (0.57, 0.0, 0.0),
+        mat_plastic("lens_grip", PAL["green_dark"], 0.4),
+        rot=(0, math.radians(90), 0),
+    )
     parent(handle, lens_root)
     # no light beam on the white page: the dashed rings carry the proposal
     # books, a lamp, notes: lived-in props
@@ -561,10 +580,11 @@ def signal_tower(name: str, loc: Vec3, h: float = 2.4, bars: int = 6, lit: int =
     root = empty(f"{name}_root", loc)
     mast = cyl(f"{name}_mast", 0.08, h, (0, 0, h / 2), mat_plastic("tower_mast", PAL["cream"], 0.45))
     parent(mast, root)
-    on = mat_emit("tower_on", PAL["packet"], 1.6)
     off = mat_plastic("tower_off", PAL["cream_dark"], 0.4)
     for k in range(bars):
         r = 0.36 - 0.035 * k
+        # one material per ring level (shared by the towers), so a shot can light them bottom-up
+        on = mat_emit(f"tower_on{k}", PAL["packet"], 1.6)
         ring = torus(f"{name}_ring{k}", r, 0.035, (0, 0, 0.5 + k * (h - 0.6) / bars), on if k < lit else off)
         parent(ring, root)
     top = sphere(f"{name}_top", 0.12, (0, 0, h + 0.1), mat_emit("tower_top", PAL["green"], 1.6))
@@ -576,6 +596,10 @@ def signal_tower(name: str, loc: Vec3, h: float = 2.4, bars: int = 6, lit: int =
 
 
 LANES = {"Observe": "Observe", "Reason": "Reason", "Explain": "Explain"}
+
+# The 4:5 cut shows a narrower slice of each frame, so its plaques are built bigger to keep the
+# legibility rule (cap height >= 3% of frame height). vt_shots.build sets it per render.
+PLAQUE_BOOST = 1.0
 
 
 def face_yaw(loc: Vec3, toward: Vec3) -> float:
@@ -593,6 +617,7 @@ def plaque(
     """
     root = empty(f"plaque_{engine}", loc)
     root.rotation_euler = (0, 0, face_yaw(loc, face) if face is not None else yaw)
+    scale *= PLAQUE_BOOST
     root.scale = (scale, scale, scale)
     w = 0.16 * len(engine) + 0.5
     board = rbox(
@@ -792,7 +817,7 @@ def bridge_graph(loc: Vec3 = (0, 0, 0)) -> dict[str, object]:
     for k, (x, y) in nodes.items():
         n = cyl(f"graph_node{k}", 0.42, 0.5, (x, y, 0.25), white, bevel=0.08)
         parent(n, root)
-    on = mat_plastic("bridge_on", PAL["green"], 0.4)
+    on = mat_emit("bridge_on", PAL["green"], 0.0, base=PAL["green"])
     off = mat_plastic("bridge_off", PAL["cream_dark"], 0.45)
     edges = [
         ("a", "b", False),

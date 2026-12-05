@@ -11,7 +11,8 @@ spec = {
 }
 
 Cues are placed at their frame inside each segment. The mix is loudness-normalised with ffmpeg's
-two-pass loudnorm (target integrated LUFS, true peak -1 dBTP), then muxed with the frames as
+two-pass loudnorm (target integrated LUFS, true peak ``tp``, default -1.5 dBTP: AAC adds about
+0.3 dB of overshoot, which pushed -1 dBTP mixes to -0.7), then muxed with the frames as
 H.264 (yuv420p, CRF 14) + AAC 320k.
 """
 
@@ -88,6 +89,7 @@ def main(spec_path: str) -> None:
         raw = Path(td) / "mix.wav"
         write_wav(raw, mixv / max(np.abs(mixv).max(), 1e-9) * 0.7)
         lufs = sp.get("lufs", -14)
+        tp = sp.get("tp", -1.5)
         meas = subprocess.run(
             [
                 "ffmpeg",
@@ -95,7 +97,7 @@ def main(spec_path: str) -> None:
                 "-i",
                 str(raw),
                 "-af",
-                f"loudnorm=I={lufs}:TP=-1:LRA=11:print_format=json",
+                f"loudnorm=I={lufs}:TP={tp}:LRA=11:print_format=json",
                 "-f",
                 "null",
                 "-",
@@ -107,7 +109,7 @@ def main(spec_path: str) -> None:
         js = json.loads(meas[meas.rindex("{") : meas.rindex("}") + 1])
         norm = Path(td) / "norm.wav"
         af = (
-            f"loudnorm=I={lufs}:TP=-1:LRA=11:measured_I={js['input_i']}:measured_TP={js['input_tp']}:"
+            f"loudnorm=I={lufs}:TP={tp}:LRA=11:measured_I={js['input_i']}:measured_TP={js['input_tp']}:"
             f"measured_LRA={js['input_lra']}:measured_thresh={js['input_thresh']}:offset={js['target_offset']}:"
             "linear=true"
         )
