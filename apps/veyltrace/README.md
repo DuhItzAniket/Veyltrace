@@ -307,10 +307,14 @@ uv run python apps/veyltrace/scripts/smoke_bundle.py [--runtime <runtime folder 
 
 The script runs synth-01 with AI off through the bundled CLI, starts the bundled gateway with
 `--console-dist`, as the app does, checks that it serves the console at `/` and at a deep link,
-and replays the run through the API (exit code 0 expected). It runs `pair --json --host 0.0.0.0
---port P`, as Engine > Pair a phone does, and checks the `url`, `token` and `pair` keys the app
-reads. These are the two gateway interfaces the Rust shell depends on, so a change to either
-fails here. It then runs the same case from the
+and replays the run through the API (exit code 0 expected). It then makes a one-time pairing code
+for an HTTPS port P with `pair --json --lan-port P`, the CLI form of the code the Devices page
+shows once the app serves phones (and what the server setup runs as `docker exec … pair`), and
+checks the line as the console's `parsePairing` reads its QR text: a `code`, the `url` on
+`https://…:P`, a `fingerprint` equal to the SHA-256 of the certificate it wrote, and `pair`, the
+`{code, fp, url, veyltrace_pair: 2}` payload of that code, url and pin. It never prints the code.
+`tests/test_smoke_bundle_pairing.py` runs the same check against the checkout's `pair` in CI, so a
+change to the pairing line fails there first. It then runs the same case from the
 checkout and compares run ids and every output's sha256. The run ids, and `verdict.json`, which
 carries the run id, match only when the runtime reports the checkout's commit. Inside the
 checkout, git gives it that commit. An installed copy needs core to read the build stamp

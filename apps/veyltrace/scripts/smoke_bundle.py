@@ -11,16 +11,20 @@ pins and the runtime's code-commit stamp. Nothing reads bench/ or ground truth (
   2. gateway   the bundled gateway on a free loopback port, started exactly as the desktop app
                starts it (`--console-dist`): /health, the console at / and at an SPA deep link,
                the run in GET /runs, then POST /runs/<id>/replay must report exit code 0
-  3. pairing   `veyltrace_gateway pair --json --host 0.0.0.0 --port P`, as Engine > Pair a phone
-               runs it: one JSON line with `url` (port P), `token` and `pair` (the QR payload)
+  3. pairing   `veyltrace_gateway pair --json --lan-port P`, the CLI form of the code the console's
+               Devices page shows once the app serves phones (`--allow-lan --lan-port P`, #685;
+               the server setup runs it as `docker exec … pair`): one JSON line with a one-time
+               `code`, `url` on the HTTPS port P, the `fingerprint` of the certificate written to
+               the data root, and `pair`, the QR text {code, fp, url, veyltrace_pair: 2} that the
+               console's `parsePairing` (console/src/connection.ts) accepts
   4. checkout  `veyltrace diagnose` from this checkout, same case, own config copy and data root
   5. parity    run ids and every output sha256 of the two runs (run_manifest outputs)
 
-Steps 2 and 3 cover the two gateway interfaces the Rust shell depends on (engine.rs `gateway()`
-and `pair()`), so a change to either fails here before an installer ships. `--console` is the
-console build to serve (default: `console/` next to an installed `py/`, else this checkout's
-`console/dist`, else a one-page stand-in). The token step 3 mints stays in the temporary data
-root and is never printed.
+Step 2 covers how the Rust shell starts the engine (engine.rs `gateway()`), and step 3 the
+pairing line the phones and the server setup depend on, so a change to either fails here before an
+installer ships. `--console` is the console build to serve (default: `console/` next to an
+installed `py/`, else this checkout's `console/dist`, else a one-page stand-in). The code step 3
+makes stays in the temporary data root, expires unused and is never printed.
 
 The run ids match only when the runtime's stamp equals this checkout's `code_commit()` (build the
 runtime from the same clean commit, or both from the same dirty tree). Exit 0 when the replay
@@ -33,10 +37,13 @@ app itself and checks that the app keeps the engine it starts.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -167,11 +174,11 @@ def gateway_replay(python: Path, env: dict[str, str], run_id: str, console: Path
 
 
 def pairing(python: Path, env: dict[str, str]) -> bool:
-    """Run the pairing command the app runs and check the JSON line the app parses (pages.rs
-    `Pairing`: url, token, pair). The token is checked, never printed."""
+    """Make a one-time pairing code for the HTTPS port as the server setup does, and check the
+    JSON line against what the console accepts (`check_pair_line`). The code is never printed."""
     port = free_port()
     cmd = [str(python), "-I", "-X", "utf8", "-B", "-m", "veyltrace_gateway"]
-    cmd += ["pair", "--json", "--host", "0.0.0.0", "--port", str(port)]
+    cmd += ["pair", "--json", "--lan-port", str(port)]
     print("  $ " + " ".join(cmd))
     done = subprocess.run(cmd, check=False, env=env, capture_output=True, timeout=RUN_TIMEOUT_S)
     if done.returncode != 0:
@@ -181,21 +188,60 @@ def pairing(python: Path, env: dict[str, str]) -> bool:
     if line is None:
         print("    pair printed no JSON line")
         return False
-    token, url = line.get("token"), line.get("url")
-    problems: list[str] = []
-    if not isinstance(token, str) or not token:
-        problems.append("no token")
-    if not isinstance(url, str) or not url.endswith(f":{port}"):
-        problems.append(f"url {url!r} does not end in :{port}")
-    payload = line.get("pair")
-    qr = last_json_object(payload) if isinstance(payload, str) else None
-    if qr is None or qr.get("token") != token or qr.get("url") != url or "veyltrace_pair" not in qr:
-        problems.append("`pair` is not the {token, url, veyltrace_pair} payload of this url and token")
+    cert = Path(env["VEYLTRACE_DATA"]) / "gateway" / "tls" / "cert.pem"
+    served = cert_fingerprint(cert) if cert.is_file() else None
+    problems = check_pair_line(line, port, served)
     if problems:
         print("    pairing line: " + "; ".join(problems))
         return False
-    print(f"    pairing line ok (url {url})")
+    print(f"    pairing line ok (url {line['url']}, certificate pinned)")
     return True
+
+
+def cert_fingerprint(pem: Path) -> str:
+    """SHA-256 of a PEM certificate's DER bytes, lower-case hex: the pin the QR code carries."""
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem.read_text(encoding="ascii"))).hexdigest()
+
+
+def check_pair_line(line: dict[str, Any], port: int, served: str | None) -> list[str]:
+    """What is wrong with a `pair --json` line for HTTPS port `port`, given the fingerprint of the
+    certificate on disk (`served`); empty when the console would pair with it. Mirrors
+    `parsePairing` in console/src/connection.ts (v2: `code`, `url`, `veyltrace_pair` 2, `fp` of 64
+    hex digits) plus what only the CLI line has (`fingerprint`, `scope`, `expires_in_s`). No
+    message quotes the code."""
+    problems: list[str] = []
+    code, url, fingerprint = line.get("code"), line.get("url"), line.get("fingerprint")
+    if not isinstance(code, str) or not code.strip():
+        problems.append("no one-time code")
+    if not isinstance(url, str) or not url.startswith("https://") or not url.endswith(f":{port}"):
+        problems.append(f"url {url!r} is not https on port {port}")
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        problems.append("fingerprint is not 64 lower-case hex digits")
+    elif served is None:
+        problems.append("no certificate in the data root")
+    elif fingerprint != served:
+        problems.append("fingerprint is not the certificate's")
+    if line.get("scope") != "device":
+        problems.append(f"scope {line.get('scope')!r}, not 'device'")
+    expires = line.get("expires_in_s")
+    if not isinstance(expires, int) or isinstance(expires, bool) or expires <= 0:
+        problems.append("no positive expires_in_s")
+    payload = line.get("pair")
+    qr = last_json_object(payload) if isinstance(payload, str) else None
+    if qr is None:
+        problems.append("`pair` is not a JSON object")
+    else:
+        if qr.get("veyltrace_pair") != 2:
+            problems.append(f"`pair` has veyltrace_pair {qr.get('veyltrace_pair')!r}, not 2")
+        if qr.get("code") != code or qr.get("url") != url:
+            problems.append("`pair` does not carry this line's code and url")
+        fp = qr.get("fp")
+        pin = fp.strip() if isinstance(fp, str) else ""  # normalisePin: trimmed, 64 hex, any case
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", pin) or pin.lower() != fingerprint:
+            problems.append("`pair` does not pin this line's fingerprint")
+        if "token" in qr or "token" in line:
+            problems.append("a token is in the pairing line (v1.0 form)")
+    return problems
 
 
 def last_json_object(text: str) -> dict[str, Any] | None:
