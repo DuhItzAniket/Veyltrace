@@ -111,7 +111,9 @@ def main(spec_path: str) -> None:
         af = (
             f"loudnorm=I={lufs}:TP={tp}:LRA=11:measured_I={js['input_i']}:measured_TP={js['input_tp']}:"
             f"measured_LRA={js['input_lra']}:measured_thresh={js['input_thresh']}:offset={js['target_offset']}:"
-            "linear=true"
+            "linear=true,"
+            # a brick-wall limiter 0.5 dB under the target keeps the AAC encode's overshoot under it
+            f"alimiter=limit={10 ** ((tp - 0.5) / 20):.4f}:attack=1:release=50:level=disabled"
         )
         subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", af, "-ar", str(SR), str(norm)], check=True
@@ -167,7 +169,7 @@ def main(spec_path: str) -> None:
             text=True,
         ).stderr
         summ = [ln.strip() for ln in chk.splitlines() if ln.strip().startswith(("I:", "Peak:", "LRA:"))]
-        print("ok", out, f"{dur:.2f}s", " ".join(summ[-3:]))
+        print("ok", out, f"{dur:.2f}s", " ".join(summ[-3:]), "(Peak = true peak of the encoded file)")
 
 
 if __name__ == "__main__":

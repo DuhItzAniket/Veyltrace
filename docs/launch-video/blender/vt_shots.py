@@ -389,6 +389,13 @@ def _act_causync(stn: dict, bot: LanternBot, n: int) -> None:
 
 def _act_causalith(stn: dict, bot: LanternBot, n: int) -> None:
     """The dependency graph: the path from the fault lights up across the bridges."""
+    # the neighbours (Causync's tower and flag, the loom) sit just outside this frame and showed as
+    # slivers and shadows at its edges: they are left out of this one beat
+    for o in bpy.data.objects:
+        if o.name.startswith(
+            ("clock_", "change_", "loom_", "warp", "weft", "shuttle", "arena_ring", "podium", "radar_")
+        ) or o.name.startswith(("plaque_Causync", "plaque_FaultLoom", "plaque_Anomara", "plaque_Causatrix")):
+            o.hide_render = True
     m = bpy.data.materials["bridge_on"]
     _key_mat(m, 1, PAL["cream_dark"], 0.0)
     _key_mat(m, 9, PAL["cream_dark"], 0.0)
@@ -405,9 +412,13 @@ OBSERVE = {
     "sh04a": ("Infralume", 40, (0.6, -8.4, 2.4), (-1.0, -2.2, 0.9), 32, _act_infralume),
     "sh04b": ("Signalyth", 38, (0.4, -9.0, 2.6), (-1.0, -1.6, 1.2), 32, _act_signalyth),
     "sh04c": ("Anomara", 38, (0.4, -8.6, 2.8), (-1.0, -1.2, 1.2), 32, _act_anomara),
-    "sh04d": ("Causync", 38, (0.4, -8.8, 2.9), (-1.0, -1.2, 1.6), 30, _act_causync),
-    "sh04e": ("Causalith", 38, (0.4, -8.4, 3.4), (-1.0, -1.0, 0.6), 32, _act_causalith),
+    # 4d looks from Causync's left, so Anomara's dish stays clear of the guide's mark
+    "sh04d": ("Causync", 38, (-2.5, -8.0, 2.9), (0.2, -1.2, 1.6), 30, _act_causync),
+    # 4e is longer-lensed, so the loom post and the Causync flag stay out of the frame edges
+    "sh04e": ("Causalith", 38, (0.2, -8.6, 6.6), (-0.5, -0.4, 0.3), 42, _act_causalith),
 }
+# per-beat truck distance and guide lead, where the defaults (1.0 m, (0.08, 0.02)) crowd the frame
+OBSERVE_MOVE = {"sh04d": (1.0, (0.0, 0.05)), "sh04e": (0.2, (0.06, 0.0))}
 
 
 def _observe_beat(name: str, res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
@@ -415,7 +426,7 @@ def _observe_beat(name: str, res: tuple[int, int], samples: int, pct: int) -> bp
     the camera trucks right along the route and the guide rides the mark across every cut."""
     station, n_f, co, ao, lens, act = OBSERVE[name]
     x, y = vt_campus.station_pos(station)
-    truck = 1.0
+    truck, lead = OBSERVE_MOVE.get(name, (1.0, (0.08, 0.02)))
     cam0 = (x + co[0], y + co[1], co[2])
     cam1 = (cam0[0] + truck, cam0[1], cam0[2])
     aim0 = (x + ao[0], y + ao[1], ao[2])
@@ -428,7 +439,7 @@ def _observe_beat(name: str, res: tuple[int, int], samples: int, pct: int) -> bp
     bot = lantern_bot("Bot", (0, 0, 0), scale=BOT_TRAVEL)
     bot.lantern_glow(1, PAL["fault"], 3.0)
     bot.at(1, yaw=40)
-    _ride_mark(bot, cam, BOT_TRAVEL, 1, n_f, lead=(0.08, 0.02))
+    _ride_mark(bot, cam, BOT_TRAVEL, 1, n_f, lead=lead)
     bot.breathe(1, n_f + 10, period=26, amp=0.03)
     act(stn, bot, n_f)
     _finish(bot, 1, n_f)
@@ -738,11 +749,12 @@ def sh08(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     """
     n_f = 120
     scene = _base(res, samples, pct, n_f)
-    cam0, cam1 = (-1.4, -7.8, 2.6), (-1.2, -7.2, 2.5)
-    aim = (0.2, -0.4, 1.75)
+    # the plaque and the stamp/seal are the subject; the vault is only the backdrop
+    cam0, cam1 = (-0.4, -4.9, 2.05), (-0.25, -4.4, 1.95)
+    aim = (0.35, -1.0, 1.35)
     vt_lib.studio_lights((0, -0.6, 1.2), r=6)
     v = vt_stations.receipt_vault((0, 0, 0))
-    vt_stations.plaque("Causivra", "Explain", (-1.0, -1.45, 1.07), scale=0.7, face=cam1)
+    vt_stations.plaque("Causivra", "Explain", (1.05, -1.45, 1.07), scale=0.7, face=cam1)
     # the card prints (slides out with a pop)
     card = v.card
     cy = card.location.y
@@ -799,12 +811,12 @@ def sh08(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     v.ghost.scale = (1.5, 1.5, 1.5)
     key(v.ghost, "scale", 102)
     vt_lib.set_emission(v.ghost_mat, 0.0, 102)
-    focus = empty("focus", (0.25, -0.75, 1.3))
-    cam = _rig_camera([(1, cam0, aim, 30), (n_f, cam1, aim, 31)], fstop=4.0, focus=focus)
-    bot = lantern_bot("Bot", (0, 0, 0), scale=0.65)
+    focus = empty("focus", (0.5, -0.95, 1.2))
+    cam = _rig_camera([(1, cam0, aim, 35), (n_f, cam1, aim, 36)], fstop=4.0, focus=focus)
+    bot = lantern_bot("Bot", (0, 0, 0), scale=0.5)
     bot.lantern_glow(1, PAL["green"], 3.0)
     bot.at(1, yaw=40)
-    _ride_mark(bot, cam, 0.65, 1, n_f, lead=(0.08, -0.05))
+    _ride_mark(bot, cam, 0.5, 1, n_f, lead=(0.06, -0.04))
     bot.breathe(1, n_f + 10, period=32, amp=0.015)
     bot.emote(1, "happy")
     bot.emote(20, "focus", look=(0.6, -0.4))
