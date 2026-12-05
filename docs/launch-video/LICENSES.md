@@ -29,6 +29,24 @@ The licence page is saved with the download: `veyltrace-logs/video/audio/music/c
 
 These candidates were auditioned and not used: "Once Upon a Time (loop)" (tad, CC0) and the Musopen recording of Grieg's "Morning Mood" (public domain).
 
+### Round 2 (5 Dec): Aniket asked for different music; awaiting his pick
+
+The picture and the sound cues stay as they are. Also auditioned on structure and not offered: "Magic Puzzle In-Game 1" (MintoDog, CC0), a steady loop with no build or ending; "The Hope" (TAD, CC0); and Holizna's other "Beginning" tracks. Each candidate is edited to the cut by `make_clip.py`'s `music_edit`:
+
+- a start point and a tempo factor, so a lift in the track lands on CONFIRMED at 38.5 s;
+- one crossfade into the track's own ending, so its final chord lands on the end card.
+
+The licence pages are saved under `veyltrace-logs/video/audio/music/round2/evidence/`. Only CC0 and CC-BY are considered, never NC or ND, and none of these four is known to be registered with YouTube Content ID.
+
+| Direction | Track | Author (OpenGameArt user) | Licence | Source | Edit |
+|---|---|---|---|---|---|
+| a, playful | Curious Critters (Extended Version) | Matthew Pablo | CC-BY 3.0 | https://opengameart.org/content/curious-critters | from 1:43.3 at ×1.005; into its outro at 40.8 s; last note at 53.7 s |
+| b, warm minimal | The Budding of Consciousness | Yoiyami | CC0 | https://opengameart.org/content/the-budding-of-consciousness-%E2%80%93-cc0-ambient-minimalist-theme-yoiyami-blue-series-%E2%80%93-no4 | from 0:15.0; into its ending at 49.0 s (2 s crossfade) |
+| c, cinematic | Fantasy Orchestral Theme | Joth | CC0 | https://opengameart.org/content/fantasy-orchestral-theme | its quiet passage from 0:35.9; into the build (1:57.0) at 27.6 s; into the end of its crescendo at 43.5 s; final chord at 51.4 s |
+| d, light pulse | Beginning 6 (from the "Title Screens (Beginnings Collection)" pack) | Holizna (HoliznaCC0) | CC0 | https://opengameart.org/content/title-screens-beginnings-collection (file: `07 HoliznaCC0 - Beginning 6.ogg`) | from 0:08.5 at ×0.99; into its ending at 48.5 s; final chord at 51.7 s |
+
+If the CC-BY track is chosen, its credit goes in the YouTube and LinkedIn descriptions, never on screen. The credit reads "Curious Critters" by Matthew Pablo (http://www.matthewpablo.com), CC-BY 3.0.
+
 ## Sound effects
 
 None are third-party. Every cue is synthesised by `make_sfx.py`. If a third-party sound is ever added, it must be CC0 (for example the Kenney packs on OpenGameArt) and listed here with its file name and licence page.

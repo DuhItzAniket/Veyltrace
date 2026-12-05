@@ -7,8 +7,17 @@ spec = {
   "segments": [{"dir": ".../renders/test/sh02", "shot": "sh02", "first": 1, "last": 96,
                 "cues": ".../audio/cues/sh02.json"}, ...],
   "music": ".../at_home_orchestral.wav", "music_start": 21.0, "music_gain_db": -6,
-  "sfx_dir": ".../audio/sfx/synth", "sfx_gain_db": -4, "lufs": -14
+  "sfx_dir": ".../audio/sfx/synth", "sfx_gain_db": -4, "lufs": -14,
+  "music_edit": {"tempo": 0.99, "cuts": [[0, 16.1], [46.2, 201.3]], "xfade": 0.8, "loop": false},
+  "preview": {"height": 720, "kbps": 1100}
 }
+
+``music_edit`` (optional) edits the music to the cut instead of one slice from ``music_start``: the
+track is time-stretched by ``tempo`` (ffmpeg atempo, pitch kept), and each cut ``[film_s, source_s]``
+plays the track from ``source_s`` (seconds of the original track) at ``film_s``, joined to the previous
+cut by an equal-power crossfade of ``xfade`` seconds centred on ``film_s``. ``loop`` plays a loopable
+track twice in a row, so a cut may land past its end. ``preview`` (optional) encodes a small file for
+review instead of the master: scaled to ``height``, H.264 at ``kbps``, AAC 160k.
 
 Cues are placed at their frame inside each segment. The mix is loudness-normalised with ffmpeg's
 two-pass loudnorm (target integrated LUFS, true peak ``tp``, default -1.5 dBTP: AAC adds about
@@ -28,10 +37,11 @@ import numpy as np
 SR = 48000
 
 
-def read_wav(path: Path) -> np.ndarray:
-    """Any audio file -> mono float array at SR (decoded by ffmpeg)."""
+def read_wav(path: Path, tempo: float = 1.0) -> np.ndarray:
+    """Any audio file -> mono float array at SR (decoded by ffmpeg), optionally time-stretched."""
+    af = ["-af", f"atempo={tempo}"] if tempo != 1.0 else []
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"],
+        ["ffmpeg", "-v", "error", "-i", str(path), *af, "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"],
         check=True,
         capture_output=True,
     ).stdout
@@ -50,6 +60,39 @@ def write_wav(path: Path, y: np.ndarray) -> None:
 
 def db(g: float) -> float:
     return 10 ** (g / 20)
+
+
+def true_peak(path: Path) -> float:
+    """The true peak (dBTP) of a file's audio, as ffmpeg's ebur128 measures it."""
+    e = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(path), "-af", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stderr
+    tail = e[e.rindex("True peak:") :]
+    return float(tail.split("Peak:")[1].split()[0])
+
+
+def edit_music(m: np.ndarray, ed: dict, tempo: float, n: int) -> np.ndarray:
+    """Lay the cuts of ``ed`` end to end on the film's timeline with equal-power crossfades."""
+    if ed.get("loop"):
+        m = np.concatenate([m, m])
+    cuts = ed["cuts"]
+    half = int(ed.get("xfade", 0.8) * SR / 2)
+    out = np.zeros(n)
+    for k, (film_s, src_s) in enumerate(cuts):
+        a = int(film_s * SR) - (half if k else 0)
+        b = n if k + 1 == len(cuts) else int(cuts[k + 1][0] * SR) + half
+        s = int(src_s / tempo * SR) + a - int(film_s * SR)  # the source sample under film sample a
+        seg = m[max(s, 0) : s + (b - a)]
+        g = np.ones(len(seg))
+        if k:
+            g[: 2 * half] = np.sin(np.linspace(0, np.pi / 2, 2 * half))[: len(g)]
+        if k + 1 < len(cuts):
+            g[-2 * half :] *= np.cos(np.linspace(0, np.pi / 2, 2 * half))[-len(g[-2 * half :]) :]
+        out[a : a + len(seg)] += seg * g
+    return out
 
 
 def main(spec_path: str) -> None:
@@ -74,10 +117,15 @@ def main(spec_path: str) -> None:
         t0 += s["last"] - s["first"] + 1
     music = np.zeros(n)
     if sp.get("music"):
-        m = read_wav(Path(sp["music"]))
-        a = int(sp.get("music_start", 0) * SR)
-        seg = m[a : a + n]
-        music[: len(seg)] = seg
+        ed = sp.get("music_edit")
+        tempo = ed.get("tempo", 1.0) if ed else 1.0
+        m = read_wav(Path(sp["music"]), tempo)
+        if ed:
+            music = edit_music(m, ed, tempo, n)
+        else:
+            a = int(sp.get("music_start", 0) * SR)
+            seg = m[a : a + n]
+            music[: len(seg)] = seg
         fade = int(0.4 * SR)
         music[:fade] *= np.linspace(0, 1, fade)
         end = int(dur * SR)
@@ -107,17 +155,28 @@ def main(spec_path: str) -> None:
             check=True,
         ).stderr
         js = json.loads(meas[meas.rindex("{") : meas.rindex("}") + 1])
-        norm = Path(td) / "norm.wav"
-        af = (
-            f"loudnorm=I={lufs}:TP={tp}:LRA=11:measured_I={js['input_i']}:measured_TP={js['input_tp']}:"
-            f"measured_LRA={js['input_lra']}:measured_thresh={js['input_thresh']}:offset={js['target_offset']}:"
-            "linear=true,"
-            # a brick-wall limiter 0.5 dB under the target keeps the AAC encode's overshoot under it
-            f"alimiter=limit={10 ** ((tp - 0.5) / 20):.4f}:attack=1:release=50:level=disabled"
-        )
-        subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", af, "-ar", str(SR), str(norm)], check=True
-        )
+        pv = sp.get("preview")
+        audio = ["-c:a", "aac", "-b:a", "160k" if pv else "320k"]
+        # a brick-wall limiter under the target keeps the AAC encode's overshoot under it; the encoded
+        # audio is measured, and the limiter lowered by any excess (orchestral transients at 160k
+        # overshot a 0.5 dB margin by 1.4 dB)
+        margin = 0.5
+        aac = Path(td) / "mix.m4a"
+        for _ in range(4):
+            norm = Path(td) / "norm.wav"
+            af = (
+                f"loudnorm=I={lufs}:TP={tp}:LRA=11:measured_I={js['input_i']}:measured_TP={js['input_tp']}:"
+                f"measured_LRA={js['input_lra']}:measured_thresh={js['input_thresh']}:"
+                f"offset={js['target_offset']}:linear=true,"
+                f"alimiter=limit={10 ** ((tp - margin) / 20):.4f}:attack=1:release=50:level=disabled"
+            )
+            cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", af, "-ar", str(SR), str(norm)]
+            subprocess.run(cmd, check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(norm), *audio, str(aac)], check=True)
+            peak = true_peak(aac)
+            if peak <= tp:
+                break
+            margin += peak - tp + 0.1
         lst = Path(td) / "frames.txt"
         lines = []
         for s in segs:
@@ -127,6 +186,12 @@ def main(spec_path: str) -> None:
         lst.write_text("\n".join(lines) + "\n", encoding="utf-8")
         out = Path(sp["out"])
         out.parent.mkdir(parents=True, exist_ok=True)
+        video = ["-c:v", "libx264", "-preset", "slow", "-crf", "14"]
+        if pv:
+            k = pv.get("kbps", 1100)
+            scale = f"scale=-2:{pv.get('height', 720)}:flags=lanczos"
+            video = ["-vf", scale, "-c:v", "libx264", "-preset", "slow"]
+            video += ["-b:v", f"{k}k", "-maxrate", f"{int(k * 1.3)}k", "-bufsize", f"{2 * k}k"]
         subprocess.run(
             [
                 "ffmpeg",
@@ -140,21 +205,14 @@ def main(spec_path: str) -> None:
                 "-i",
                 str(lst),
                 "-i",
-                str(norm),
+                str(aac),
                 "-r",
                 str(fps),
-                "-c:v",
-                "libx264",
-                "-preset",
-                "slow",
-                "-crf",
-                "14",
+                *video,
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
-                "aac",
-                "-b:a",
-                "320k",
+                "copy",
                 "-shortest",
                 "-movflags",
                 "+faststart",
