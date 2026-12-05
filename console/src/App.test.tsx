@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { App } from "./App";
+import { App, connectionRedirectAllowed } from "./App";
 import { NO_GATEWAY_EVENT, resolvedOrigin, setConnection } from "./api";
 import { loadConnection, normaliseOrigin, parsePairing } from "./connection";
 import { CONFIRMED, Raw, present, renderAt, stubGateway } from "./test/gateway";
@@ -292,5 +292,20 @@ describe("connection", () => {
     renderAt(`/runs/${CONFIRMED}`);
     expect(await screen.findByRole("region", { name: "Verdict" })).toBeTruthy();
     expect(calls.every((c) => c.headers.get("authorization") === null)).toBe(true);
+  });
+});
+
+describe("when a refused request opens the Connection screen", () => {
+  it("never over the first-run guide or while it opens, except for a changed certificate", () => {
+    // On a Moto g35 the phone app's first start showed Connection instead of the guide: its
+    // "no gateway" event landed while the guide was still opening (#685, release APK, 5 Dec 2026).
+    expect(connectionRedirectAllowed("/", "no-gateway", true)).toBe(false);
+    expect(connectionRedirectAllowed("/", "unauthorized", true)).toBe(false);
+    expect(connectionRedirectAllowed("/", "no-gateway", false)).toBe(true);
+    expect(connectionRedirectAllowed("/welcome?step=2", "no-gateway", false)).toBe(false);
+    expect(connectionRedirectAllowed("/", "pin-mismatch", true)).toBe(true);
+    expect(connectionRedirectAllowed("/welcome", "pin-mismatch", false)).toBe(true);
+    expect(connectionRedirectAllowed("/connection?reason=no-gateway", "pin-mismatch", false)).toBe(false);
+    expect(connectionRedirectAllowed("/runs/abc", "unauthorized", false)).toBe(true);
   });
 });

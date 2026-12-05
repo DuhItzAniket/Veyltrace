@@ -29,6 +29,24 @@ import "./Welcome.css";
 
 export const WELCOME_PATH = "/welcome";
 
+/**
+ * True from the moment the gate decides to open the guide until the app has left the bare start
+ * page (AuthWatcher's location effect calls `clearGuideStarting`). The
+ * phone app's first start sends "no gateway answers here" for its first requests, and on a phone
+ * that event could land between the gate's navigation and the guide's first render, so the
+ * Connection screen replaced the guide (seen on a Moto g35 with the release APK, #685).
+ */
+let guideStarting = false;
+
+export function guideIsStarting(): boolean {
+  return guideStarting;
+}
+
+/** Ends the opening window: AuthWatcher calls it once the app is off the bare start page. */
+export function clearGuideStarting(): void {
+  guideStarting = false;
+}
+
 /** Opens the first-run guide once, on a first start (module comment). */
 export function FirstRunGate() {
   const navigate = useNavigate();
@@ -41,6 +59,7 @@ export function FirstRunGate() {
     sent.current = true;
     // Until Finish, Skip or the sample run, the next start on "/" opens the guide again.
     markOnboardingPending();
+    guideStarting = true;
     void navigate(WELCOME_PATH, { replace: true });
   }, [first, navigate]);
   return null;
