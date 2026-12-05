@@ -117,7 +117,7 @@ The font is Inter (OFL-1.1, bundled with Blender), which is also the console's U
 - **Motion blur:** only on the fast shot 3.
 - **Sound:**
   - cues are synthesised by `make_sfx.py` and placed frame-exact from each shot's cue list (`render.py --cues`);
-  - `make_clip.py` mixes the music and cues to −14 LUFS / −1.5 dBTP (AAC adds about 0.3 dB of overshoot) and muxes H.264.
+  - `make_clip.py` edits the music to the cut, mixes it with the cues to −14 LUFS / −1.5 dBTP, measured on the encoded AAC (the encode adds overshoot), and muxes H.264.
 - **Script names:** `sh01`…`sh10` follow the shot numbers above. `sh04a`–`e` are the five Observe beats.
 
 ## Style frames
@@ -139,13 +139,16 @@ Rendered in Cycles (OptiX) at 1920×1080, 128 samples, denoised. Files are in `v
 
 See [LICENSES.md](LICENSES.md) for every asset, its source and its licence evidence.
 
-**Music: "At Home – Orchestral"** (wolfgang, OpenGameArt, CC0, 74 s). Aniket chose it after auditioning the three candidates on 5 Dec.
-- It is calm and warm through most of the track, and swells near the end.
-- Edit: the film uses 0:18–1:14 of the source, so the swell lands on the verdict and the seal (film 0:38–0:46) and the last chord sits under the end card.
+**Music: "Fantasy Orchestral Theme"** (Joth, OpenGameArt, CC0). Chosen by a team vote on 5 Dec from four directions (playful, warm minimal, cinematic, light pulse), after the first pick, "At Home – Orchestral", was felt not to match the film. The others are listed in [LICENSES.md](LICENSES.md).
+- `make_clip.py`'s `music_edit` cuts the track to the film in three parts, joined by 1.2 s equal-power crossfades:
+  - 0:00–0:27.6 plays its quiet passage from 0:35.9, under the fault, the reveal and Observe;
+  - 0:27.6–0:43.5 plays its build from 1:57.0, so the lift lands on CONFIRMED (0:38.5);
+  - from 0:43.5 it plays the end of its crescendo from 2:28.4, so the final chord (0:51.4) sits under the end card.
+- Music gain −16.8 dB against the cues at −4 dB, before the loudness pass.
 
-**Sound effects:** all are synthesised by `make_sfx.py` (self-made, in key with the music): alert pings, the fault sputter, whooshes, hops and landings, rising ring chimes, the shuttle clack, Relentra's "hm", arch chimes, the gate, the confirmation chord, the logo pop and shimmer. No third-party sounds are used.
+**Sound effects:** all are synthesised by `make_sfx.py` (self-made): alert pings, the fault sputter, whooshes, hops and landings, rising ring chimes, the shuttle clack, Relentra's "hm", arch chimes, the gate, the confirmation chord, the logo pop and shimmer. No third-party sounds are used.
 
-**Mix:** ffmpeg, −14 LUFS integrated, −1.5 dBTP.
+**Mix:** ffmpeg, −14 LUFS integrated, −1.5 dBTP, both measured on the encoded file.
 
 ## Render budget (measured)
 

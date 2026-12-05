@@ -19,33 +19,27 @@ Every asset in the film is self-made or CC0 / public domain. Copies of each lice
 | Inter typeface | bundled with Blender 5.3 (`datafiles/fonts/Inter.woff2`); also the console's UI font | SIL OFL 1.1 (use in rendered video is allowed) | Blender's bundled licence files |
 | Blender 5.3 | blender.org | GPL (renders are the user's own; the GPL does not cover output) | blender.org/about/license |
 
-## Music (chosen 5 Dec by Aniket)
+## Music (the one track in the film)
 
-| Track | Author (OpenGameArt user) | Length | Licence | Source | Use |
-|---|---|---|---|---|---|
-| **At Home – Orchestral** | wolfgang | 74.3 s | CC0 (page licence field, "CC0") | https://opengameart.org/content/at-home-orchestral (file: `cinematic-calm.wav`) | 0:18–1:14 of the source under the whole 56 s film; the swell lands on the verdict and the seal |
+| Track | Author (OpenGameArt user) | Licence | Source | Use |
+|---|---|---|---|---|
+| **Fantasy Orchestral Theme** | Joth | CC0 (page licence field, "CC0") | https://opengameart.org/content/fantasy-orchestral-theme (file: `FantasyOrchestralTheme_1.mp3`) | edited to the cut by `make_clip.py`'s `music_edit`: its quiet passage from 0:35.9 at film 0:00; the build from 1:57.0 at film 0:27.6, so the lift lands on CONFIRMED (0:38.5); the end of its crescendo from 2:28.4 at film 0:43.5, so the final chord (0:51.4) sits under the end card; 1.2 s equal-power crossfades |
 
-The licence page is saved with the download: `veyltrace-logs/video/audio/music/candidates/evidence/oga-at-home-orchestral.html`.
+It was chosen by a team vote on 5 Dec. The licence page is saved with the download: `veyltrace-logs/video/audio/music/round2/evidence/oga-fantasy-orchestral-theme.html`. CC0 needs no credit. An optional courtesy line for a video description: Music: "Fantasy Orchestral Theme" by Joth (OpenGameArt), CC0.
 
-These candidates were auditioned and not used: "Once Upon a Time (loop)" (tad, CC0) and the Musopen recording of Grieg's "Morning Mood" (public domain).
+### Auditioned, not in the film
 
-### Round 2 (5 Dec): Aniket asked for different music; awaiting his pick
+None of these ships; they are listed so the choice can be traced. Only CC0 and CC-BY tracks were considered, never NC or ND, and none is known to be registered with YouTube Content ID.
 
-The picture and the sound cues stay as they are. Also auditioned on structure and not offered: "Magic Puzzle In-Game 1" (MintoDog, CC0), a steady loop with no build or ending; "The Hope" (TAD, CC0); and Holizna's other "Beginning" tracks. Each candidate is edited to the cut by `make_clip.py`'s `music_edit`:
-
-- a start point and a tempo factor, so a lift in the track lands on CONFIRMED at 38.5 s;
-- one crossfade into the track's own ending, so its final chord lands on the end card.
-
-The licence pages are saved under `veyltrace-logs/video/audio/music/round2/evidence/`. Only CC0 and CC-BY are considered, never NC or ND, and none of these four is known to be registered with YouTube Content ID.
-
-| Direction | Track | Author (OpenGameArt user) | Licence | Source | Edit |
-|---|---|---|---|---|---|
-| a, playful | Curious Critters (Extended Version) | Matthew Pablo | CC-BY 3.0 | https://opengameart.org/content/curious-critters | from 1:43.3 at ×1.005; into its outro at 40.8 s; last note at 53.7 s |
-| b, warm minimal | The Budding of Consciousness | Yoiyami | CC0 | https://opengameart.org/content/the-budding-of-consciousness-%E2%80%93-cc0-ambient-minimalist-theme-yoiyami-blue-series-%E2%80%93-no4 | from 0:15.0; into its ending at 49.0 s (2 s crossfade) |
-| c, cinematic | Fantasy Orchestral Theme | Joth | CC0 | https://opengameart.org/content/fantasy-orchestral-theme | its quiet passage from 0:35.9; into the build (1:57.0) at 27.6 s; into the end of its crescendo at 43.5 s; final chord at 51.4 s |
-| d, light pulse | Beginning 6 (from the "Title Screens (Beginnings Collection)" pack) | Holizna (HoliznaCC0) | CC0 | https://opengameart.org/content/title-screens-beginnings-collection (file: `07 HoliznaCC0 - Beginning 6.ogg`) | from 0:08.5 at ×0.99; into its ending at 48.5 s; final chord at 51.7 s |
-
-If the CC-BY track is chosen, its credit goes in the YouTube and LinkedIn descriptions, never on screen. The credit reads "Curious Critters" by Matthew Pablo (http://www.matthewpablo.com), CC-BY 3.0.
+| Track | Author (OpenGameArt user) | Licence | Source | Why not |
+|---|---|---|---|---|
+| At Home – Orchestral | wolfgang | CC0 | https://opengameart.org/content/at-home-orchestral | the first pick; on hearing the cut it did not match the film |
+| Curious Critters (Extended Version) | Matthew Pablo | CC-BY 3.0 | https://opengameart.org/content/curious-critters | vote option a (playful) |
+| The Budding of Consciousness | Yoiyami | CC0 | https://opengameart.org/content/the-budding-of-consciousness-%E2%80%93-cc0-ambient-minimalist-theme-yoiyami-blue-series-%E2%80%93-no4 | vote option b (warm minimal) |
+| Beginning 6 ("Title Screens (Beginnings Collection)") | Holizna (HoliznaCC0) | CC0 | https://opengameart.org/content/title-screens-beginnings-collection | vote option d (light pulse) |
+| Once Upon a Time (loop) | tad | CC0 | OpenGameArt | first round |
+| "Morning Mood" (Grieg), Musopen recording | Musopen | public domain | musopen.org | first round |
+| Magic Puzzle In-Game 1; The Hope; Holizna's other "Beginning" tracks | MintoDog; TAD; Holizna | CC0 | OpenGameArt | a steady loop with no build or ending, or no lift where the film needs one |
 
 ## Sound effects
 

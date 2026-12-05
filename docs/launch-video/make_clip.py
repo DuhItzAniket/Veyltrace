@@ -9,7 +9,7 @@ spec = {
   "music": ".../at_home_orchestral.wav", "music_start": 21.0, "music_gain_db": -6,
   "sfx_dir": ".../audio/sfx/synth", "sfx_gain_db": -4, "lufs": -14,
   "music_edit": {"tempo": 0.99, "cuts": [[0, 16.1], [46.2, 201.3]], "xfade": 0.8, "loop": false},
-  "preview": {"height": 720, "kbps": 1100}
+  "preview": {"height": 720, "kbps": 1100, "akbps": 160}
 }
 
 ``music_edit`` (optional) edits the music to the cut instead of one slice from ``music_start``: the
@@ -17,12 +17,14 @@ track is time-stretched by ``tempo`` (ffmpeg atempo, pitch kept), and each cut `
 plays the track from ``source_s`` (seconds of the original track) at ``film_s``, joined to the previous
 cut by an equal-power crossfade of ``xfade`` seconds centred on ``film_s``. ``loop`` plays a loopable
 track twice in a row, so a cut may land past its end. ``preview`` (optional) encodes a small file for
-review instead of the master: scaled to ``height``, H.264 at ``kbps``, AAC 160k.
+review instead of the master: scaled to ``height``, H.264 at ``kbps``, AAC at ``akbps`` (default 160).
 
 Cues are placed at their frame inside each segment. The mix is loudness-normalised with ffmpeg's
 two-pass loudnorm (target integrated LUFS, true peak ``tp``, default -1.5 dBTP: AAC adds about
 0.3 dB of overshoot, which pushed -1 dBTP mixes to -0.7), then muxed with the frames as
-H.264 (yuv420p, CRF 14) + AAC 320k.
+H.264 (yuv420p, CRF 14) + AAC 320k. The encoded audio is measured: a true peak over ``tp`` lowers
+the limiter, and an integrated loudness more than 0.2 LU under the target (the limiter's gain
+reduction) raises the gain into it, until both hold.
 """
 
 import json
@@ -62,16 +64,17 @@ def db(g: float) -> float:
     return 10 ** (g / 20)
 
 
-def true_peak(path: Path) -> float:
-    """The true peak (dBTP) of a file's audio, as ffmpeg's ebur128 measures it."""
+def loudness(path: Path) -> tuple[float, float]:
+    """Integrated loudness (LUFS) and true peak (dBTP) of a file's audio, as ffmpeg's ebur128 reads them."""
     e = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", str(path), "-af", "ebur128=peak=true", "-f", "null", "-"],
         capture_output=True,
         text=True,
         check=False,
     ).stderr
+    i = float(e[e.rindex("Integrated loudness:") :].split("I:")[1].split()[0])
     tail = e[e.rindex("True peak:") :]
-    return float(tail.split("Peak:")[1].split()[0])
+    return i, float(tail.split("Peak:")[1].split()[0])
 
 
 def edit_music(m: np.ndarray, ed: dict, tempo: float, n: int) -> np.ndarray:
@@ -156,27 +159,31 @@ def main(spec_path: str) -> None:
         ).stderr
         js = json.loads(meas[meas.rindex("{") : meas.rindex("}") + 1])
         pv = sp.get("preview")
-        audio = ["-c:a", "aac", "-b:a", "160k" if pv else "320k"]
+        audio = ["-c:a", "aac", "-b:a", f"{pv.get('akbps', 160)}k" if pv else "320k"]
         # a brick-wall limiter under the target keeps the AAC encode's overshoot under it; the encoded
         # audio is measured, and the limiter lowered by any excess (orchestral transients at 160k
-        # overshot a 0.5 dB margin by 1.4 dB)
-        margin = 0.5
+        # overshot a 0.5 dB margin by 1.4 dB); the limiting costs loudness, which a gain before it
+        # gives back (the cinematic mix came out at -14.4 LUFS without it)
+        margin, gain = 0.5, 0.0
         aac = Path(td) / "mix.m4a"
-        for _ in range(4):
+        for _ in range(6):
             norm = Path(td) / "norm.wav"
             af = (
                 f"loudnorm=I={lufs}:TP={tp}:LRA=11:measured_I={js['input_i']}:measured_TP={js['input_tp']}:"
                 f"measured_LRA={js['input_lra']}:measured_thresh={js['input_thresh']}:"
-                f"offset={js['target_offset']}:linear=true,"
+                f"offset={js['target_offset']}:linear=true,volume={gain:.2f}dB,"
                 f"alimiter=limit={10 ** ((tp - margin) / 20):.4f}:attack=1:release=50:level=disabled"
             )
             cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", af, "-ar", str(SR), str(norm)]
             subprocess.run(cmd, check=True)
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(norm), *audio, str(aac)], check=True)
-            peak = true_peak(aac)
-            if peak <= tp:
+            got, peak = loudness(aac)
+            if peak > tp:
+                margin += peak - tp + 0.1
+            elif got < lufs - 0.2:
+                gain += lufs - got
+            else:
                 break
-            margin += peak - tp + 0.1
         lst = Path(td) / "frames.txt"
         lines = []
         for s in segs:
