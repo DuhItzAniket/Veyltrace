@@ -87,6 +87,8 @@ The font is Inter (OFL-1.1, bundled with Blender), which is also the console's U
 
 **4:5 cut.** The LinkedIn version (1080×1350) re-renders each shot rather than cropping the 16:9 master:
 - the same camera is fitted on a per-shot share of the master's width (`FRAME_45` in `vt_shots.py`); the extra height is white page;
+- the journey shots (4a–8) share one framing, so the guide's match cuts land on the same spot; shot 6 is framed wider, and the mark is scaled to match;
+- the station plaques are built bigger in portrait (`PLAQUE_BOOST`), so they keep a cap height of 3 % or more;
 - the end card stacks the logo above the wordmark;
 - the district letters are bigger in portrait.
 
@@ -95,6 +97,7 @@ The font is Inter (OFL-1.1, bundled with Blender), which is also the console's U
 - **Lighting:**
   - a warm key, a cool fill and a bright rim (`studio_lights`); contact shadows come from the shadow-catcher floor.
   - Exposure is measured, not judged by eye: `exposure_check.py` on frames rendered with `VT_BGKEY=1`. Target: white clip < 1 % of object pixels, p99 luma ≤ 245; the lit green panels may clip one channel.
+  - Round 2: the view exposure is −0.25 and the page's camera colour is raised by the same amount, so the page stays exactly #ffffff while white objects keep soft gradation (p95 luma fell from 215–233 to 190–216). The fill light is softer, for more form.
 - **Vignette: none.** Aniket asked for a pure white page, and a vignette would grey its edges.
 - **Legibility:**
   - plaques turn to face the camera at the moment they are read (`face=`);
@@ -106,10 +109,14 @@ The font is Inter (OFL-1.1, bundled with Blender), which is also the console's U
   - the guide squashes and stretches, anticipates and follows through, and its antenna lags the body;
   - emotions use the eye shapes and head tilts in `EMOTES` (sleep, surprise, curious, doubt, focus, happy);
   - packets ease out of and into each port (`ease_trip`).
+- **Match cuts:** from 4a to 8 the guide sits on one screen mark (`MARK`, at the same size) on both sides of every cut. In between it drifts toward the action and reacts: a startled hop at the fault, eyes following Signalyth's rings, a jump at Anomara's ping, a curious then doubtful head tilt at Relentra's rings, two happy bounces at CONFIRMED, and a flinch at the stamp.
+- **CONFIRMED (shot 7):** a 4.7 m plate with glowing letters (slight bloom); the camera settles on the gate at the decision and holds for over 2 s with a slow push.
+- **Laptop (shot 9):** the pull-back ends with the screen at about 45 % of the frame, and the placeholder's headline is drawn large.
+- **The campus never shows a verdict early:** its gate is blank until shot 7.
 - **Motion blur:** only on the fast shot 3.
 - **Sound:**
   - cues are synthesised by `make_sfx.py` and placed frame-exact from each shot's cue list (`render.py --cues`);
-  - `make_clip.py` mixes the music and cues to −14 LUFS / −1 dBTP and muxes H.264.
+  - `make_clip.py` mixes the music and cues to −14 LUFS / −1.5 dBTP (AAC adds about 0.3 dB of overshoot) and muxes H.264.
 - **Script names:** `sh01`…`sh10` follow the shot numbers above. `sh04a`–`e` are the five Observe beats.
 
 ## Style frames
@@ -135,11 +142,9 @@ See [LICENSES.md](LICENSES.md) for every asset, its source and its licence evide
 - It is calm and warm through most of the track, and swells near the end.
 - Edit: the film uses 0:18–1:14 of the source, so the swell lands on the verdict and the seal (film 0:38–0:46) and the last chord sits under the end card.
 
-**Sound effects:**
-- CC0 packs by Kenney (from OpenGameArt): Interface Sounds, UI Audio and Sci-fi Sounds, plus single CC0 OpenGameArt sounds (sonar ping, clock tick, swishes).
-- Tonal cues (the arch chimes, the confirmation chord, the alert pings) are synthesised by `make_sfx.py`, so they are self-made and in key with the music.
+**Sound effects:** all are synthesised by `make_sfx.py` (self-made, in key with the music): alert pings, the fault sputter, whooshes, hops and landings, rising ring chimes, the shuttle clack, Relentra's "hm", arch chimes, the gate, the confirmation chord, the logo pop and shimmer. No third-party sounds are used.
 
-**Mix:** ffmpeg, −14 LUFS integrated, −1 dBTP.
+**Mix:** ffmpeg, −14 LUFS integrated, −1.5 dBTP.
 
 ## Render budget (measured)
 
