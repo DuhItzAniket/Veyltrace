@@ -1,6 +1,6 @@
 # Veyltrace v1.1.0 launch film: concept and storyboard
 
-Issue #685 (Phase 5). The film is built entirely from Blender Python scripts in [`blender/`](blender/), and every asset is self-made or CC0. Renders and audio live outside the repo, in `veyltrace-logs/video/`.
+Issue #685 (Phase 5). The film is built entirely from Blender Python scripts in [`blender/`](blender/), and every asset is self-made or CC0. Renders and audio live outside the repo, in a work folder named by `VT_WORK` (see [Rebuild](#rebuild)).
 
 **Brief (4 Dec):**
 - CGI with Pixar-like warmth that introduces the product and must not feel like an ad;
@@ -25,7 +25,7 @@ A small hovering guide bot, with a lantern on its antenna, lives on a white rese
 - back in **Reason**, the verifier's gate *decides*, with the same ten trials for every candidate;
 - **Explain** stamps a receipt, and a replay lands on exactly the same seal.
 
-Then the camera pulls back: it all ran on a laptop, in the desktop app. The film ends on the logo.
+Then the camera pulls back: it all ran on a PC, in the desktop app (the prop is a laptop). The film ends on the logo.
 
 - **Why:** a character gives the film the Pixar-like heart the brief asks for. It is a story, not a fly-through or a feature list. The guide's eyes carry surprise, curiosity, doubt (at the AI's proposal) and satisfaction (at the verdict), with no dialogue.
 - **Risk:** it is more animation work. I keep it small: one character, simple expressive parts (eyes, tilt, bob), no limbs to rig.
@@ -52,7 +52,7 @@ A single green packet travels the same route in one continuous camera move, like
 | Every candidate walks the same ten arches; green pass, red fail, grey untestable | Causentra runs ten fixed trials on every candidate, so the AI cannot argue for a favourite | `docs/engines/09` §1, README |
 | Gate shows **CONFIRMED** | one of the four real labels (`CONFIRMED`, `LIKELY`, `INCONCLUSIVE`, `NO_FAULT`) | `docs/engines/09` |
 | Seal stamped, replay lands on the same seal | in-toto receipt; `veyltrace replay` must reproduce the hash | README "Replayable" |
-| Pull-back to a laptop running the desktop app | runs locally on a 16 GB laptop; desktop app | README "Local", "Use it" |
+| Pull-back to a laptop prop running the desktop app | "Runs on a 16 GB PC"; desktop app | README "Local", "Use it" |
 
 Kept out of the film:
 - **Healing:** Veyltrace diagnoses, it does not fix, so the fault is never shown healing.
@@ -66,7 +66,7 @@ Kept out of the film:
 - District letters: **Observe**, **Reason**, **Explain** (the lanes' real names).
 - The verdict word **CONFIRMED** on the gate.
 - The laptop screen: the real console verdict card. The final render uses the polished Phase 3 screenshot.
-- End card: the logo, the wordmark **Veyltrace**, and one line. Recommended line: **"Root-cause analysis you can check."** (the README says Veyltrace is "the open, laptop-runnable engine whose answers you can check"). Alternatives: "AI proposes. A verifier decides." or no line at all.
+- End card: the logo, the wordmark **Veyltrace**, and one line. Recommended line: **"Root-cause analysis you can check."** (the README says Veyltrace "aims to be the open engine, running on your own PC, whose answers you can check"). Alternatives: "AI proposes. A verifier decides." or no line at all.
 
 The font is Inter (OFL-1.1, bundled with Blender), which is also the console's UI font.
 
@@ -98,7 +98,7 @@ The font is Inter (OFL-1.1, bundled with Blender), which is also the console's U
   - a warm key, a cool fill and a bright rim (`studio_lights`); contact shadows come from the shadow-catcher floor.
   - Exposure is measured, not judged by eye: `exposure_check.py` on frames rendered with `VT_BGKEY=1`. Target: white clip < 1 % of object pixels, p99 luma ≤ 245; the lit green panels may clip one channel.
   - Round 2: the view exposure is −0.25 and the page's camera colour is raised by the same amount, so the page stays exactly #ffffff while white objects keep soft gradation (p95 luma fell from 215–233 to 190–216). The fill light is softer, for more form.
-- **Vignette: none.** Aniket asked for a pure white page, and a vignette would grey its edges.
+- **Vignette: none.** The brief asked for a pure white page, and a vignette would grey its edges.
 - **Legibility:**
   - plaques turn to face the camera at the moment they are read (`face=`);
   - names have a cap height ≥ 3 % of frame height and hold ≥ 1 s;
@@ -122,7 +122,7 @@ The font is Inter (OFL-1.1, bundled with Blender), which is also the console's U
 
 ## Style frames
 
-Rendered in Cycles (OptiX) at 1920×1080, 128 samples, denoised. Files are in `veyltrace-logs/video/style-frames/`:
+Rendered in Cycles (OptiX) at 1920×1080, 128 samples, denoised. Files are in `$VT_WORK/style-frames/`:
 
 - `s01_f0001.png`, `s01_f0115.png`: the campus at rest; the guide dozing.
 - `s02_f0070.png`: the fault rides the pipes, and the beacon turns amber.
@@ -158,3 +158,38 @@ Measured on the RTX 4050 Laptop GPU with OptiX, 1920×1080, 128 samples, denoise
 - 4K is about 4× the pixels, so about 25 h. That is too long on a GPU shared with the Phase 3 builds.
 - **Plan:** a 1080p master. The 4:5 LinkedIn cut is about 1,344 more frames at 1080×1350, about 5 h.
 - Both render in the background, in resumable chunks: frames already on disk are skipped.
+
+## Rebuild
+
+Everything outside git (downloads, cues, frames, the mixed films) lives in one work folder, named by `VT_WORK`. [`build_film.sh`](build_film.sh) runs the whole chain:
+
+```bash
+VT_WORK=<work folder> BLENDER=<blender executable> VT_FONT=<Inter.woff2> bash build_film.sh [sfx|screen|frames|mix]
+```
+
+1. **sfx:** `make_sfx.py` synthesises the sound cues into `$VT_WORK/audio/sfx/synth`.
+2. **screen:** `make_textures.py` draws the stand-in screen. With `PLAYWRIGHT_CORE` and `CONSOLE_DIR` set, `capture_verdict.mjs` captures the console's real verdict view, which shot 9 then uses.
+3. **frames:** for each shot, `render.py --cues` writes the cue list and `render.py --frames` renders both cuts in 24-frame chunks. Chunks already on disk are skipped, so the step resumes.
+4. **mix:** `make_clip.py` assembles the four files from the specs in [`cuts/`](cuts/): the 16:9 master, the 4:5 cut, and a share copy of each under 9 MB.
+
+The music is not downloaded by the script. Put the track from [LICENSES.md](LICENSES.md) at `$VT_WORK/audio/music/round2/src/FantasyOrchestralTheme_1.mp3` first.
+
+| Variable | Used by | What it is |
+|---|---|---|
+| `VT_WORK` | all | the work folder, outside the repo |
+| `BLENDER` | `build_film.sh` | the Blender 5.3 executable |
+| `VT_FONT` | `make_textures.py` | the Inter typeface, e.g. Blender's `<version>/datafiles/fonts/Inter.woff2` |
+| `VT_TEX`, `VT_FRAMES` | `blender/vt_shots.py` (shot 9) | optional; default `$VT_WORK/textures` and `$VT_WORK/style-frames` |
+| `PLAYWRIGHT_CORE` | `capture_verdict.mjs` | a folder with `playwright-core` installed |
+| `CHROME_EXE` | `capture_verdict.mjs` | optional; a Chromium executable, else Playwright's own (`npx playwright-core install chromium`) |
+| `CONSOLE_DIR` | `build_film.sh` (screen) | a checkout's `console/` after `pnpm install` and `pnpm build` |
+
+Tools the released cut was built with:
+
+- Blender 5.3 (Cycles with OptiX on an RTX 4050 Laptop GPU);
+- Python 3.11 with numpy 1.26 and Pillow 12, run outside the uv workspace;
+- ffmpeg 9.0 (libx264, AAC, `loudnorm`, `alimiter`, `atempo`, `ebur128`);
+- Node 25 with playwright-core 1.55 and its Chromium; pnpm 12 for the console build;
+- bash.
+
+The mix is reproducible: rebuilt from `cuts/` and the same frames, the audio is bit-identical. The video differs from the released files only by encoder noise (x264's threaded rate control; 47.5 dB PSNR for the share copy).

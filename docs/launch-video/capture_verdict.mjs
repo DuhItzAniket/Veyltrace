@@ -1,6 +1,7 @@
 // Capture the console's real verdict view of the synth-ai-record fixture run for the film's laptop.
-//   node capture_verdict.mjs <console_dir> <out_dir> [window_width_css=960]
-// (System Node; Playwright from any install: change the createRequire path below.)
+//   PLAYWRIGHT_CORE=<dir> [CHROME_EXE=<chrome>] node capture_verdict.mjs <console_dir> <out_dir> [window_width_css=960]
+// PLAYWRIGHT_CORE is a folder with playwright-core installed (`npm i playwright-core`, tested with
+// 1.55); CHROME_EXE is optional, else Playwright's own Chromium (`npx playwright-core install chromium`).
 // <console_dir> is a checkout's console/ with a fresh `pnpm build` (dist/). Playwright serves dist/
 // itself and answers /api/v1 from console/src/fixtures, mapping routes the way the console's own
 // test gateway does (console/src/test/gateway.tsx). No server, no network, no real data.
@@ -9,8 +10,11 @@
 import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { join, extname } from "node:path";
 import { createRequire } from "node:module";
-// playwright-core comes from the Phase 3 screenshot tool's install (no new install here)
-const { chromium } = createRequire("C:/Users/Luikz/veyltrace-logs/phase3/tools/shots/package.json")("playwright-core");
+if (!process.env.PLAYWRIGHT_CORE) {
+  console.error("set PLAYWRIGHT_CORE to a folder with playwright-core installed (see the header)");
+  process.exit(2);
+}
+const { chromium } = createRequire(join(process.env.PLAYWRIGHT_CORE, "noop.js"))("playwright-core");
 
 const [consoleDir, out, width] = process.argv.slice(2);
 // a narrower window (the real responsive layout) makes the card's text bigger on the film's screen
@@ -19,7 +23,6 @@ const H = Math.round((W * 1600) / 2560);
 const dist = join(consoleDir, "dist");
 const fx = join(consoleDir, "src", "fixtures");
 const ai = join(fx, "synth-ai-record");
-const exe = "C:/Users/Luikz/AppData/Local/ms-playwright/chromium-1255/chrome-win64/chrome.exe";
 const runId = JSON.parse(readFileSync(join(ai, "status.json"), "utf8")).run_id;
 mkdirSync(out, { recursive: true });
 
@@ -30,7 +33,7 @@ const json = (route, body, status = 200) =>
 const file = (p) => JSON.parse(readFileSync(p, "utf8"));
 const notFound = { error: { code: "not_found", message: "not in the capture stub" } };
 
-const browser = await chromium.launch({ executablePath: exe });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_EXE || undefined });
 const ctx = await browser.newContext({ viewport: { width: W, height: 1000 }, deviceScaleFactor: 2560 / W, colorScheme: "light" });
 await ctx.addInitScript(() => {
   localStorage.setItem("veyltrace.onboarded", "1");

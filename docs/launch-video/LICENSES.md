@@ -1,6 +1,6 @@
 # Launch film: assets and licences
 
-Every asset in the film is self-made or CC0 / public domain. Copies of each licence page are kept with the downloads, under `veyltrace-logs/video/audio/**/evidence/`; they are not in the repo. Nothing paid, nothing needing an account.
+Every asset in the film is self-made or CC0 / public domain. Copies of each licence page are kept with the downloads, under `$VT_WORK/audio/**/evidence/` (the film's work folder, see STORYBOARD.md, Rebuild); they are not in the repo. Nothing paid, nothing needing an account.
 
 ## Made for this film (Apache-2.0 with the repo)
 
@@ -25,7 +25,7 @@ Every asset in the film is self-made or CC0 / public domain. Copies of each lice
 |---|---|---|---|---|
 | **Fantasy Orchestral Theme** | Joth | CC0 (page licence field, "CC0") | https://opengameart.org/content/fantasy-orchestral-theme (file: `FantasyOrchestralTheme_1.mp3`) | edited to the cut by `make_clip.py`'s `music_edit`: its quiet passage from 0:35.9 at film 0:00; the build from 1:57.0 at film 0:27.6, so the lift lands on CONFIRMED (0:38.5); the end of its crescendo from 2:28.4 at film 0:43.5, so the final chord (0:51.4) sits under the end card; 1.2 s equal-power crossfades |
 
-It was chosen by a team vote on 5 Dec. The licence page is saved with the download: `veyltrace-logs/video/audio/music/round2/evidence/oga-fantasy-orchestral-theme.html`. CC0 needs no credit. An optional courtesy line for a video description: Music: "Fantasy Orchestral Theme" by Joth (OpenGameArt), CC0.
+It was chosen by a team vote on 5 Dec. The licence page is saved with the download: `$VT_WORK/audio/music/round2/evidence/oga-fantasy-orchestral-theme.html`. CC0 needs no credit. An optional courtesy line for a video description: Music: "Fantasy Orchestral Theme" by Joth (OpenGameArt), CC0.
 
 ### Auditioned, not in the film
 

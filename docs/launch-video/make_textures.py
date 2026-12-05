@@ -1,6 +1,8 @@
 """Screen textures for the film (system Python with Pillow; not part of the uv workspace).
 
-    python make_textures.py <out_dir>
+    VT_FONT=<path to Inter> python make_textures.py <out_dir>
+
+``VT_FONT`` is the Inter typeface, e.g. Blender's copy: ``<Blender>/<version>/datafiles/fonts/Inter.woff2``.
 
 * ``console_placeholder.png``: a clean stand-in for the desktop app's verdict view, drawn here in
   the console's light theme. It holds no run ids, hashes, tokens, emails or personal data, and no
@@ -8,12 +10,12 @@
   (Causentra's arches in shot 7). The final render replaces it with the polished Phase 3 screenshot.
 """
 
+import os
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-FONT = Path("C:/Program Files/Blender Foundation/Blender 5.3/5.3/datafiles/fonts/Inter.woff2")
 BG = (246, 248, 247)
 SURFACE = (255, 255, 255)
 BORDER = (223, 228, 225)
@@ -36,7 +38,7 @@ TRIALS = {
 
 
 def font(size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(FONT), size)
+    return ImageFont.truetype(os.environ["VT_FONT"], size)
 
 
 def logo(d: ImageDraw.ImageDraw, x: float, y: float, s: float) -> None:
@@ -143,6 +145,8 @@ def console_placeholder(out: Path, w: int = 2560, h: int = 1600) -> None:
 
 
 if __name__ == "__main__":
+    if not os.path.isfile(os.environ.get("VT_FONT", "")):
+        sys.exit("set VT_FONT to the Inter typeface (e.g. Blender's datafiles/fonts/Inter.woff2)")
     d = Path(sys.argv[1])
     d.mkdir(parents=True, exist_ok=True)
     console_placeholder(d / "console_placeholder.png")

@@ -18,8 +18,15 @@ import vt_stations
 from vt_assets import LanternBot, lantern_bot
 from vt_lib import PAL, RGBA, Vec3, camera, empty, key, reset_scene, setup_compositor, setup_render
 
-TEX = os.environ.get("VT_TEX", "C:/Users/Luikz/veyltrace-logs/video/textures")
-FRAMES_DIR = os.environ.get("VT_FRAMES", "C:/Users/Luikz/veyltrace-logs/video/style-frames")
+
+def work_dir(var: str, sub: str) -> str:
+    """A folder of the film's work tree, outside the repo: ``$<var>``, else ``$VT_WORK/<sub>``."""
+    root = os.environ.get("VT_WORK")
+    path = os.environ.get(var) or (os.path.join(root, sub) if root else "")
+    if not path:
+        raise SystemExit(f"set {var}, or VT_WORK to the film's work folder (STORYBOARD.md, Rebuild)")
+    return path
+
 
 # The one line under the wordmark. From README.md ("an engine whose answers you can check").
 # U+2011 (non-breaking hyphen): Inter's plain hyphen rendered with odd spacing in Blender's text.
@@ -889,14 +896,16 @@ def sh09(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     scene = _base(res, samples, pct, n_f)
     vt_lib.studio_lights((0, 0.6, 0.9), r=6)
     lp = vt_stations.laptop(None, (0, 0, 0))
-    campus_img = os.path.join(FRAMES_DIR, "sh03_f0096.png")
+    frames_dir = work_dir("VT_FRAMES", "style-frames")
+    campus_img = os.path.join(frames_dir, "sh03_f0096.png")
     if not os.path.exists(campus_img):
-        campus_img = os.path.join(FRAMES_DIR, "s03_f0001.png")
+        campus_img = os.path.join(frames_dir, "s03_f0001.png")
     # the real verdict view of the case the film follows (captured from the console build with
     # capture_verdict.mjs, ids cropped off); the drawn placeholder only until that capture exists
-    screen = os.path.join(TEX, "console_verdict.png")
+    tex = work_dir("VT_TEX", "textures")
+    screen = os.path.join(tex, "console_verdict.png")
     if not os.path.exists(screen):
-        screen = os.path.join(TEX, "console_placeholder.png")
+        screen = os.path.join(tex, "console_placeholder.png")
     mat, fac = vt_stations.screen_dissolve("screen_dissolve", campus_img, screen, 0.8)
     scr = bpy.data.objects["laptop_scr"]
     scr.data.materials[0] = mat

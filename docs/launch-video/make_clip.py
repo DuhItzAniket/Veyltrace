@@ -1,6 +1,6 @@
 """Assemble a clip from rendered frames, the music and the sound cues (system Python + numpy, ffmpeg).
 
-    python make_clip.py <spec.json>
+    VT_WORK=<work folder> python make_clip.py <spec.json>
 
 spec = {
   "out": ".../clip.mp4", "fps": 24,
@@ -19,6 +19,9 @@ cut by an equal-power crossfade of ``xfade`` seconds centred on ``film_s``. ``lo
 track twice in a row, so a cut may land past its end. ``preview`` (optional) encodes a small file for
 review instead of the master: scaled to ``height``, H.264 at ``kbps``, AAC at ``akbps`` (default 160).
 
+Paths in the spec may use environment variables (``$VT_WORK/renders/...``): the frames, music and
+cues live in the film's work folder, outside the repo. The specs of the released cut are in ``cuts/``.
+
 Cues are placed at their frame inside each segment. The mix is loudness-normalised with ffmpeg's
 two-pass loudnorm (target integrated LUFS, true peak ``tp``, default -1.5 dBTP: AAC adds about
 0.3 dB of overshoot, which pushed -1 dBTP mixes to -0.7), then muxed with the frames as
@@ -28,6 +31,7 @@ reduction) raises the gain into it, until both hold.
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -37,6 +41,14 @@ from pathlib import Path
 import numpy as np
 
 SR = 48000
+
+
+def wp(p: str) -> Path:
+    """A spec path with its environment variables expanded; an unset one is an error, not a literal."""
+    out = os.path.expandvars(p)
+    if "$" in out:
+        sys.exit(f"unset variable in {p} (set VT_WORK to the film's work folder)")
+    return Path(out)
 
 
 def read_wav(path: Path, tempo: float = 1.0) -> np.ndarray:
@@ -106,12 +118,12 @@ def main(spec_path: str) -> None:
     dur = n_frames / fps
     n = int(dur * SR) + SR
     sfx = np.zeros(n)
-    sdir = Path(sp["sfx_dir"])
+    sdir = wp(sp["sfx_dir"])
     cache: dict[str, np.ndarray] = {}
     t0 = 0
     for s in segs:
         if s.get("cues"):
-            for f, name in json.loads(Path(s["cues"]).read_text(encoding="utf-8"))["cues"]:
+            for f, name in json.loads(wp(s["cues"]).read_text(encoding="utf-8"))["cues"]:
                 if not s["first"] <= f <= s["last"]:
                     continue
                 y = cache.setdefault(name, read_wav(sdir / f"{name}.wav"))
@@ -122,7 +134,7 @@ def main(spec_path: str) -> None:
     if sp.get("music"):
         ed = sp.get("music_edit")
         tempo = ed.get("tempo", 1.0) if ed else 1.0
-        m = read_wav(Path(sp["music"]), tempo)
+        m = read_wav(wp(sp["music"]), tempo)
         if ed:
             music = edit_music(m, ed, tempo, n)
         else:
@@ -188,10 +200,10 @@ def main(spec_path: str) -> None:
         lines = []
         for s in segs:
             for f in range(s["first"], s["last"] + 1):
-                p = Path(s["dir"]) / f"{s['shot']}_{f:04d}.png"
+                p = wp(s["dir"]) / f"{s['shot']}_{f:04d}.png"
                 lines.append(f"file '{p.as_posix()}'\nduration {1 / fps:.6f}")
         lst.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        out = Path(sp["out"])
+        out = wp(sp["out"])
         out.parent.mkdir(parents=True, exist_ok=True)
         video = ["-c:v", "libx264", "-preset", "slow", "-crf", "14"]
         if pv:
