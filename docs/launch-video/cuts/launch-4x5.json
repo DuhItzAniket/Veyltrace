@@ -1,0 +1,27 @@
+{
+ "out": "$VT_WORK/renders/final-cut/veyltrace-launch-4x5.mp4",
+ "fps": 24,
+ "music": "$VT_WORK/audio/music/round2/src/FantasyOrchestralTheme_1.mp3",
+ "music_gain_db": -16.8,
+ "sfx_dir": "$VT_WORK/audio/sfx/synth",
+ "sfx_gain_db": -4,
+ "lufs": -14,
+ "tp": -1.5,
+ "music_edit": {"tempo": 1.0, "cuts": [[0, 35.87], [27.62, 116.965], [43.542, 148.369]], "xfade": 1.2, "loop": false},
+ "segments": [
+  {"dir": "$VT_WORK/renders/final/4x5/sh01", "shot": "sh01", "first": 1, "last": 120, "cues": "$VT_WORK/audio/cues/final/sh01.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh02", "shot": "sh02", "first": 1, "last": 96, "cues": "$VT_WORK/audio/cues/final/sh02.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh03", "shot": "sh03", "first": 1, "last": 96, "cues": "$VT_WORK/audio/cues/final/sh03.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh04a", "shot": "sh04a", "first": 1, "last": 40, "cues": "$VT_WORK/audio/cues/final/sh04a.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh04b", "shot": "sh04b", "first": 1, "last": 38, "cues": "$VT_WORK/audio/cues/final/sh04b.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh04c", "shot": "sh04c", "first": 1, "last": 38, "cues": "$VT_WORK/audio/cues/final/sh04c.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh04d", "shot": "sh04d", "first": 1, "last": 38, "cues": "$VT_WORK/audio/cues/final/sh04d.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh04e", "shot": "sh04e", "first": 1, "last": 38, "cues": "$VT_WORK/audio/cues/final/sh04e.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh05", "shot": "sh05", "first": 1, "last": 168, "cues": "$VT_WORK/audio/cues/final/sh05.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh06", "shot": "sh06", "first": 1, "last": 120, "cues": "$VT_WORK/audio/cues/final/sh06.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh07", "shot": "sh07", "first": 1, "last": 192, "cues": "$VT_WORK/audio/cues/final/sh07.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh08", "shot": "sh08", "first": 1, "last": 120, "cues": "$VT_WORK/audio/cues/final/sh08.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh09", "shot": "sh09", "first": 1, "last": 120, "cues": "$VT_WORK/audio/cues/final/sh09.json"},
+  {"dir": "$VT_WORK/renders/final/4x5/sh10", "shot": "sh10", "first": 1, "last": 120, "cues": "$VT_WORK/audio/cues/final/sh10.json"}
+ ]
+}
