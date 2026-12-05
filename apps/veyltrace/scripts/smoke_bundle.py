@@ -183,6 +183,11 @@ def pairing(python: Path, env: dict[str, str]) -> bool:
     done = subprocess.run(cmd, check=False, env=env, capture_output=True, timeout=RUN_TIMEOUT_S)
     if done.returncode != 0:
         print(f"    pair exited with {done.returncode}")
+        err = done.stderr.decode("utf-8", "replace").strip()[-2000:]  # never stdout: it holds the code
+        if err:
+            print("    pair stderr:")
+            for row in err.splitlines():
+                print("      " + row)
         return False
     line = last_json_object(done.stdout.decode("utf-8", "replace"))
     if line is None:

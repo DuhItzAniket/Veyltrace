@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,24 @@ def test_the_checkouts_pair_line_passes(tmp_path: Path, capsys: pytest.CaptureFi
     assert sb.pairing(Path(sys.executable), env)
     out = capsys.readouterr().out
     assert "pairing line ok" in out and "certificate pinned" in out
+
+
+def test_a_failing_pair_shows_its_stderr_and_never_its_stdout(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """pair.py writes errors and warnings to stderr only; stdout would hold the code."""
+    stdout = json.dumps({"code": "SECRET-CODE1", "pair": _qr(code="SECRET-CODE1")}).encode()
+    stderr = b"error: http://192.168.1.5:8443 is plain HTTP off this machine\n"
+
+    def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(cmd, 2, stdout, stderr)
+
+    monkeypatch.setattr(sb.subprocess, "run", fake_run)
+    assert not sb.pairing(Path(sys.executable), {"VEYLTRACE_DATA": "unused"})
+    out = capsys.readouterr()
+    shown = out.out + out.err
+    assert "pair exited with 2" in shown and "is plain HTTP off this machine" in shown
+    assert "SECRET-CODE1" not in shown
 
 
 def test_a_good_line_has_no_problems() -> None:
