@@ -892,9 +892,12 @@ def sh09(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
     campus_img = os.path.join(FRAMES_DIR, "sh03_f0096.png")
     if not os.path.exists(campus_img):
         campus_img = os.path.join(FRAMES_DIR, "s03_f0001.png")
-    mat, fac = vt_stations.screen_dissolve(
-        "screen_dissolve", campus_img, os.path.join(TEX, "console_placeholder.png"), 0.8
-    )
+    # the real verdict view of the case the film follows (captured from the console build with
+    # capture_verdict.mjs, ids cropped off); the drawn placeholder only until that capture exists
+    screen = os.path.join(TEX, "console_verdict.png")
+    if not os.path.exists(screen):
+        screen = os.path.join(TEX, "console_placeholder.png")
+    mat, fac = vt_stations.screen_dissolve("screen_dissolve", campus_img, screen, 0.8)
     scr = bpy.data.objects["laptop_scr"]
     scr.data.materials[0] = mat
     fac.default_value = 0.0

@@ -8,7 +8,7 @@ Every asset in the film is self-made or CC0 / public domain. Copies of each lice
 |---|---|
 | All 3D geometry: campus, lab blocks, the ten stations, the guide bot, laptop, logo | `blender/*.py` (procedural, no imported models or textures) |
 | All materials and lighting | `blender/vt_lib.py` |
-| Laptop screen texture | `make_textures.py`: a placeholder verdict view drawn in the console's light theme; the final uses a Phase 3 console screenshot of a synthetic case |
+| Laptop screen texture | the console's own verdict view of the `synth-ai-record` fixture run (a synthetic case; the LLM reply in it is the project's scripted test provider), captured by `capture_verdict.mjs` from the console build with the run and case ids cropped off. `make_textures.py` draws the stand-in used before that capture |
 | All sound cues (alert pings, fault sputter, whooshes, hops, arch chimes, gate, confirmation chord, logo) | `make_sfx.py` (synthesised from sines, filtered noise and envelopes; fixed seed) |
 | The Veyltrace logo | the repo's `console/public/favicon.svg`, rebuilt in 3D |
 
