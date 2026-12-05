@@ -3,8 +3,9 @@
 - `python -m veyltrace_gateway pair [--admin] [--url URL] [--json]`: make a one-time pairing code and
   print it, the URL, the certificate fingerprint and a terminal QR code. A device scans the code (or
   the person types the URL and the code) and gets its own token from the gateway.
-- `python -m veyltrace_gateway devices [list]` and `devices revoke <device_id>`: list and revoke
-  paired devices. A revoke takes effect on the device's next request, also in a running gateway.
+- `python -m veyltrace_gateway devices [list]`, `devices revoke <device_id>` and `devices rename
+  <device_id> <name>`: list, revoke and rename paired devices. A revoke takes effect on the device's
+  next request, also in a running gateway; a rename shows in its device list at the next request.
 - `python -m veyltrace_gateway audit verify`: check the audit log's hash chain.
 
 Why the CLI can do this without the gateway's API: codes and devices are one file each under
@@ -30,7 +31,7 @@ import segno
 from veyltrace_core.config import data_root
 from veyltrace_core.errors import ConfigError
 from veyltrace_gateway.audit import AuditLog, verify
-from veyltrace_gateway.devices import DeviceRegistry
+from veyltrace_gateway.devices import DeviceRegistry, NotRenamable
 from veyltrace_gateway.listeners import plan_listeners, url_host
 from veyltrace_gateway.pairing import PairingCodes
 from veyltrace_gateway.pairing_routes import PAIR_VERSION, pair_payload
@@ -78,9 +79,12 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
     pair.add_argument("--admin", action="store_true", help="the device may itself pair and revoke devices")
     pair.add_argument("--json", action="store_true", help="print one JSON line, no QR code")
     pair.add_argument("--no-qr", action="store_true", help="print the text only")
-    devices = sub.add_parser("devices", help="list or revoke paired devices")
-    devices.add_argument("action", nargs="?", choices=("list", "revoke"), default="list")
-    devices.add_argument("device_id", nargs="?", help="the device to revoke (16 hex, from `devices list`)")
+    devices = sub.add_parser("devices", help="list, revoke or rename paired devices")
+    devices.add_argument("action", nargs="?", choices=("list", "revoke", "rename"), default="list")
+    devices.add_argument(
+        "device_id", nargs="?", help="the device to revoke or rename (16 hex, from `devices list`)"
+    )
+    devices.add_argument("name", nargs="*", help="rename: the new name (words are joined with spaces)")
     devices.add_argument("--json", action="store_true", help="print JSON")
     audit = sub.add_parser("audit", help="check the audit log")
     audit.add_argument("action", choices=("verify",))
@@ -155,9 +159,49 @@ def _pair(args: argparse.Namespace, out: TextIO) -> int:
     return 0
 
 
+def _rename(
+    args: argparse.Namespace, registry: DeviceRegistry, settings: GatewaySettings, out: TextIO
+) -> int:
+    name = " ".join(args.name)
+    if args.device_id is None or name.strip() == "":
+        print("error: devices rename needs a device id and a name (see `devices list`)", file=sys.stderr)
+        return _USAGE_EXIT
+    try:
+        renamed = registry.rename(str(args.device_id), name)
+    except NotRenamable:
+        print(
+            "error: the token paired before v1.1 has no name of its own; pair that device again to name it",
+            file=sys.stderr,
+        )
+        return _USAGE_EXIT
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return _USAGE_EXIT
+    except OSError as exc:  # the file could not be written: the old name stays
+        print(f"error: could not rename {args.device_id}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return _REVOKE_FAILED_EXIT
+    if renamed is None:
+        print(f"error: no paired device has id {args.device_id!r}", file=sys.stderr)
+        return _NOT_FOUND_EXIT
+    before, after = renamed
+    if before.name != after.name:
+        _audit(settings).write(
+            "device_renamed", client="cli", device_id=after.device_id, device_name=after.name,
+            old_name=before.name,
+        )  # fmt: skip
+    out.write(f"Renamed {before.name} ({after.device_id}) to {after.name}.\n")
+    return 0
+
+
 def _devices(args: argparse.Namespace, out: TextIO) -> int:
     settings = load_settings()
     registry = DeviceRegistry(data_root() / "gateway", flush_s=settings.security.last_seen_flush_s)
+    if args.action == "rename":
+        return _rename(args, registry, settings, out)
+    if args.action != "rename" and args.name:
+        # Only rename takes words after the id: a stray word after a revoke is a mistake, not a name.
+        print(f"error: devices {args.action} takes no name: {' '.join(args.name)}", file=sys.stderr)
+        return _USAGE_EXIT
     if args.action == "revoke":
         if args.device_id is None:
             print("error: devices revoke needs a device id (see `devices list`)", file=sys.stderr)

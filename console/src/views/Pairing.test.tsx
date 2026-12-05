@@ -130,7 +130,7 @@ const deviceList: DeviceList = {
     },
     {
       device_id: "1a2b3c4d5e6f7081",
-      name: "Work laptop",
+      name: "Work PC",
       scope: "admin",
       created_at: "2026-12-03T08:00:00Z",
       last_seen_at: null,
@@ -208,9 +208,9 @@ describe("Devices page", () => {
     const row = (name: string) =>
       present(table.getByRole("rowheader", { name: new RegExp(name) }).closest("tr"));
     expect(within(row("Pixel 8")).getByText("Device")).toBeTruthy();
-    expect(within(row("Work laptop")).getByText("Admin")).toBeTruthy();
-    expect(within(row("Work laptop")).getByText("This device")).toBeTruthy();
-    expect(within(row("Work laptop")).getByText("Not yet")).toBeTruthy();
+    expect(within(row("Work PC")).getByText("Admin")).toBeTruthy();
+    expect(within(row("Work PC")).getByText("This device")).toBeTruthy();
+    expect(within(row("Work PC")).getByText("Not yet")).toBeTruthy();
     expect(within(row("Token paired before v1.1")).getByText("Paired before v1.1")).toBeTruthy();
     expect(row("Pixel 8").querySelector("time")?.getAttribute("dateTime")).toBe("2026-12-04T09:00:00Z");
   });
@@ -282,10 +282,10 @@ describe("Devices page", () => {
     setConnection(own);
     stubGateway({ "/devices": deviceList, "/devices/1a2b3c4d5e6f7081/revoke": deviceList.items[1] });
     renderAt("/devices");
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke Work laptop" }));
-    const dialog = within(await screen.findByRole("dialog", { name: "Revoke Work laptop?" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Work PC" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Revoke Work PC?" }));
     expect(dialog.getByText("This is the device you are using.")).toBeTruthy();
-    fireEvent.click(dialog.getByRole("button", { name: "Revoke Work laptop" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Revoke Work PC" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
     expect(loadConnection().token).toBe("");
   });
@@ -540,7 +540,7 @@ describe("pairing code as a secret on screen", () => {
     // polled while no code is shown, so a device paired meanwhile (CLI `pair`, another admin browser)
     // showed up as "Paired: …" on the first poll and took the fresh code off the screen.
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const viaCli = { ...present(deviceList.items[0]), device_id: "4a5b6c7d8e9f0012", name: "CLI laptop" };
+    const viaCli = { ...present(deviceList.items[0]), device_id: "4a5b6c7d8e9f0012", name: "CLI PC" };
     const kitchen = {
       ...present(deviceList.items[0]),
       device_id: "3a4b5c6d7e8f9001",
@@ -554,9 +554,9 @@ describe("pairing code as a secret on screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Make a pairing code" }));
     expect(await screen.findByText("ABCDE-FGHJK")).toBeTruthy();
     await nextDevicePoll(calls);
-    expect(screen.queryByText("Paired: CLI laptop")).toBeNull();
+    expect(screen.queryByText("Paired: CLI PC")).toBeNull();
     expect(screen.getByText("ABCDE-FGHJK")).toBeTruthy();
-    expect(screen.getByRole("rowheader", { name: /CLI laptop/ })).toBeTruthy();
+    expect(screen.getByRole("rowheader", { name: /CLI PC/ })).toBeTruthy();
 
     // The device that does use this code is still named.
     listed = { ...listed, items: [...listed.items, kitchen] };
@@ -639,7 +639,7 @@ describe("pairing code as a secret on screen", () => {
     const elsewhere = {
       ...present(deviceList.items[0]),
       device_id: "3a4b5c6d7e8f9002",
-      name: "CLI laptop",
+      name: "CLI PC",
       // Paired in the same second the code was made (10:30:00 by the gateway's clock), just before it.
       created_at: "2026-12-04T10:30:00Z",
     };
@@ -839,7 +839,15 @@ describe("pairing on the Connection screen", () => {
     stubGateway();
     renderAt("/connection");
     expect(await screen.findByText(/token saved/)).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Access token").value).toBe("");
+    // No field holds it (audit AND-16): "Token saved · Replace", and Replace opens an empty field.
+    expect(screen.queryByLabelText("Access token")).toBeNull();
+    expect(screen.getByText("Token saved")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("secret-saved-token");
+    expect([...document.querySelectorAll("input")].some((i) => i.value.includes("secret"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Replace token" }));
+    const field = screen.getByLabelText<HTMLInputElement>("Access token");
+    expect(field.value).toBe("");
+    expect(document.activeElement).toBe(field);
     expect(document.body.textContent).not.toContain("secret-saved-token");
   });
 });
@@ -1064,9 +1072,9 @@ describe("phone alerts", () => {
       },
     });
     renderAt("/devices");
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke Work laptop" }));
-    const dialog = within(await screen.findByRole("dialog", { name: "Revoke Work laptop?" }));
-    fireEvent.click(dialog.getByRole("button", { name: "Revoke Work laptop" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Work PC" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Revoke Work PC?" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Revoke Work PC" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
     expect(loadConnection()).toEqual({ origin: LAN, token: "", pin: PIN });
     await waitFor(() => {

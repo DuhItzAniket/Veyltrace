@@ -33,17 +33,55 @@ describe("app shell", () => {
       "Cases",
       "Live",
       "Devices",
-      "Connection",
+      "Help",
+      "Settings",
     ]);
     expect(screen.getByRole("main")).toBeTruthy();
+    // The theme is chosen in Settings > Appearance, not in the header (AND-12).
+    expect(screen.queryByRole("group", { name: "Theme" })).toBeNull();
+  });
+
+  it("names the product alone in the desktop app's header (W-13)", () => {
+    stubGateway();
+    Reflect.set(window, "isTauri", true);
+    try {
+      render(<App />);
+      expect(screen.getByRole("heading", { level: 1, name: "Veyltrace" })).toBeTruthy();
+    } finally {
+      Reflect.deleteProperty(window, "isTauri");
+    }
+  });
+
+  it("sets the document title per page (W-20)", async () => {
+    stubGateway();
+    renderAt("/help");
+    expect(await screen.findByRole("heading", { level: 2, name: "Help" })).toBeTruthy();
+    expect(document.title).toBe("Help · Veyltrace");
   });
 
   it("marks the current page in the navigation", async () => {
     stubGateway();
+    renderAt("/devices");
+    expect(await screen.findByRole("heading", { level: 2, name: "Devices" })).toBeTruthy();
+    const nav = within(screen.getByRole("navigation", { name: "Main" }));
+    expect(nav.getByRole("link", { name: "Devices" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("link", { name: "Cases" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("puts a Help link beside a page heading, outside the heading's name", async () => {
+    stubGateway();
+    renderAt("/devices");
+    expect(await screen.findByRole("heading", { level: 2, name: "Devices" })).toBeTruthy();
+    const help = screen.getAllByRole("link", { name: /^Help: / }).map((a) => a.getAttribute("href"));
+    expect(help).toEqual(["/help/devices", "/help/pairing"]);
+  });
+
+  it("keeps Settings current on the Connection screen, which Settings links to", async () => {
+    stubGateway();
     renderAt("/connection");
     expect(await screen.findByRole("heading", { level: 2, name: "Connection" })).toBeTruthy();
     const nav = within(screen.getByRole("navigation", { name: "Main" }));
-    expect(nav.getByRole("link", { name: "Connection" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
     expect(nav.getByRole("link", { name: "Cases" }).getAttribute("aria-current")).toBeNull();
   });
 
@@ -79,9 +117,10 @@ describe("app shell", () => {
 });
 
 describe("theme", () => {
-  it("defaults to the system theme and saves an explicit choice on <html>", () => {
+  it("defaults to the system theme and saves an explicit choice on <html>", async () => {
     stubGateway();
-    render(<App />);
+    renderAt("/settings");
+    expect(await screen.findByRole("heading", { level: 2, name: "Settings" })).toBeTruthy();
     expect(loadTheme()).toBe("system");
     expect(screen.getByRole<HTMLInputElement>("radio", { name: "System" }).checked).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
@@ -96,11 +135,11 @@ describe("theme", () => {
 describe("connection", () => {
   it("normalises a typed gateway URL to its origin and refuses other schemes", () => {
     expect(normaliseOrigin("")).toBe("");
-    expect(normaliseOrigin(" https://laptop.example.ts.net:8443/console/ ")).toBe(
-      "https://laptop.example.ts.net:8443",
+    expect(normaliseOrigin(" https://my-pc.example.ts.net:8443/console/ ")).toBe(
+      "https://my-pc.example.ts.net:8443",
     );
     expect(normaliseOrigin("ftp://x")).toBeNull();
-    expect(normaliseOrigin("laptop:8000")).toBeNull();
+    expect(normaliseOrigin("my-pc:8000")).toBeNull();
   });
 
   it("sends the saved token as a bearer header to the saved origin, never in the URL", async () => {
@@ -241,7 +280,7 @@ describe("connection", () => {
   it("disables saving an origin that is not an http(s) URL", async () => {
     stubGateway();
     renderAt("/connection");
-    fireEvent.change(await screen.findByLabelText("Gateway URL"), { target: { value: "laptop:8000" } });
+    fireEvent.change(await screen.findByLabelText("Gateway URL"), { target: { value: "my-pc:8000" } });
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save and open cases" }).disabled).toBe(
       true,
     );

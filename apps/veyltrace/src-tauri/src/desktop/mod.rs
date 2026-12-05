@@ -1,14 +1,15 @@
 //! Desktop shell: start the bundled engine, show the console it serves, stop it on exit.
 //!
 //! Windows: `splash` while the engine starts, `main` (the console at the engine's origin),
-//! `error-<n>` when the engine does not start or stops, `pair-<n>` for phone pairing. Only `main`
-//! has its size and position remembered. The app exits when its last window closes, and the
-//! engine with it.
+//! `error-<n>` when the engine does not start or stops, `pair-<n>` for phone pairing, `updates`
+//! for the Updates window. Only `main` has its size and position remembered. The app exits when
+//! its last window closes, and the engine with it.
 
 mod engine;
 mod http;
 mod layout;
 mod pages;
+mod updates;
 
 use std::fs;
 use std::io::Write as _;
@@ -22,13 +23,15 @@ use tauri::menu::{
     AboutMetadata, CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder,
     PredefinedMenuItem, SubmenuBuilder,
 };
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_window_state::{AppHandleExt as _, StateFlags};
 
 use engine::{Engine, EngineEnv};
 use layout::{BuildInfo, Layout, ShellSettings};
-use pages::Action;
+use pages::{Action, ConsoleAction, ConsoleRequest, MainNavigation, PageTheme};
+use updates::{UpdateState, UpdateView};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const HEALTH_PATH: &str = "/api/v1/health";
@@ -43,16 +46,30 @@ const WATCH_EVERY: Duration = Duration::from_secs(1);
 /// Lines of the engine log the error window shows.
 const LOG_TAIL_LINES: usize = 120;
 
+/// The main window's smallest size (audit W-08): the console reflows down to phone widths, but
+/// below this the menus and a run page's sections stop being usable (a priori).
+const MAIN_MIN_SIZE: (f64, f64) = (720.0, 480.0);
+/// How long a replaced main window may take to go away before the new one is built (a priori:
+/// it is a message to the event loop, normally done within a frame).
+const WINDOW_GONE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Window state the plugin keeps for `main` (everything but visibility: the shell decides that).
+fn kept_window_state() -> StateFlags {
+    StateFlags::all() - StateFlags::VISIBLE
+}
+
 const SPLASH: &str = "splash";
 const MAIN: &str = "main";
 const ERROR_PREFIX: &str = "error-";
 const PAIR_PREFIX: &str = "pair-";
+const UPDATES: &str = "updates";
 
 /// Shell state shared by the event loop, the boot thread and the watcher.
 #[derive(Default)]
 pub struct Shell {
     inner: Mutex<Inner>,
     booting: AtomicBool,
+    /// An update is being installed: no engine may start until it fails (#685 review).
+    installing: AtomicBool,
     /// A restart was asked for while a start was running.
     reboot: AtomicBool,
     /// Bumped on every engine start; a watcher for an older engine stops watching.
@@ -74,6 +91,13 @@ struct Inner {
     /// Open the console's pairing panel once the engine is back (Pair a phone… turned the network
     /// on, which restarts the engine).
     pair_after_boot: bool,
+    /// The bridge script the main window was built with (`window.__VEYLTRACE_SHELL__`).
+    bridge_built: Option<String>,
+    /// The Updates window's state.
+    update: UpdateState,
+    /// The update the last check found, until it is installed.
+    #[cfg(veyltrace_updates)]
+    pending: Option<tauri_plugin_updater::Update>,
 }
 
 impl Shell {
@@ -146,20 +170,31 @@ impl Failure {
     }
 }
 
+/// Give the updater plugin its configuration from `tauri.updater.conf.json`, compiled in, so a
+/// signed build has the key and endpoint whichever config files it was built with. Builds without
+/// updates leave the configuration alone.
+pub fn prepare_context(context: &mut tauri::Context<Wry>) {
+    if updates::ENABLED {
+        context.config_mut().plugins.0.insert("updater".to_owned(), updates::plugin_config());
+    }
+}
+
 /// Register the desktop plugins, state, setup and menu handling.
 pub fn configure(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
-    builder
+    let builder = builder
         // First, so a second launch exits before it starts anything.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| focus_front(app)))
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_filter(|label| label == MAIN)
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::VISIBLE,
-                )
+                .with_state_flags(kept_window_state())
                 .build(),
-        )
+        );
+    // Registered only in a build that can update itself; it grants web content nothing (the app
+    // has no capability that names it), so only this Rust code drives it.
+    #[cfg(veyltrace_updates)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .manage(Shell::default())
         .setup(|app| {
             setup(app.handle());
@@ -207,6 +242,13 @@ fn setup(app: &AppHandle) {
         Err(err) => log(app, &format!("menu: {err}")),
     }
     boot(app);
+    // The one network call the person may allow at start (NFR-6): off unless they turned it on in
+    // the Updates window. It does not wait for the engine.
+    #[cfg(veyltrace_updates)]
+    if app.state::<Shell>().lock().settings.auto_check {
+        let app = app.clone();
+        thread::spawn(move || updates::check(&app, false));
+    }
 }
 
 fn resolve_layout(app: &AppHandle) -> Result<Layout, String> {
@@ -226,6 +268,9 @@ fn resolve_layout(app: &AppHandle) -> Result<Layout, String> {
 /// Start (or restart) the engine behind the splash window, then show the console or the error.
 fn boot(app: &AppHandle) {
     let shell = app.state::<Shell>();
+    if shell.installing.load(Ordering::SeqCst) {
+        return; // the update installer owns the app's files now
+    }
     if shell.booting.swap(true, Ordering::SeqCst) {
         // A start is under way with the old settings: start once more when it is done.
         shell.reboot.store(true, Ordering::SeqCst);
@@ -300,12 +345,17 @@ fn start_engine(app: &AppHandle) -> Result<(u16, u64), Failure> {
     if settings.port != Some(port) || (lan_port.is_some() && settings.lan_port != lan_port) {
         settings.port = Some(port);
         settings.lan_port = lan_port.or(settings.lan_port);
-        if let Err(err) = settings.save(&layout.settings_file()) {
+        // Save what the shell holds now, ports included: another setting (the check at start) may
+        // have changed since this start began.
+        let saved = {
+            let mut inner = shell.lock();
+            inner.settings.port = settings.port;
+            inner.settings.lan_port = settings.lan_port;
+            inner.settings.save(&layout.settings_file())
+        };
+        if let Err(err) = saved {
             log(app, &format!("cannot save {}: {err}", layout.settings_file().display()));
         }
-        let mut inner = shell.lock();
-        inner.settings.port = settings.port;
-        inner.settings.lan_port = settings.lan_port;
     }
     let log_file = engine::rotate_log(&layout.logs(), "engine")
         .map_err(|e| Failure::Prepare(format!("opening the log in {}", layout.logs().display()), e))?;
@@ -421,34 +471,117 @@ fn show_main(app: &AppHandle, port: u16) -> tauri::Result<()> {
     let route = if pair { pages::PAIR_ROUTE } else { "/" };
     let url =
         Url::parse(&format!("http://127.0.0.1:{port}{route}")).map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    let bridge = pages::bridge_script(&shell_bridge(app));
     if let Some(main) = app.get_webview_window(MAIN) {
-        main.navigate(url)?;
-        main.show()?;
-        return main.set_focus();
+        if app.state::<Shell>().lock().bridge_built.as_deref() == Some(bridge.as_str()) {
+            main.navigate(url)?;
+            main.show()?;
+            return main.set_focus();
+        }
+        // What the console is told changed (the network listener, the check at start), and an
+        // initialization script is fixed when its window is built: build the window again. It was
+        // hidden while the engine restarted, so nobody sees it go; its size and place are kept.
+        let _ = app.save_window_state(kept_window_state());
+        main.destroy()?;
+        let since = Instant::now();
+        while app.get_webview_window(MAIN).is_some() && since.elapsed() < WINDOW_GONE_TIMEOUT {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
     let on_nav = app.clone();
     let on_new = app.clone();
+    let on_load = app.clone();
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
         .title("Veyltrace")
         .inner_size(1280.0, 820.0)
-        .min_inner_size(900.0, 600.0)
+        .min_inner_size(MAIN_MIN_SIZE.0, MAIN_MIN_SIZE.1)
         .center()
+        // The console's view of the shell (console/src/shell.ts), set before its scripts run.
+        .initialization_script(&bridge)
+        // The console's Import page takes files by drag and drop; WebView2 delivers HTML5 drop
+        // events only without Tauri's own handler (the shell reads no DragDropEvent). A file dropped
+        // elsewhere navigates to a file: URL, which on_navigation refuses and never opens (#685).
+        .disable_drag_drop_handler()
         .on_navigation(move |url| {
             let port = on_nav.state::<Shell>().port.load(Ordering::SeqCst);
-            if pages::is_engine_page(url, port) {
-                return true;
+            match pages::main_navigation(url, port) {
+                MainNavigation::Allow => true,
+                MainNavigation::Shell(request) => {
+                    // Off the navigation callback, as for the shell pages: an action may open a
+                    // window, which deadlocks WebView2 inside it.
+                    let app = on_nav.clone();
+                    thread::spawn(move || run_console_action(&app, request));
+                    false
+                }
+                MainNavigation::Ignore => false,
+                MainNavigation::External => {
+                    open_external(&on_nav, url);
+                    false
+                }
             }
-            open_external(&on_nav, url);
-            false
         })
         .on_new_window(move |url, _features| {
             open_external(&on_new, &url);
             NewWindowResponse::Deny
+        })
+        // A setting that changed while this page was open: give the loaded page the current facts.
+        .on_page_load(move |window, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let _ = window.eval(pages::bridge_refresh_script(&shell_bridge(&on_load)));
+            }
+        })
+        // A download (a run's card, a report) lands in the Downloads folder with no sign in the
+        // console; show it in the file manager once it is there (audit W-12).
+        .on_download(move |webview, event| {
+            if let DownloadEvent::Finished { path: Some(path), success: true, .. } = event {
+                if let Err(err) = webview.app_handle().opener().reveal_item_in_dir(&path) {
+                    log(webview.app_handle(), &format!("cannot show {}: {err}", path.display()));
+                }
+            }
+            true
         });
     #[cfg(not(target_os = "macos"))]
     let builder = builder.menu(build_menu(app)?);
     let main = builder.build()?;
+    app.state::<Shell>().lock().bridge_built = Some(bridge);
     main.set_focus()
+}
+
+/// What the console is told about the shell (`window.__VEYLTRACE_SHELL__`).
+fn shell_bridge(app: &AppHandle) -> pages::ShellBridge {
+    let shell = app.state::<Shell>();
+    let inner = shell.lock();
+    let dir = |pick: fn(&Layout) -> std::path::PathBuf| {
+        inner.layout.as_ref().map(|l| pick(l).display().to_string()).unwrap_or_default()
+    };
+    pages::ShellBridge {
+        version: APP_VERSION.to_owned(),
+        updates: updates::bridge_word(),
+        auto_check: updates::ENABLED && inner.settings.auto_check,
+        data_dir: dir(|l| l.data.clone()),
+        config_dir: dir(Layout::config),
+        logs_dir: dir(Layout::logs),
+        lan: inner.settings.lan,
+    }
+}
+
+/// Tell an open console that a setting changed.
+fn refresh_bridge(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window(MAIN) {
+        let _ = main.eval(pages::bridge_refresh_script(&shell_bridge(app)));
+    }
+}
+
+/// A request from the console (console/src/shell.ts `shellAction`).
+fn run_console_action(app: &AppHandle, request: ConsoleRequest) {
+    match request.action {
+        ConsoleAction::Updates => open_updates(app, request.theme),
+        ConsoleAction::LanOnPair => run_action(app, MAIN, Action::LanOnPair),
+        ConsoleAction::OpenData => open_folder(app, |l| l.data.clone()),
+        ConsoleAction::OpenConfig => open_folder(app, Layout::config),
+        ConsoleAction::OpenLogs => open_folder(app, Layout::logs),
+        ConsoleAction::RestartEngine => boot(app),
+    }
 }
 
 fn show_error(app: &AppHandle, failure: &Failure) {
@@ -520,25 +653,123 @@ fn run_action(app: &AppHandle, label: &str, action: Action) {
         Action::Quit => app.exit(0),
         Action::LanOn => set_lan(app, true),
         Action::LanOnPair => {
-            app.state::<Shell>().lock().pair_after_boot = true;
             close_windows(app, PAIR_PREFIX);
-            set_lan(app, true);
+            let already = app.state::<Shell>().lock().settings.lan;
+            if already {
+                // The console may ask while the listener is already on: no restart needed.
+                open_console_route(app, pages::PAIR_ROUTE);
+            } else {
+                app.state::<Shell>().lock().pair_after_boot = true;
+                set_lan(app, true);
+            }
         }
         Action::Close => {
             if let Some(window) = app.get_webview_window(label) {
                 let _ = window.close();
             }
         }
+        Action::CheckUpdates => {
+            #[cfg(veyltrace_updates)]
+            updates::check(app, true);
+        }
+        Action::InstallUpdate => {
+            #[cfg(veyltrace_updates)]
+            updates::install(app);
+        }
+        Action::AutoCheckOn => set_auto_check(app, true),
+        Action::AutoCheckOff => set_auto_check(app, false),
     }
+}
+
+/// The Updates window (Help > Check for updates…, or the console's Settings): what this build can
+/// do, the check-at-start switch, Check now, and an update found with its notes. It checks nothing
+/// by opening.
+fn open_updates(app: &AppHandle, theme: Option<PageTheme>) {
+    if let Some(window) = app.get_webview_window(UPDATES) {
+        push_update(app);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let mut builder = WebviewWindowBuilder::new(app, UPDATES, WebviewUrl::App("updates.html".into()))
+        .title("Veyltrace updates")
+        .inner_size(600.0, 560.0)
+        .min_inner_size(440.0, 380.0)
+        .center()
+        .initialization_script(pages::data_script(&update_view(app)))
+        .on_navigation(shell_navigation(app, UPDATES));
+    // The console's theme when it named one (audit W-14), else the system's; the background
+    // matches the page's, so the window does not flash white before a dark page paints.
+    if let Some(theme) = theme {
+        let (tauri_theme, background) = match theme {
+            PageTheme::Light => (tauri::Theme::Light, tauri::window::Color(0xff, 0xff, 0xff, 0xff)),
+            PageTheme::Dark => (tauri::Theme::Dark, tauri::window::Color(0x0e, 0x11, 0x10, 0xff)),
+        };
+        builder = builder.theme(Some(tauri_theme)).background_color(background);
+    }
+    if let Err(err) = builder.build() {
+        log(app, &format!("cannot open the Updates window: {err}"));
+    }
+}
+
+/// The Updates window's data.
+fn update_view(app: &AppHandle) -> UpdateView {
+    let shell = app.state::<Shell>();
+    let inner = shell.lock();
+    UpdateView {
+        enabled: updates::ENABLED,
+        version: APP_VERSION.to_owned(),
+        commit: inner.build.commit_label().to_owned(),
+        auto_check: updates::ENABLED && inner.settings.auto_check,
+        platform: updates::platform(),
+        state: inner.update.clone(),
+    }
+}
+
+/// Repaint the Updates window, if it is open.
+fn push_update(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(UPDATES) {
+        let _ = window.eval(pages::update_script(&update_view(app)));
+    }
+}
+
+/// Set the Updates window's state and repaint it.
+#[cfg_attr(not(veyltrace_updates), allow(dead_code))]
+fn set_update_state(app: &AppHandle, state: UpdateState) {
+    app.state::<Shell>().lock().update = state;
+    push_update(app);
+}
+
+/// The check-at-start switch: saved in shell.json, told to the console.
+fn set_auto_check(app: &AppHandle, on: bool) {
+    if !updates::ENABLED {
+        return;
+    }
+    let shell = app.state::<Shell>();
+    let saved = {
+        let mut inner = shell.lock();
+        inner.settings.auto_check = on;
+        inner.layout.as_ref().map(|layout| inner.settings.save(&layout.settings_file()))
+    };
+    if let Some(Err(err)) = saved {
+        log(app, &format!("cannot save the update setting: {err}"));
+    }
+    push_update(app);
+    refresh_bridge(app);
 }
 
 fn set_lan(app: &AppHandle, lan: bool) {
     let shell = app.state::<Shell>();
+    // Never call into a menu item while holding the lock: `set_checked` waits for the main thread,
+    // and the main thread's page-load handler takes the lock for the console bridge (a deadlock
+    // found in the #685 Phase 3 review).
+    let item = shell.lock().lan_item.clone();
+    if let Some(item) = item {
+        let _ = item.set_checked(lan);
+    }
     let saved = {
         let mut inner = shell.lock();
-        if let Some(item) = &inner.lan_item {
-            let _ = item.set_checked(lan);
-        }
         if inner.settings.lan == lan {
             return;
         }
@@ -580,9 +811,14 @@ fn show_pairing(app: &AppHandle) {
     }
 }
 
-/// Show `route` of the console in the main window.
+/// Show `route` of the console in the main window. Not while the engine (re)starts: the splash is
+/// up, and the main window comes back on its own when the engine is ready.
 fn open_console_route(app: &AppHandle, route: &str) {
-    let port = app.state::<Shell>().port.load(Ordering::SeqCst);
+    let shell = app.state::<Shell>();
+    if shell.booting.load(Ordering::SeqCst) {
+        return;
+    }
+    let port = shell.port.load(Ordering::SeqCst);
     let Some(main) = app.get_webview_window(MAIN) else { return };
     if let Ok(url) = Url::parse(&format!("http://127.0.0.1:{port}{route}")) {
         let _ = main.navigate(url);
@@ -613,10 +849,19 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         CheckMenuItemBuilder::with_id("lan", "Listen on the local network").checked(lan).build(app)?;
     shell.lock().lan_item = Some(lan_item.clone());
 
+    let settings = MenuItemBuilder::with_id("settings", "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
+    let check_updates = MenuItemBuilder::with_id("updates", "Check for updates…").build(app)?;
     let file = SubmenuBuilder::new(app, "File")
+        .item(&MenuItemBuilder::with_id("import", "Import telemetry…").build(app)?)
+        .separator()
         .item(&MenuItemBuilder::with_id("open-data", "Open data folder").build(app)?)
         .item(&MenuItemBuilder::with_id("open-runs", "Open runs folder").build(app)?)
-        .item(&MenuItemBuilder::with_id("open-logs", "Open logs folder").build(app)?)
+        .item(&MenuItemBuilder::with_id("open-config", "Open config folder").build(app)?)
+        .item(&MenuItemBuilder::with_id("open-logs", "Open logs folder").build(app)?);
+    // On macOS, Settings… sits in the app menu, where people look for it.
+    #[cfg(not(target_os = "macos"))]
+    let file = file.separator().item(&settings);
+    let file = file
         .separator()
         .item(&MenuItemBuilder::with_id("quit", "Quit").accelerator("CmdOrCtrl+Q").build(app)?)
         .build()?;
@@ -629,13 +874,23 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let view = SubmenuBuilder::new(app, "View")
         .item(&MenuItemBuilder::with_id("reload", "Reload").accelerator("CmdOrCtrl+R").build(app)?)
         .build()?;
-    let help = SubmenuBuilder::new(app, "Help").item(&about).build()?;
+    let help = SubmenuBuilder::new(app, "Help")
+        .item(&MenuItemBuilder::with_id("help", "Veyltrace Help").build(app)?)
+        .item(&MenuItemBuilder::with_id("shortcuts", "Keyboard shortcuts").build(app)?)
+        .separator()
+        .item(&check_updates);
+    // On macOS, About sits in the app menu.
+    #[cfg(not(target_os = "macos"))]
+    let help = help.separator().item(&about);
+    let help = help.build()?;
 
     let builder = MenuBuilder::new(app);
     #[cfg(target_os = "macos")]
     let builder = builder.item(
         &SubmenuBuilder::new(app, "Veyltrace")
             .item(&about)
+            .separator()
+            .item(&settings)
             .separator()
             .item(&PredefinedMenuItem::hide(app, None)?)
             .item(&PredefinedMenuItem::quit(app, None)?)
@@ -646,9 +901,15 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
 fn on_menu(app: &AppHandle, id: &str) {
     match id {
+        "import" => open_console_route(app, pages::IMPORT_ROUTE),
         "open-data" => open_folder(app, |l| l.data.clone()),
         "open-runs" => open_folder(app, Layout::runs),
+        "open-config" => open_folder(app, Layout::config),
         "open-logs" => open_folder(app, Layout::logs),
+        "settings" => open_console_route(app, pages::SETTINGS_ROUTE),
+        "help" => open_console_route(app, pages::HELP_ROUTE),
+        "shortcuts" => open_console_route(app, pages::SHORTCUTS_ROUTE),
+        "updates" => open_updates(app, None),
         "quit" => app.exit(0),
         "pair" => show_pairing(app),
         // The network listener needs no token to start (#685): it serves HTTPS only and refuses

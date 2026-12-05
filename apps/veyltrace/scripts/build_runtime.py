@@ -18,7 +18,8 @@ Writes `apps/veyltrace/src-tauri/resources/runtime-<triple>/` (gitignored):
                dist-info. The build fails if a third-party distribution ships no licence text.
 
 and `apps/veyltrace/src-tauri/tauri.bundle.json`, the `tauri build --config` overlay that maps the
-runtime to `py/` and the console build to `console/` inside the bundle.
+runtime to `py/`, the console build to `console/` and the Rust crates' notices
+(`THIRD_PARTY_RUST.txt`, scripts/rust_notices.py) into the bundle.
 
 Why not PyInstaller: the pipeline finds engines, rankers, trials and predicates through dist-info
 entry points, env_info reads dist versions and the contracts package ships its schemas as data
@@ -420,6 +421,8 @@ def write_bundle_config(target: str) -> None:
             "resources": {
                 f"resources/runtime-{target}/": "py/",
                 "../../../console/dist/": "console/",
+                # The Rust crates' licence texts (scripts/rust_notices.py, committed; #685).
+                "../THIRD_PARTY_RUST.txt": "THIRD_PARTY_RUST.txt",
             }
         }
     }

@@ -11,12 +11,14 @@ import type {
   VerdictRanked,
   VerdictRankedTrials,
 } from "../../../contracts/generated/ts/api";
+import { HelpLink } from "./Help";
 import { TRIAL_TEXT, trialResultText } from "./trials";
 import { AiModeChip, AtomLink, Drawer, Field, SHEET, STATUS_SHAPE, Skeleton, useCloseSheet } from "./ui";
 
 type TrialId = VerdictRankedTrials["id"];
 
-const BADGE: Record<VerdictRankedTrials["result"], string> = { pass: "●", fail: "✖", untestable: "○" };
+/** A trial result's shape; the word is always next to it. */
+export const BADGE: Record<VerdictRankedTrials["result"], string> = { pass: "●", fail: "✖", untestable: "○" };
 const MISSED: Record<string, string> = { fail: "failed", untestable: "untestable", absent: "not run" };
 const TRIALS: TrialId[] = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"];
 
@@ -27,24 +29,54 @@ export function rootName(root: NonNullable<Verdict["root"]>): string {
   return `${root.service} (${what})`;
 }
 
-function Headline({ verdict }: { verdict: Verdict }) {
+/**
+ * The verdict in words, as the banner says it: a headline and, for an INCONCLUSIVE run with a
+ * leading candidate, a second line. Plain text so the report export says the same (Report.tsx).
+ */
+export function headlineText(verdict: Verdict): { headline: string; lede: string | null } {
   const root = verdict.root;
   const named = root === null ? "" : rootName(root);
   switch (verdict.status) {
     case "CONFIRMED":
-      return <p className="headline">Root cause: {named}</p>;
+      return { headline: `Root cause: ${named}`, lede: null };
     case "LIKELY":
-      return <p className="headline">Likely root cause, not confirmed: {named}</p>;
+      return { headline: `Likely root cause, not confirmed: ${named}`, lede: null };
     case "INCONCLUSIVE":
-      return (
-        <>
-          <p className="headline">No single root cause established</p>
-          {root !== null && <p className="lede">{root.service}: leading candidate, not confirmed</p>}
-        </>
-      );
+      return {
+        headline: "No single root cause established",
+        lede: root === null ? null : `${root.service}: leading candidate, not confirmed`,
+      };
     case "NO_FAULT":
-      return <p className="headline">No fault detected; the candidate set is empty</p>;
+      return { headline: "No fault detected; the candidate set is empty", lede: null };
   }
+}
+
+export function Headline({ verdict }: { verdict: Verdict }) {
+  const { headline, lede } = headlineText(verdict);
+  return (
+    <>
+      <p className="headline">{headline}</p>
+      {lede !== null && <p className="lede">{lede}</p>}
+    </>
+  );
+}
+
+/** The candidate set's caveat when no calibration exists for the run (verdict.calibration.family). */
+export const UNCALIBRATED_TEXT = "Uncalibrated: set = top candidate only; no coverage guarantee";
+/** What a calibrated split-conformal set promises, after its α and q̂. */
+export const CONFORMAL_GUARANTEE =
+  "contains the true root in ≥ 1 − α of cases like the calibration cases (marginal guarantee)";
+
+/** A verdict field as the run page prints it (ui.tsx Field): null is +∞. */
+function fieldText(value: number | null): string {
+  return value === null ? "∞" : String(value);
+}
+
+/** The candidate set's calibration caveat as plain text, worded as CandidateSet shows it. */
+export function calibrationText(verdict: Verdict): string {
+  if (verdict.calibration.family === "uncalibrated") return UNCALIBRATED_TEXT;
+  const c = verdict.confidence;
+  return `Split-conformal set at α = ${fieldText(c.alpha)} (q̂ = ${fieldText(c.q_hat)}): ${CONFORMAL_GUARANTEE}`;
 }
 
 function trialIds(value: JsonValue | undefined): TrialId[] {
@@ -118,7 +150,10 @@ export function StatusBanner(props: {
           {STATUS_SHAPE[verdict.status]}
         </span>
         <div>
-          <h3>{verdict.status}</h3>
+          <div className="title-row">
+            <h3>{verdict.status}</h3>
+            <HelpLink topic="verdict" />
+          </div>
           <Headline verdict={verdict} />
         </div>
       </div>
@@ -186,12 +221,12 @@ export function CandidateSet({ verdict }: { verdict: Verdict }) {
         </span>
       </div>
       {verdict.calibration.family === "uncalibrated" ? (
-        <p className="muted">Uncalibrated: set = top candidate only; no coverage guarantee</p>
+        <p className="muted">{UNCALIBRATED_TEXT}</p>
       ) : (
         <p className="muted">
           Split-conformal set at α = <Field name="alpha" value={c.alpha} /> (q̂ ={" "}
           <Field name="q_hat" value={c.q_hat} />
-          ): contains the true root in ≥ 1 − α of cases like the calibration cases (marginal guarantee)
+          ): {CONFORMAL_GUARANTEE}
         </p>
       )}
       {verdict.candidate_set.length === 0 ? (

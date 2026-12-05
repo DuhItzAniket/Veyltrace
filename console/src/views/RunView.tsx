@@ -13,12 +13,14 @@ import { Link, useParams } from "react-router";
 import type { RunStatus } from "../../../contracts/generated/ts/api";
 import { ApiError, type SseMessage, api, streamRunEvents } from "../api";
 import { STEPS, STEP_LABEL } from "../steps";
+import { useDocumentTitle } from "../title";
 import { AtomPanel, EvidenceTable } from "./Evidence";
 import { CardMarkdownSheet, IncidentCard } from "./IncidentCard";
 import { PropagationGraph } from "./PropagationGraph";
 import { ClaimMatrix, ProposalsPanel } from "./Proposals";
 import { Provenance } from "./Provenance";
 import { ReceiptPanel } from "./Receipt";
+import { ReportExport } from "./Report";
 import { SectionNav } from "./SectionNav";
 import { Timeline } from "./Timeline";
 import { AiModeChip, Failure, RefreshFailure, RunStateChip, Skeleton, refreshError, shownError } from "./ui";
@@ -273,6 +275,15 @@ export function RunView() {
   // Progress polled every 2 s while the stream is down: a poll the gateway refused says so.
   const statusStale = refreshError(status);
   useRunEvents(runId, s !== undefined && s.state !== "done" && s.state !== "failed", setStreaming);
+  // The same query as the verdict banner's (one request): the title names the verdict (W-20).
+  const verdict = useQuery({
+    queryKey: ["verdict", runId],
+    queryFn: () => api.verdict(runId),
+    enabled: s?.state === "done",
+    staleTime: Infinity,
+  });
+  const word = s === undefined ? "" : s.state === "done" ? (verdict.data?.status ?? "") : s.state;
+  useDocumentTitle(`Run ${runId.slice(0, 8)}${word === "" ? "" : ` · ${word}`}`);
   return (
     <section aria-labelledby="run-heading">
       <div className="page-head">
@@ -290,7 +301,7 @@ export function RunView() {
             Run <code>{runId}</code>
           </h2>
           {s !== undefined && (
-            <p className="muted">
+            <p className="muted run-subline">
               Case <code>{s.case_id}</code> of {s.dataset}
             </p>
           )}
@@ -299,6 +310,7 @@ export function RunView() {
           <div className="toolbar">
             <RunStateChip state={s.state} />
             <AiModeChip mode={s.ai_mode} />
+            {s.state === "done" && <ReportExport status={s} />}
           </div>
         )}
       </div>

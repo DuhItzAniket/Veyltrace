@@ -15,6 +15,8 @@ import type { Health, LiveSeries, LiveStatus, RunStatus } from "../../../contrac
 import { ApiError, type SseMessage, api, streamLiveEvents } from "../api";
 import { STEPS } from "../steps";
 import { useReducedMotion, useTokens } from "../tokens";
+import { useDocumentTitle } from "../title";
+import { HelpLink } from "./Help";
 import { RunEntry } from "./CaseList";
 import { type LiveSignal, SIGNAL_LABEL, formatValue, linesFor, liveOption } from "./liveOption";
 import { iso } from "./timelineModel";
@@ -801,7 +803,10 @@ function LiveOff() {
   return (
     <section aria-labelledby="live-off-heading" className="card">
       <div className="card-head">
-        <h3 id="live-off-heading">The live receiver is off</h3>
+        <div className="title-row">
+          <h3 id="live-off-heading">The live receiver is off</h3>
+          <HelpLink topic="live-mode" />
+        </div>
         <Chip tone="off" shape="○">
           disabled
         </Chip>
@@ -842,6 +847,7 @@ function LiveOff() {
 // ---------- page ----------
 
 export function Live() {
+  useDocumentTitle("Live");
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
   const enabled = health.data?.live.enabled === true;
   const status = useQuery({
@@ -865,7 +871,10 @@ export function Live() {
     <section aria-labelledby="live-heading" className="live">
       <div className="page-head">
         <div>
-          <h2 id="live-heading">Live</h2>
+          <div className="title-row">
+            <h2 id="live-heading">Live</h2>
+            <HelpLink topic="live" />
+          </div>
           <p className="muted">
             OpenTelemetry data this gateway receives, its alert watcher, and the runs it starts.
           </p>

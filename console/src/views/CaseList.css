@@ -1,0 +1,64 @@
+/* Case list (views/CaseList.tsx). Tokens from styles.css, so light and dark both work. */
+
+/* The bundled samples: a quiet chip next to the id, not a second title. */
+.case-sample {
+  margin-left: 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-family: var(--font);
+  font-weight: 550;
+  vertical-align: 0.1em;
+}
+.case-table td.case-meta .chip {
+  font-size: 0.8rem;
+}
+/* An empty state that says what to do next, with the action as a button. */
+.empty-cta {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+}
+.empty-cta p {
+  margin: 0;
+  max-width: 34rem;
+}
+.empty-cta strong {
+  color: var(--text);
+}
+
+/* A compact card per case on a narrow screen (AND-13): the id and the Sample chip, system and
+   sources on one small line without their column names (hidden while unknown), the runs, and Run. */
+/* `.stack-table.case-table`: beats the shared stacked-table rules in styles.css, loaded after this. */
+@media (max-width: 960px) {
+  .stack-table.case-table tr {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25rem 0.5rem;
+    padding: 0.5rem 0.9rem 0.7rem;
+  }
+  .stack-table.case-table th[scope="row"] {
+    border-bottom: 0;
+    padding-bottom: 0.1rem;
+  }
+  .stack-table.case-table td.case-meta {
+    padding: 0;
+    align-self: center;
+  }
+  .stack-table.case-table td.case-meta::before,
+  .stack-table.case-table td.case-runs::before,
+  .stack-table.case-table td.case-new-run::before {
+    display: none;
+  }
+  .stack-table.case-table td.case-unknown {
+    display: none;
+  }
+  .stack-table.case-table td.case-meta .chip {
+    font-size: 0.72rem;
+    padding-block: 0;
+  }
+  .stack-table.case-table td.case-runs {
+    padding: 0.35rem 0 0;
+  }
+  .stack-table.case-table td.case-new-run {
+    padding: 0.35rem 0 0;
+  }
+}

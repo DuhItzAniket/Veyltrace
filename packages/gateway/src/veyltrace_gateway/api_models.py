@@ -17,6 +17,7 @@ from veyltrace_contracts.models import (
     GraphNodesRow,
     GraphPathsRow,
     Sources,
+    Status,
     System,
 )
 from veyltrace_core.ids import AIMode
@@ -28,6 +29,7 @@ __all__ = [
     "DatasetSummary",
     "DeviceInfo",
     "DeviceList",
+    "DeviceRenameRequest",
     "ErrorBody",
     "ErrorDetail",
     "EvidencePage",
@@ -35,6 +37,16 @@ __all__ = [
     "Health",
     "HealthAI",
     "HealthLive",
+    "ImportDiagnoseRequest",
+    "ImportFile",
+    "ImportFileReport",
+    "ImportList",
+    "ImportProblem",
+    "ImportRecord",
+    "ImportRejected",
+    "ImportRequest",
+    "ImportResult",
+    "ImportedFile",
     "LiveRequest",
     "LiveSeries",
     "LiveSeriesLine",
@@ -51,6 +63,9 @@ __all__ = [
     "ReplayReport",
     "RunRequest",
     "RunStatus",
+    "SearchCase",
+    "SearchResults",
+    "SearchRun",
 ]
 
 
@@ -162,6 +177,51 @@ class CasePage(_Envelope):
     total: int
     limit: int
     offset: int
+
+
+class SearchCase(_Envelope):
+    """One case `GET /search` found (06 §3.2): what the case list shows of it."""
+
+    case_id: str
+    dataset: str
+    #: From the newest finished run's case manifest, as in `case_summary`; null before a run.
+    system: System | None
+    #: How many finished runs the case has.
+    runs: int
+    #: The case's place in its dataset's case list (`GET /cases`, sorted by case id, from 0), so a
+    #: client can open the page that holds it.
+    index: int
+
+
+class SearchRun(_Envelope):
+    """One run `GET /search` found (06 §3.2): its job state and, once done, verdict values read
+    from its own `verdict.json` (never computed by the gateway)."""
+
+    run_id: str
+    dataset: str
+    case_id: str
+    ai_mode: AIMode
+    state: Literal["queued", "running", "done", "failed"]
+    #: `verdict.status`; null until the run is done.
+    status: Status | None
+    #: `verdict.root.service`: the root cause, or the leading candidate of an INCONCLUSIVE
+    #: verdict; null when the verdict names none or the run is not done.
+    root_service: str | None
+    #: UTC `YYYY-MM-DDThh:mm:ssZ` when the run's receipt was written (its file time, display
+    #: only); null until the run is done.
+    finished_at: str | None
+
+
+class SearchResults(_Envelope):
+    """`GET /search`: the best `limit` cases and runs for `query`, each list in a fixed order
+    (best match first, then by id), with how many matched in all."""
+
+    query: str
+    limit: int
+    cases: list[SearchCase]
+    runs: list[SearchRun]
+    cases_total: int
+    runs_total: int
 
 
 class RunRequest(_Envelope):
@@ -330,6 +390,13 @@ class DeviceList(_Envelope):
     fingerprint: str | None
 
 
+class DeviceRenameRequest(_Envelope):
+    #: The device's new name in the Devices list. The gateway cleans it as at pairing (control
+    #: characters removed, spaces collapsed, at most 64 characters kept); it needs one visible
+    #: character. Names may repeat: the console then adds the first digits of each device's id.
+    name: str = Field(min_length=1, max_length=200)
+
+
 class PairingRequest(_Envelope):
     #: `admin` pairs a device that may itself pair and revoke (a second computer's browser).
     scope: DeviceScope = "device"
@@ -367,3 +434,116 @@ class PairingClaim(_Envelope):
 
     token: str
     device: DeviceInfo
+
+
+# --- telemetry import (06 §3.7, #685) -------------------------------------------------------------
+
+#: Longest import name kept (as a device name, devices.clean_name).
+IMPORT_NAME_MAX = 64
+#: Longest file name kept in a report (a priori: a path's last part, never more).
+FILE_NAME_MAX = 255
+#: The latest incident time an import accepts (Unix ns): int64 with room for the windows added to it,
+#: so arithmetic in Arrow's int64 never overflows (#685 review). About the year 2262.
+INCIDENT_NS_MAX = 2**63 - 1 - 10**15
+
+
+class ImportFile(_Envelope):
+    """One file of an import: its name as the person chose it (display only, never a path on the
+    engine's machine) and its text, OTLP/JSON as the Collector's `file` exporter writes it."""
+
+    name: str = Field(min_length=1, max_length=FILE_NAME_MAX)
+    content: str
+
+
+class ImportRequest(_Envelope):
+    """`POST /imports` body. `incident_ns`: when the problem started or was noticed (Unix ns);
+    absent, the newest data time is used, as for "Diagnose now". `name` labels the import in the
+    list of imports; it never reaches a run."""
+
+    files: list[ImportFile] = Field(min_length=1)
+    name: str | None = Field(default=None, max_length=IMPORT_NAME_MAX)
+    incident_ns: int | None = Field(default=None, ge=1, le=INCIDENT_NS_MAX)
+
+
+class ImportProblem(_Envelope):
+    """One problem in one file: `line` is the 1-based line of a JSON-lines file, null for the file
+    as a whole; `message` is one plain sentence."""
+
+    line: int | None
+    message: str
+
+
+class ImportFileReport(_Envelope):
+    """What the import found in one file: export requests read, rows per signal after conversion
+    (`spans`, `metrics`, `logs`), its problems (at most `imports.max_problems_per_file`; `more`
+    counts the rest) and notes that do not stop the import."""
+
+    name: str
+    requests: int
+    rows: dict[str, int]
+    problems: list[ImportProblem]
+    more: int
+    warnings: list[str]
+
+
+class ImportedFile(_Envelope):
+    """A file of a finished import: name, size in bytes (UTF-8) and SHA-256 of its text."""
+
+    name: str
+    bytes: int
+    sha256: str
+
+
+class ImportRecord(_Envelope):
+    """An imported case (06 §3.7): a case of dataset `live` like a "Diagnose now" snapshot.
+    `incident_given` says whether `incident_ns` came from the person or is the newest data time;
+    `data_start_ns` and `data_end_ns` bound the data kept; `rows` per canonical table;
+    `imported_at` is UTC `YYYY-MM-DDThh:mm:ssZ`, the last time these files were imported."""
+
+    case_id: str
+    dataset: str
+    snapshot_id: str
+    name: str | None
+    incident_ns: int
+    incident_given: bool
+    data_start_ns: int
+    data_end_ns: int
+    rows: dict[str, int]
+    files: list[ImportedFile]
+    imported_at: str
+
+
+class ImportResult(_Envelope):
+    """`POST /imports` (201): the case, whether the same files were imported before (the same case
+    id: the id is derived from the data), rows outside the case's time window (left out), notes,
+    and the per-file reports."""
+
+    case: ImportRecord
+    already_imported: bool
+    rows_outside: int
+    warnings: list[str]
+    files: list[ImportFileReport]
+
+
+class ImportRejected(_Envelope):
+    """`POST /imports` 422 `import_invalid`: the error envelope of 06 §3.1 plus the per-file
+    reports, so every problem of every file is shown at once. Nothing was written."""
+
+    error: ErrorDetail
+    files: list[ImportFileReport]
+
+
+class ImportList(_Envelope):
+    """`GET /imports`: the limits a client checks before sending, and the imports on this
+    machine, newest first."""
+
+    max_bytes: int
+    max_files: int
+    items: list[ImportRecord]
+
+
+class ImportDiagnoseRequest(_Envelope):
+    """`POST /imports/{case_id}/diagnose` body: the AI mode of the run (default
+    `jobs.default_ai_mode`); replay needs a recorded run, so it is not offered here."""
+
+    ai_mode: Literal["off", "record"] | None = None

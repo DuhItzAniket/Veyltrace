@@ -24,6 +24,7 @@ from veyltrace_core.ids import AI_MODES, AIMode
 __all__ = [
     "LOOPBACK_NAMES",
     "GatewaySettings",
+    "ImportSettings",
     "LiveSettings",
     "McpSettings",
     "RateLimit",
@@ -44,6 +45,7 @@ SECTION: Final = "gateway"
 #: Host names that always mean this machine (06 §3.6); IP literals are checked with ipaddress.
 LOOPBACK_NAMES: Final = frozenset({"localhost"})
 _MAX_PORT: Final = 65535
+_MIB: Final = 1024 * 1024  # the `*_mb` keys are MiB (06 §6)
 _MAX_POLL_S: Final = 10  # an event stream that polls less often than this looks stuck
 _MAX_PROBE_S: Final = 60  # a health probe slower than this is not a probe of a local runtime
 #: MCP transports (06 §4): stdio for agents that launch the server, streamable HTTP on loopback.
@@ -118,6 +120,24 @@ class WatcherSettings:
 
 
 @dataclass(frozen=True)
+class ImportSettings:
+    """The `imports.*` keys of the telemetry import (06 §3.7, #685)."""
+
+    #: Largest import request body (all files together, as JSON), in MiB; bigger is 413.
+    max_mb: int
+    #: Files one import may carry.
+    max_files: int
+    #: Problems reported per file at most; the rest are counted, not listed.
+    max_problems_per_file: int
+    #: Export requests (lines) one import may carry, all files together; past it the import stops.
+    max_requests: int
+
+    @property
+    def max_bytes(self) -> int:
+        return self.max_mb * _MIB
+
+
+@dataclass(frozen=True)
 class McpSettings:
     """The `mcp.*` keys of the MCP server (06 §4, §6; X-12)."""
 
@@ -151,6 +171,8 @@ class GatewaySettings:
     live_enabled: bool
     page_limit_max: int
     evidence_limit: int
+    #: Cases and runs `GET /search` returns each when the request gives no limit (06 §3.2).
+    search_limit: int
     series_max_points: int
     events_poll_s: float
     live: LiveSettings
@@ -187,6 +209,8 @@ class GatewaySettings:
     mcp: McpSettings
     #: Pairing, devices, rate limits and the audit log (#685).
     security: SecuritySettings
+    #: The telemetry import's limits (06 §3.7, #685).
+    imports: ImportSettings
 
 
 def _get(body: Mapping[str, Any], dotted: str) -> object:
@@ -223,6 +247,9 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
     limit_max, evidence = _positive(body, "api.page_limit_max"), _positive(body, "api.evidence_limit")
     if evidence > limit_max:
         raise ConfigError(f"gateway.api.evidence_limit {evidence} exceeds api.page_limit_max {limit_max}")
+    search = _positive(body, "api.search_limit")
+    if search > limit_max:
+        raise ConfigError(f"gateway.api.search_limit {search} exceeds api.page_limit_max {limit_max}")
     return GatewaySettings(
         host=host,
         port=port,
@@ -232,6 +259,7 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         live_enabled=live,
         page_limit_max=limit_max,
         evidence_limit=evidence,
+        search_limit=search,
         series_max_points=_positive(body, "api.series_max_points"),
         events_poll_s=_poll(body),
         live=_live(body),
@@ -253,6 +281,12 @@ def settings_from(body: Mapping[str, Any]) -> GatewaySettings:
         fixtures_dir=_path(body, "api.fixtures_dir"),
         mcp=_mcp(body),
         security=_security(body),
+        imports=ImportSettings(
+            max_mb=_positive(body, "imports.max_mb"),
+            max_files=_positive(body, "imports.max_files"),
+            max_problems_per_file=_positive(body, "imports.max_problems_per_file"),
+            max_requests=_positive(body, "imports.max_requests"),
+        ),
     )
 
 

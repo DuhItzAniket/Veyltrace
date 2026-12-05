@@ -14,10 +14,12 @@ build
 .cxx
 local.properties
 key.properties
+# Release signing settings and upload keystores (README, "Signing"; AGENTS Never 6). Only
+# keystore.properties.example, with placeholders, is committed.
 keystore.properties
-# Upload keystores (README, "Signing the Android release"; AGENTS Never 6).
 *.jks
 *.keystore
+*.p12
 # Kotlin compiler daemon state.
 .kotlin
 

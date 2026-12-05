@@ -8,12 +8,15 @@
 //!   zxing-cpp on CameraX frames, decoded on the phone, with no network code). On
 //!   iOS it is `tauri-plugin-barcode-scanner` (Apple's AVFoundation). The mobile-only capabilities
 //!   `capabilities/android.json` and `capabilities/ios.json` allow only the scan, cancel and camera
-//!   permission commands. The desktop app grants no capability. Lead decision for #685: ML Kit
-//!   reported telemetry through Google Play services, so it is gone from the APK.
+//!   permission commands, and on Android the token vault's three. The desktop app grants no
+//!   capability. Lead decision for #685: ML Kit reported telemetry through Google Play services, so
+//!   it is gone from the APK.
+//! - The console's device token on Android is in the app's own `veyltrace-vault` plugin
+//!   (`VaultPlugin.kt`, #685 Phase 3): sealed with an AES-256-GCM key that the Android Keystore
+//!   generated and never lets out. On iOS it is still in the webview's storage.
 //! - The watch setting (target, pin, token, background) is kept in the app's private storage, so
 //!   watching resumes after the app restarts; Android keeps app storage out of backups
-//!   (`allowBackup="false"`), as it does the console's own webview storage that holds the token.
-//!   A disabled setting is saved without its token.
+//!   (`allowBackup="false"`). A disabled setting is saved without its token.
 //! - When the gateway refuses the token (401), the watcher's `on_refused` hook stops the foreground
 //!   service and saves the setting as off, so neither the "Watching" notification nor the next
 //!   launch keeps a dead watch going; the status reports `refused` until watching is turned on
@@ -51,6 +54,7 @@ pub fn configure(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     builder
         .plugin(tauri_plugin_notification::init())
         .plugin(scanner_plugin())
+        .plugin(vault_plugin())
         .plugin(background_plugin())
         .setup(|app| {
             setup(app.handle()).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
@@ -65,6 +69,22 @@ fn scanner_plugin<R: Runtime>() -> TauriPlugin<R> {
         .setup(|_app, api| {
             #[cfg(target_os = "android")]
             api.register_android_plugin("dev.veyltrace.console", "ScannerPlugin")?;
+            #[cfg(not(target_os = "android"))]
+            let _ = api;
+            Ok(())
+        })
+        .build()
+}
+
+/// The Android token vault (`VaultPlugin.kt`, #685 Phase 3): the device token sealed with an
+/// AES-256-GCM key that the Android Keystore holds, instead of in webview storage. No Rust
+/// commands either: `capabilities/android.json` lets the console call its `load`, `save` and
+/// `clear`. iOS has none yet (the token stays in webview storage there).
+fn vault_plugin<R: Runtime>() -> TauriPlugin<R> {
+    PluginBuilder::new("veyltrace-vault")
+        .setup(|_app, api| {
+            #[cfg(target_os = "android")]
+            api.register_android_plugin("dev.veyltrace.console", "VaultPlugin")?;
             #[cfg(not(target_os = "android"))]
             let _ = api;
             Ok(())

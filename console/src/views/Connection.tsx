@@ -17,7 +17,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import {
@@ -47,10 +47,11 @@ import {
   parsePairing,
 } from "../connection";
 import { cancelScan, requestCameraPermission, scanQr } from "../scanner";
+import { vaultActive } from "../vault";
+import { useDocumentTitle } from "../title";
 import { healthNote } from "./Health";
 import { PhoneAlerts } from "./PhoneAlerts";
 import { type ScanSession, startScanSession } from "./scanSession";
-import { ThemeSwitch } from "./ThemeSwitch";
 import { ErrorDetails } from "./ui";
 
 type TestResult =
@@ -263,6 +264,7 @@ function cameFrom(state: unknown): string | null {
 }
 
 export function Connection() {
+  useDocumentTitle("Connection");
   const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -273,6 +275,14 @@ export function Connection() {
   const [origin, setOrigin] = useState(saved.origin);
   // Never shown again after a save: the field starts empty, and an empty field keeps the saved token.
   const [token, setToken] = useState("");
+  // A saved token is shown as "Token saved · Replace", not as an input: no field holds it, so nothing
+  // in the page or its accessibility tree does (audit AND-16). Replace opens an empty field.
+  const [replacing, setReplacing] = useState(false);
+  const tokenHidden = saved.token !== "" && !replacing && token === "";
+  const tokenInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (replacing) tokenInput.current?.focus();
+  }, [replacing]);
   const [pin, setPin] = useState({ origin: saved.origin, pin: saved.pin });
   const [show, setShow] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
@@ -550,6 +560,11 @@ export function Connection() {
   const target = gatewayOrigin(candidate());
   const pinned = candidate().pin;
   const plainRefused = !invalid && plainWithToken(candidate());
+  const tokenHelp = `Pairing fills this in. Needed when the gateway requires one (any non-loopback gateway). Sent as an Authorization header, never in a URL. ${
+    vaultActive()
+      ? "Kept on this phone only, encrypted with a key that never leaves the phone's Android Keystore"
+      : "Kept in this browser's storage on this device only"
+  }, and not shown again once saved.`;
   const pairBusy = pairState.kind === "busy";
   return (
     <section aria-labelledby="connection-heading">
@@ -562,10 +577,13 @@ export function Connection() {
       )}
       <div className="page-head">
         <div>
+          {/* Settings links here (the header does not): the crumb leads back (the theme is there too). */}
+          <p className="crumbs">
+            <Link to="/settings">Settings</Link> / Connection
+          </p>
           <h2 id="connection-heading">Connection</h2>
           <p className="muted">
-            Pair this device with the computer that runs Veyltrace, the gateway it reads from, and how it
-            looks on this device.
+            Pair this device with the computer that runs Veyltrace, and choose the server it reads from.
           </p>
         </div>
       </div>
@@ -772,7 +790,7 @@ export function Connection() {
               />
               <small id="origin-help">
                 {invalid
-                  ? "Enter an http:// or https:// URL, for example https://laptop.tailnet.ts.net:8443."
+                  ? "Enter an http:// or https:// URL, for example https://my-pc.tailnet.ts.net:8443."
                   : plainRefused
                     ? PLAIN_HTTP
                     : target !== ""
@@ -789,41 +807,59 @@ export function Connection() {
             </div>
             <details className="disclosure advanced" open={advancedOpen}>
               <summary>Advanced: access token</summary>
-              <div className="field">
-                <label htmlFor="token">Access token</label>
-                <div className="token-row">
-                  <input
-                    id="token"
-                    type={show ? "text" : "password"}
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder={
-                      saved.token === "" ? "Filled in by pairing" : "Saved; type a new one to replace it"
-                    }
-                    value={token}
-                    aria-describedby="token-help"
-                    onChange={(e) => {
-                      setToken(e.target.value);
-                      setResult(null);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    aria-pressed={show}
-                    onClick={() => {
-                      setShow(!show);
-                    }}
-                  >
-                    {show ? "Hide" : "Show"}
-                  </button>
+              {tokenHidden ? (
+                <div className="field">
+                  <span>Access token</span>
+                  <div className="inline-field">
+                    <span>Token saved</span>
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-label="Replace token"
+                      aria-describedby="token-help"
+                      onClick={() => {
+                        setReplacing(true);
+                      }}
+                    >
+                      Replace
+                    </button>
+                  </div>
+                  <small id="token-help">{tokenHelp}</small>
                 </div>
-                <small id="token-help">
-                  Pairing fills this in. Needed when the gateway requires one (any non-loopback gateway). Sent
-                  as an Authorization header, never in a URL. Kept in this browser&apos;s storage on this
-                  device only, and not shown again once saved.
-                </small>
-              </div>
+              ) : (
+                <div className="field">
+                  <label htmlFor="token">Access token</label>
+                  <div className="token-row">
+                    <input
+                      ref={tokenInput}
+                      id="token"
+                      type={show ? "text" : "password"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={
+                        saved.token === "" ? "Filled in by pairing" : "Saved; type a new one to replace it"
+                      }
+                      value={token}
+                      aria-describedby="token-help"
+                      onChange={(e) => {
+                        setToken(e.target.value);
+                        setResult(null);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-pressed={show}
+                      onClick={() => {
+                        setShow(!show);
+                      }}
+                    >
+                      {show ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  <small id="token-help">{tokenHelp}</small>
+                </div>
+              )}
             </details>
             <div aria-live="polite">
               {result?.kind === "ok" && (
@@ -941,13 +977,6 @@ export function Connection() {
             </div>
           </section>
           {link !== null && <PhoneAlerts />}
-          <section className="card" aria-labelledby="appearance-heading">
-            <h3 id="appearance-heading">Appearance</h3>
-            <p className="muted small">
-              Saved on this device. System follows the operating system&apos;s light or dark setting.
-            </p>
-            <ThemeSwitch name="theme-settings" large />
-          </section>
         </aside>
       </div>
     </section>

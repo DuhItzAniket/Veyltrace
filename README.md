@@ -21,13 +21,13 @@ Statistical rankers and a local LLM investigator *propose* hypotheses; a determi
 
 ## Why
 
-Automated RCA is now sold by every major cloud and observability vendor, but nobody can audit those answers: published accuracy claims come without a method, and stricter public benchmarks put full, grounded diagnosis near 20% ([research report](reports/Veyltrace%20v2%20SOTA%20root%20cause%20analysis.md)). Veyltrace aims to be the open, laptop-runnable engine whose answers you can check:
+Automated RCA is now sold by every major cloud and observability vendor, but nobody can audit those answers: published accuracy claims come without a method, and stricter public benchmarks put full, grounded diagnosis near 20% ([research report](reports/Veyltrace%20v2%20SOTA%20root%20cause%20analysis.md)). Veyltrace aims to be the open engine, running on your own PC, whose answers you can check:
 
 - **Propose → verify.** AI (rankers, a local LLM) may suggest candidates and request checks. Only code-evaluated evidence moves the verdict, and every check the AI asks for is run on every candidate, so the AI cannot argue for a favourite.
 - **Honest output.** A conformal candidate set with a coverage target, plus `CONFIRMED`, `LIKELY`, `INCONCLUSIVE` or `NO_FAULT`. When evidence is missing, it says what telemetry would settle it.
 - **Change-aware.** Deploys, config and feature-flag changes are evidence, tested against planted decoy changes.
 - **Replayable.** Hashes of inputs, config, code, model file and recorded LLM outputs go into an in-toto receipt; `veyltrace replay` re-runs the verdict and checks the hash.
-- **Local.** Runs on a 16 GB laptop with CPU-only open-weight models; no telemetry leaves the machine by default. The phone app sends none of its own; system components such as Android System WebView and Play services follow the phone's own settings.
+- **Local.** Runs on a 16 GB PC with CPU-only open-weight models; no telemetry leaves the machine by default. The phone app sends none of its own; system components such as Android System WebView and Play services follow the phone's own settings.
 
 ## How it works
 
@@ -80,6 +80,8 @@ uv run veyltrace replay runs/synth/<case_id>/<run_id>/receipt.json
 
 **Desktop app** (Windows and Linux built and tested at the release commit; macOS builds in CI, untested): download the installer from [Releases](https://github.com/DuhItzAniket/Veyltrace/releases). It bundles the engine, so it needs no Python or uv. It starts the gateway on loopback and shows the console. How it works and how to build it: [apps/veyltrace/README.md](apps/veyltrace/README.md). The installers are unsigned, so Windows SmartScreen and macOS Gatekeeper warn on first start.
 
+On the first start a setup guide asks how you use Veyltrace (PC only, PC plus phone, or Server with Docker), checks the engine and runs a sample case. The console has offline Help, search, Settings (theme, devices, updates, privacy) and keyboard shortcuts (`?` lists them). The menus add File > Import telemetry…, the data, config and logs folders, and Help > Check for updates…: a release build checks for updates only when you ask, or at each start if you turn that on (off by default), and installs only a signed update you confirm.
+
 **From a checkout:** build the console once, then start the gateway, which serves the API and the console on one origin:
 
 ```bash
@@ -87,7 +89,7 @@ pnpm -C console install --frozen-lockfile && pnpm -C console build
 uv run python -m veyltrace_gateway          # http://127.0.0.1:8000/
 ```
 
-**Phone** (Android; iOS not built yet): the phone app is a client and runs no engine. Pair it with a gateway on your computer: in the desktop app, Engine > Listen on the local network; from a checkout, `uv run python -m veyltrace_gateway pair --host 0.0.0.0`, then start the gateway with `--host 0.0.0.0 --allow-lan`. Enter the address and token on the phone's Connection screen. A gateway reachable from another machine always requires the token; read [SECURITY.md](SECURITY.md) before you expose one beyond a trusted network.
+**Phone** (Android; iOS not built yet): the phone app is a client and runs no engine. Pair it with a gateway on your computer: in the desktop app, Engine > Pair a phone… (it offers to turn on Engine > Listen on the local network first); from a checkout, start the gateway with `--allow-lan --lan-port 8443` and run `uv run python -m veyltrace_gateway pair --lan-port 8443`. On the phone, scan the QR code on the Connection page (Settings > Connection), or type the address and the one-time code. Each device gets its own token, which the Android app keeps encrypted with a key in the Android Keystore. Step by step: [connect phones and other devices](docs/guide/connect-devices.md). A gateway reachable from another machine always requires a token; read [SECURITY.md](SECURITY.md) before you expose one beyond a trusted network.
 
 **MCP:** `uv run python -m veyltrace_gateway.mcp` serves `diagnose`, `verify_hypothesis` and `get_receipt` over stdio to other agents ([docs/06 §4](docs/06-gateway-and-console.md#4-mcp-server)).
 
@@ -103,7 +105,9 @@ uv run python -m veyltrace_gateway          # http://127.0.0.1:8000/
    - **In a container on Linux with Docker Engine:** neither address works. Inside a container, `127.0.0.1` is the container itself. `host.docker.internal`, added with `--add-host=host.docker.internal:host-gateway`, points at the Docker bridge, where the receiver does not listen. Run the Collector with host networking (`network_mode: host`) and `http://127.0.0.1:4319`, or run it on the host (not tested).
 3. **Wait until the gateway holds 20 minutes of data.** Its alert watcher then diagnoses a snapshot when an entry service breaks its latency or error SLO. You can also click **Diagnose now** in the Live view, about 90 to 120 s after a problem starts.
 
-Every live verdict is saved as a snapshot and replays like an offline case. Live verdicts are uncalibrated. Live mode has no change feed yet, so deploys and flag flips are not evidence there. In a one-laptop trial of v1.0.0 on the OpenTelemetry Demo, Veyltrace named the right service for one severe outage, but for none of 7 injected faults; a re-test of v1.0.1 on 3 of those faults gave the same result, 0 of 3 ([limits](docs/guide/live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict)). The lab's own demo is wired up by `lab/up.py --profile ob --live-export` ([docs/06-live-demo.md](docs/06-live-demo.md)).
+**Your own system (files):** telemetry you already exported with the Collector's `file` exporter can be imported instead: Cases > **Import telemetry** in the console (desktop app: File > Import telemetry…) checks the files, makes a case and runs it with **Run diagnosis**, with no configuration to edit ([import guide](docs/guide/import-telemetry.md)).
+
+Every live verdict is saved as a snapshot and replays like an offline case. Live verdicts are uncalibrated. Live mode has no change feed yet, so deploys and flag flips are not evidence there. In a one-PC trial of v1.0.0 on the OpenTelemetry Demo, Veyltrace named the right service for one severe outage, but for none of 7 injected faults; a re-test of v1.0.1 on 3 of those faults gave the same result, 0 of 3 ([limits](docs/guide/live-setup.md#8-limits-read-them-before-you-trust-a-live-verdict)). The lab's own demo is wired up by `lab/up.py --profile ob --live-export` ([docs/06-live-demo.md](docs/06-live-demo.md)).
 
 ### Remote access and shared use
 
@@ -111,7 +115,7 @@ All clients of one gateway see the same cases and runs, because the runs live on
 - **Away from home, no server:** install [Tailscale](https://tailscale.com/) on the computer that runs Veyltrace and on your phone. Start the gateway with `--host 0.0.0.0 --allow-lan`, or keep it on loopback behind `tailscale serve` (HTTPS) with the `.ts.net` name added to `api.allowed_hosts`. Pair the phone with the `https://<machine>.ts.net` address.
 - **Always online:** run the gateway on a Linux server, `uv run python -m veyltrace_gateway --host 0.0.0.0 --allow-lan`, behind HTTPS: set `api.tls_cert` and `api.tls_key`, or put a reverse proxy in front. Pair each phone, browser or desktop client with `python -m veyltrace_gateway pair --url https://<your-host>`.
 
-A gateway reachable from another machine always requires the token. There is one token per install and no user accounts, so share it only with people you trust. Read [SECURITY.md](SECURITY.md) first.
+A gateway reachable from another machine always requires a token. Each device pairs and gets its own token, which you can revoke on its own; there are no user accounts, and every token can read every run, so pair only devices you trust. Read [SECURITY.md](SECURITY.md) first.
 
 ## Repository map
 
@@ -125,7 +129,7 @@ A gateway reachable from another machine always requires the token. There is one
 | `paper/` | LaTeX source of the paper ([build](paper/README.md#build)) |
 | `scripts/` | checks, contract generation, paper inputs, derived results (RQ3 intervals, RQ5 AI cost), RCAEval setup |
 | `tests/` | repo-wide tests (contracts, isolation, scripts) and integration tests |
-| `lab/` | laptop fault-injection testbed and the VeylLab release build |
+| `lab/` | single-PC fault-injection testbed and the VeylLab release build |
 | `console/` | web UI, served by the gateway and shown by the apps |
 | `apps/` | desktop and phone apps (Tauri 2, Rust) |
 | `reports/`, `research_notes/` | research with sources |
@@ -134,7 +138,7 @@ A gateway reachable from another machine always requires the token. There is one
 
 1. Read [AGENTS.md](AGENTS.md); your AI coding agent reads it too.
 2. Follow the reading order in [docs/README.md](docs/README.md).
-3. Set up your laptop and agent with [docs/09-ai-agent-playbook.md](docs/09-ai-agent-playbook.md).
+3. Set up your PC and agent with [docs/09-ai-agent-playbook.md](docs/09-ai-agent-playbook.md).
 4. Pick your issue from the project board; work in your lane only ([docs/08-collaboration-and-git.md](docs/08-collaboration-and-git.md)).
 
 ## Licence and citation

@@ -14,10 +14,14 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Release signing (apps/veyltrace/README.md, "Signing the Android release"): an upload keystore
-// described by gen/android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword).
-// Both stay out of git (gen/android/.gitignore, AGENTS Never 6); without them the release APK is
-// unsigned and only the debug APK installs.
+// Release signing (apps/veyltrace/README.md, "Signing"; #685 Phase 3, decision 9): the upload
+// keystore from the environment (VEYLTRACE_ANDROID_KEYSTORE, VEYLTRACE_ANDROID_KEYSTORE_PASSWORD,
+// VEYLTRACE_ANDROID_KEY_ALIAS, optional VEYLTRACE_ANDROID_KEY_PASSWORD, which defaults to the store
+// password), else from gen/android/keystore.properties (storeFile, storePassword, keyAlias, optional
+// keyPassword; keystore.properties.example shows the shape). The keystore, its passwords and
+// keystore.properties stay out of git (gen/android/.gitignore, AGENTS Never 6). Without a complete
+// set the release APK is built unsigned, as before, and only the debug APK installs. Passwords are
+// never printed; a trailing newline (from a password file) is dropped.
 val keystoreProperties = Properties().apply {
     val propFile = rootProject.file("keystore.properties")
     if (propFile.exists()) {
@@ -25,16 +29,40 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+fun signingValue(env: String, property: String): String? =
+    (System.getenv(env)?.takeIf { it.isNotEmpty() } ?: keystoreProperties.getProperty(property))
+        ?.trimEnd('\r', '\n')
+        ?.takeIf { it.isNotEmpty() }
+
+val releaseStoreFile = signingValue("VEYLTRACE_ANDROID_KEYSTORE", "storeFile")
+val releaseStorePassword = signingValue("VEYLTRACE_ANDROID_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("VEYLTRACE_ANDROID_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("VEYLTRACE_ANDROID_KEY_PASSWORD", "keyPassword") ?: releaseStorePassword
+val releaseSigned = releaseStoreFile != null && releaseStorePassword != null && releaseKeyAlias != null
+// Half a configuration is a mistake, not a request for an unsigned APK: say which names are missing.
+val missingSigning = listOf(
+    "VEYLTRACE_ANDROID_KEYSTORE (storeFile)" to releaseStoreFile,
+    "VEYLTRACE_ANDROID_KEYSTORE_PASSWORD (storePassword)" to releaseStorePassword,
+    "VEYLTRACE_ANDROID_KEY_ALIAS (keyAlias)" to releaseKeyAlias,
+).filter { it.second == null }.map { it.first }
+// Only a release build needs it: a debug build or an IDE sync with a half-filled keystore.properties
+// still works (#685 Phase 3 review).
+val buildsRelease = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+if (missingSigning.size in 1..2 && buildsRelease) {
+    throw GradleException("Android release signing is only partly set up; missing: ${missingSigning.joinToString(", ")}")
+}
+
 android {
     compileSdk = 37
     namespace = "dev.veyltrace.console"
-    if (!keystoreProperties.isEmpty) {
+    if (releaseSigned) {
         signingConfigs {
             create("release") {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
+                // Relative paths are relative to gen/android, as before.
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -62,7 +90,7 @@ android {
             }
         }
         getByName("release") {
-            if (!keystoreProperties.isEmpty) {
+            if (releaseSigned) {
                 signingConfig = signingConfigs.getByName("release")
             }
             optimization {

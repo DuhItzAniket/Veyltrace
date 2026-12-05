@@ -185,6 +185,11 @@ export interface DeviceList {
   pairing_url: string | null;
 }
 
+/** `openapi.json` #/components/schemas/DeviceRenameRequest. */
+export interface DeviceRenameRequest {
+  name: string;
+}
+
 /** `openapi.json` #/components/schemas/ErrorDetail. */
 export interface ErrorDetail {
   code: string;
@@ -284,6 +289,84 @@ export interface Hypothesis {
   fault_class: "cpu" | "mem" | "disk" | "socket" | "delay" | "loss" | "error" | "exception" | "availability" | "config" | "dependency" | "unknown";
   indicator: "cpu" | "mem" | "diskio" | "socket" | "latency" | "error" | "logs" | "workload" | "unknown" | null;
   service: string;
+}
+
+/** `POST /imports/{case_id}/diagnose` body: the AI mode of the run (default `jobs.default_ai_mode`); replay needs a recorded run, so it is not offered here. */
+export interface ImportDiagnoseRequest {
+  ai_mode?: "off" | "record" | null;
+}
+
+/** One file of an import: its name as the person chose it (display only, never a path on the engine's machine) and its text, OTLP/JSON as the Collector's `file` exporter writes it. */
+export interface ImportFile {
+  content: string;
+  name: string;
+}
+
+/** One problem in one file: `line` is the 1-based line of a JSON-lines file, null for the file as a whole; `message` is one plain sentence. */
+export interface ImportProblem {
+  line: number | null;
+  message: string;
+}
+
+/** What the import found in one file: export requests read, rows per signal after conversion (`spans`, `metrics`, `logs`), its problems (at most `imports.max_problems_per_file`; `more` counts the rest) and notes that do not stop the import. */
+export interface ImportFileReport {
+  more: number;
+  name: string;
+  problems: ImportProblem[];
+  requests: number;
+  rows: Record<string, number>;
+  warnings: string[];
+}
+
+/** `POST /imports` 422 `import_invalid`: the error envelope of 06 §3.1 plus the per-file reports, so every problem of every file is shown at once. Nothing was written. */
+export interface ImportRejected {
+  error: ErrorDetail;
+  files: ImportFileReport[];
+}
+
+/** `POST /imports` body. `incident_ns`: when the problem started or was noticed (Unix ns); absent, the newest data time is used, as for "Diagnose now". `name` labels the import in the list of imports; it never reaches a run. */
+export interface ImportRequest {
+  files: ImportFile[];
+  incident_ns?: number | null;
+  name?: string | null;
+}
+
+/** A file of a finished import: name, size in bytes (UTF-8) and SHA-256 of its text. */
+export interface ImportedFile {
+  bytes: number;
+  name: string;
+  sha256: string;
+}
+
+/** An imported case (06 §3.7): a case of dataset `live` like a "Diagnose now" snapshot. `incident_given` says whether `incident_ns` came from the person or is the newest data time; `data_start_ns` and `data_end_ns` bound the data kept; `rows` per canonical table; `imported_at` is UTC `YYYY-MM-DDThh:mm:ssZ`, the last time these files were imported. */
+export interface ImportRecord {
+  case_id: string;
+  data_end_ns: number;
+  data_start_ns: number;
+  dataset: string;
+  files: ImportedFile[];
+  imported_at: string;
+  incident_given: boolean;
+  incident_ns: number;
+  name: string | null;
+  rows: Record<string, number>;
+  snapshot_id: string;
+}
+
+/** `GET /imports`: the limits a client checks before sending, and the imports on this machine, newest first. */
+export interface ImportList {
+  items: ImportRecord[];
+  max_bytes: number;
+  max_files: number;
+}
+
+/** `POST /imports` (201): the case, whether the same files were imported before (the same case id: the id is derived from the data), rows outside the case's time window (left out), notes, and the per-file reports. */
+export interface ImportResult {
+  already_imported: boolean;
+  case: ImportRecord;
+  files: ImportFileReport[];
+  rows_outside: number;
+  warnings: string[];
 }
 
 /** `POST /live/diagnose` and `/live/snapshot` body (06 §3.4): minutes of data before the trigger, default `live.snapshot_before_min`. */
@@ -612,6 +695,37 @@ export interface Proposals {
   status: "complete" | "budget_exhausted" | "failed" | "skipped";
 }
 
+/** One case `GET /search` found (06 §3.2): what the case list shows of it. */
+export interface SearchCase {
+  case_id: string;
+  dataset: string;
+  index: number;
+  runs: number;
+  system: "ob" | "ss" | "tt" | "otel" | "other" | null;
+}
+
+/** One run `GET /search` found (06 §3.2): its job state and, once done, verdict values read from its own `verdict.json` (never computed by the gateway). */
+export interface SearchRun {
+  ai_mode: "off" | "record" | "replay";
+  case_id: string;
+  dataset: string;
+  finished_at: string | null;
+  root_service: string | null;
+  run_id: string;
+  state: "queued" | "running" | "done" | "failed";
+  status: "CONFIRMED" | "LIKELY" | "INCONCLUSIVE" | "NO_FAULT" | null;
+}
+
+/** `GET /search`: the best `limit` cases and runs for `query`, each list in a fixed order (best match first, then by id), with how many matched in all. */
+export interface SearchResults {
+  cases: SearchCase[];
+  cases_total: number;
+  limit: number;
+  query: string;
+  runs: SearchRun[];
+  runs_total: number;
+}
+
 /** One point of a typed signal series (metric, trace or log derived), tagged with family and klass (03 §3.1). Written by Signalyth over the whole data range, independent of alert windows. */
 export interface SignalCubeSeriesRow {
   component: string;
@@ -859,6 +973,27 @@ export interface paths {
       };
     };
   };
+  "/api/v1/devices/{device_id}/rename": {
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: { device_id: string };
+        cookie?: never;
+      };
+      requestBody: { content: { "application/json": DeviceRenameRequest } };
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": DeviceInfo } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
   "/api/v1/devices/{device_id}/revoke": {
     post: {
       parameters: {
@@ -891,6 +1026,69 @@ export interface paths {
       requestBody?: never;
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Health } };
+      };
+    };
+  };
+  "/api/v1/imports": {
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": ImportList } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: { content: { "application/json": ImportRequest } };
+      responses: {
+        201: { headers: { [name: string]: unknown }; content: { "application/json": ImportResult } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        413: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ImportRejected } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/imports/{case_id}/diagnose": {
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: { case_id: string };
+        cookie?: never;
+      };
+      requestBody?: { content: { "application/json": ImportDiagnoseRequest | null } };
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };
+        202: { headers: { [name: string]: unknown }; content: { "application/json": RunStatus } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
       };
     };
   };
@@ -1491,6 +1689,27 @@ export interface paths {
       requestBody?: never;
       responses: {
         200: { headers: { [name: string]: unknown }; content: { "application/json": Verdict } };
+        401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        409: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        422: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        429: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+        503: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
+      };
+    };
+  };
+  "/api/v1/search": {
+    get: {
+      parameters: {
+        query: { q: string; limit?: number };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        200: { headers: { [name: string]: unknown }; content: { "application/json": SearchResults } };
         401: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         403: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };
         404: { headers: { [name: string]: unknown }; content: { "application/json": ErrorBody } };

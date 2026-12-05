@@ -3,7 +3,9 @@
 // jobs.default_ai_mode from /health). Dataset and page live in the URL so the view can be shared;
 // changing them replaces the history entry (Back leaves the list instead of undoing a choice), and
 // the chosen dataset is remembered on this device for the next visit (prefs.ts).
-// On a phone the table turns into one card per case (styles.css, `.case-table`).
+// On a phone the table turns into one compact card per case (styles.css `.stack-table`, CaseList.css):
+// id, runs with their verdicts, and Run; system and sources on one small line, hidden while unknown
+// (AND-13). The bundled synthetic dataset's cases carry a "Sample" chip.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -11,6 +13,8 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import type { CaseSummary, RunRequest, RunStatus } from "../../../contracts/generated/ts/api";
 import { api } from "../api";
 import { loadDataset, saveDataset } from "../prefs";
+import { useDocumentTitle } from "../title";
+import "./CaseList.css";
 import { SourceChips } from "./Provenance";
 import { useGatewayAway } from "./away";
 import {
@@ -26,7 +30,7 @@ import {
   shownError,
 } from "./ui";
 
-const PAGE = 50; // cases per page (a priori: one screen of rows)
+export const PAGE = 50; // cases per page (a priori: one screen of rows); search links a case to its page
 const AI_MODES: RunRequest["ai_mode"][] = ["off", "record", "replay"];
 const LIVE_DATASET = "live"; // the gateway's snapshot dataset (veyltrace_gateway.snapshot)
 
@@ -34,7 +38,8 @@ const LIVE_DATASET = "live"; // the gateway's snapshot dataset (veyltrace_gatewa
 function cases_(n: number): string {
   return `${String(n)} ${n === 1 ? "case" : "cases"}`;
 }
-const UNKNOWN = "unknown until the first run";
+const UNKNOWN = "not known yet";
+const SAMPLE_DATASET = "synth"; // the bundled synthetic incidents (docs/04), shown as samples
 
 /** The case's finished runs and every queued, running or failed run the gateway reports for it
  * (06 §5.2: the latest run status), sorted by run id. */
@@ -111,16 +116,34 @@ function CaseRow(props: {
     <tr>
       <th scope="row">
         <span className="case-id">{c.case_id}</span>
+        {c.dataset === SAMPLE_DATASET && (
+          <>
+            {" "}
+            <span className="chip chip-neutral case-sample">Sample</span>
+          </>
+        )}
       </th>
-      <td data-label="System">
-        {c.system === null ? <span className="muted">unknown</span> : <Chip tone="neutral">{c.system}</Chip>}
+      <td data-label="System" className={c.system === null ? "case-meta case-unknown" : "case-meta"}>
+        {c.system === null ? (
+          <span className="muted small" title="Known after the first run">
+            unknown
+          </span>
+        ) : (
+          <Chip tone="neutral">{c.system}</Chip>
+        )}
       </td>
-      <td data-label="Sources" className="wide">
-        {c.sources === null ? <span className="muted">{UNKNOWN}</span> : <SourceChips sources={c.sources} />}
+      <td data-label="Sources" className={c.sources === null ? "case-meta case-unknown" : "case-meta"}>
+        {c.sources === null ? (
+          <span className="muted small" title="Known after the first run">
+            {UNKNOWN}
+          </span>
+        ) : (
+          <SourceChips sources={c.sources} />
+        )}
       </td>
-      <td data-label="Runs" className="wide">
+      <td data-label="Runs" className="wide case-runs">
         {ids.length === 0 ? (
-          <span className="muted">no runs yet</span>
+          <span className="muted small">no runs yet</span>
         ) : (
           <ul className="plain run-list">
             {ids.map((runId) => (
@@ -129,7 +152,7 @@ function CaseRow(props: {
           </ul>
         )}
       </td>
-      <td data-label="New run" className="wide">
+      <td data-label="New run" className="wide case-new-run">
         <div className="run-start">
           <label>
             <span className="visually-hidden">AI mode for {c.case_id}</span>
@@ -165,7 +188,8 @@ function CaseRow(props: {
             <span className="shape" aria-hidden="true">
               ▲
             </span>{" "}
-            The gateway cannot reach the model, so an AI record run proposes nothing and Relentra fails.
+            Veyltrace cannot reach the model, so an AI record run would propose nothing and its AI step would
+            fail. Choose AI off, or start the model first.
           </p>
         )}
         {start.error !== null && <Failure error={start.error} action="start the run" />}
@@ -194,6 +218,7 @@ function CasesSkeleton({ label }: { label: string }) {
 }
 
 export function CaseList() {
+  useDocumentTitle("Cases");
   const [params, setParams] = useSearchParams();
   const health = useQuery({ queryKey: ["health"], queryFn: () => api.health(), staleTime: 30_000 });
   const datasets = useQuery({ queryKey: ["datasets"], queryFn: () => api.datasets() });
@@ -247,6 +272,9 @@ export function CaseList() {
         </div>
         {list !== undefined && dataset !== undefined && (
           <div className="toolbar">
+            <Link className="btn" to="/import">
+              Import telemetry
+            </Link>
             <label className="inline-field">
               Dataset
               <select
@@ -270,14 +298,34 @@ export function CaseList() {
       {list === undefined ? (
         datasetsError === null && <CasesSkeleton label="Loading datasets…" />
       ) : dataset === undefined ? (
-        <p className="empty">No datasets on this machine yet.</p>
+        <div className="empty empty-cta">
+          <p>
+            <strong>No cases yet.</strong> Import telemetry exported from your own system to make a case, or
+            open the setup guide to check the engine and try a sample incident.
+          </p>
+          <div className="actions">
+            <Link className="btn btn-primary" to="/import">
+              Import telemetry
+            </Link>
+            <Link className="btn" to="/welcome">
+              Open the setup guide
+            </Link>
+          </div>
+        </div>
       ) : (
         <>
           {casesError !== null && <Failure error={casesError} />}
           {page === undefined ? (
             casesError === null && <CasesSkeleton label="Loading cases…" />
           ) : page.items.length === 0 ? (
-            <p className="empty">This dataset has no cases yet.</p>
+            <div className="empty empty-cta">
+              <p>This dataset has no cases yet.</p>
+              <div className="actions">
+                <Link className="btn btn-primary" to="/import">
+                  Import telemetry
+                </Link>
+              </div>
+            </div>
           ) : (
             <>
               <div className="table-wrap">

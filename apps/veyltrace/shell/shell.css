@@ -283,3 +283,51 @@ dd {
 dd.url {
   overflow-wrap: break-word;
 }
+
+/* Updates window (#685). */
+a {
+  color: var(--link);
+}
+.switch-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 16px;
+  cursor: pointer;
+}
+.switch-row input {
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--brand-strong);
+}
+.switch-row strong,
+.switch-row .muted {
+  display: block;
+}
+.update-status p {
+  margin: 0 0 8px;
+}
+progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--brand-strong);
+}
+pre.notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font);
+  font-size: 14px;
+  max-height: 30vh;
+}
+#found,
+#confirm {
+  margin-top: 12px;
+}
+.notice .actions {
+  margin-top: 8px;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

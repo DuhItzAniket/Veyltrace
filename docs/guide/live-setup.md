@@ -18,6 +18,8 @@ flowchart LR
 
 Read [§8 Limits](#8-limits-read-them-before-you-trust-a-live-verdict) before you act on a live verdict.
 
+No live connection, or the problem already happened? Export the telemetry to files with the Collector's `file` exporter and [import it](import-telemetry.md) instead.
+
 ## 1. What you need
 
 - **Veyltrace 1.0.1:** the desktop app, or a checkout with `uv sync --all-packages` and a built console (README, "From a checkout").
@@ -31,11 +33,11 @@ Read [§8 Limits](#8-limits-read-them-before-you-trust-a-live-verdict) before yo
 - **A data folder outside every git work tree:** `$VEYLTRACE_DATA`, by default `~/veyltrace-data`. Snapshots go to `<data folder>/live/<snapshot_id>/`. The gateway refuses a data folder inside a git work tree.
 - **Room on the machine:**
   - The buffer is capped at 512 MiB of Arrow data (`live.buffer_max_mb`).
-  - Measured in one trial (OpenTelemetry Demo 3.1.0, 10 simulated users, one Windows laptop, Veyltrace 1.0.0):
+  - Measured in one trial (OpenTelemetry Demo 3.1.0, 10 simulated users, one Windows PC, Veyltrace 1.0.0):
     - the gateway's peak memory was 787 MiB over 3 hours;
     - it used about 0.36 of a CPU core on average (*estimate* from process CPU time);
     - a snapshot took about 2 MiB on disk and a run folder 2 to 2.5 MiB, and the data folder's cache grew by about 1.6 MiB per snapshot.
-  - Measured in one re-test of Veyltrace 1.0.1 (same demo, load and laptop, about 1.7 hours):
+  - Measured in one re-test of Veyltrace 1.0.1 (same demo, load and PC, about 1.7 hours):
     - the gateway's peak memory was 653 MiB;
     - each diagnosis runs in its own analysis process, which used up to 230 MiB with the live profile ([§6](#6-livesystem-entry-services-and-the-live-profile)). Without the profile, one run grew to 2.7 GiB before it was stopped.
 
@@ -46,7 +48,7 @@ Edit the gateway's settings, then restart it.
 | Where Veyltrace runs | File | Restart |
 |---|---|---|
 | A checkout | `config/gateway.yaml`, or `gateway.yaml` in a copy of `config/` that `VEYLTRACE_CONFIG_DIR` names | stop and start `uv run python -m veyltrace_gateway` |
-| The desktop app | `<app data>/config/gateway.yaml`. `<app data>` is `%LOCALAPPDATA%\dev.veyltrace.console` on Windows, `~/Library/Application Support/dev.veyltrace.console` on macOS and `~/.local/share/dev.veyltrace.console` on Linux | Engine > Restart engine |
+| The desktop app | `<app data>/config/gateway.yaml`. `<app data>` is `%LOCALAPPDATA%\dev.veyltrace.console` on Windows, `~/Library/Application Support/dev.veyltrace.console` on macOS and `~/.local/share/dev.veyltrace.console` on Linux. **File > Open config folder** opens it | Engine > Restart engine |
 
 When the desktop app updates, it replaces its config folder and keeps your edited copy as `config.previous-<version>-<commit>`. Set these keys again after an update.
 
@@ -67,7 +69,7 @@ live:
 After the restart, check three things:
 - `GET /api/v1/health` shows `"live": {"enabled": true, "receiving": false}` until data arrives.
 - The console's Live page shows four tiles: Telemetry, Buffer, Alert watcher and Receiver.
-- The header chip says "Gateway ok", or "AI model offline (optional)" when no model runtime answers, which `ai_modes: ["off"]` does not need.
+- The header chip says "Gateway ok" ("Connected" in a narrow window), or "AI model offline (optional)" when no model runtime answers, which `ai_modes: ["off"]` does not need.
 
 Other live keys, for reference (`config/gateway.yaml` documents each one):
 
@@ -447,7 +449,7 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 - **Change evidence.** There is no change feed: deploys, config changes and flag flips are not evidence. The snapshot's `events` table is empty, so the change trial (T6) is untestable in every live verdict. Change-awareness applies to benchmark cases only, for now.
 - **A real all-clear.** NO_FAULT means nothing judged anomalous enough was found in what could be judged. A service with too little traffic cannot be judged.
 
-**One trial of v1.0.0 on the OpenTelemetry Demo.** This was a single trial on 3 Dec 2026: AI off, one laptop, OpenTelemetry Demo 3.1.0 at 10 simulated users, 7 faults planted with the demo's feature flags. It is not a benchmark result.
+**One trial of v1.0.0 on the OpenTelemetry Demo.** This was a single trial on 3 Dec 2026: AI off, one PC, OpenTelemetry Demo 3.1.0 at 10 simulated users, 7 faults planted with the demo's feature flags. It is not a benchmark result.
 
 | Window | Watcher alert | Verdict |
 |---|---|---|
@@ -465,6 +467,6 @@ If the gateway asks for a token (it listens on the network), add `-H "Authorizat
 - diagnoses run in a separate process, so the receiver and the watcher keep answering during a run;
 - the live profile keeps sub-second metrics from stalling a diagnosis.
 
-It did not change the detection and verdict limits above. A re-test of v1.0.1 on 4 Dec 2026, on the same laptop and load, planted 3 of the same faults (payment, cart and recommendation failures): right service in 0 of 3, 2 NO_FAULT, the watcher fired on 1 (cart), and the cart verdict blamed frontend again (CONFIRMED, high, on the manual run). The no-fault window was NO_FAULT, and the watcher raised no false alarm in about 97 minutes. One run per window, so it says nothing about small differences from v1.0.0.
+It did not change the detection and verdict limits above. A re-test of v1.0.1 on 4 Dec 2026, on the same PC and load, planted 3 of the same faults (payment, cart and recommendation failures): right service in 0 of 3, 2 NO_FAULT, the watcher fired on 1 (cart), and the cart verdict blamed frontend again (CONFIRMED, high, on the manual run). The no-fault window was NO_FAULT, and the watcher raised no false alarm in about 97 minutes. One run per window, so it says nothing about small differences from v1.0.0.
 
 **Data stays on the machine.** The receiver, the buffer, the snapshots and the runs are all on this machine. An AI run calls a model runtime on this machine; a remote one needs the explicit opt-in `VEYLTRACE_ALLOW_REMOTE_LLM=1`. Snapshots and run folders hold your telemetry, span names, attributes and log bodies included, so treat the data folder as you treat your logs.

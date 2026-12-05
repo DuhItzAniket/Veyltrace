@@ -1,11 +1,12 @@
-// Console app shell (docs/06 §5.2, §5.6): header with the Veyltrace mark, main navigation, the
-// gateway health chip, the theme switch and the offline banner; routes for the case list, run view,
+// Console app shell (docs/06 §5.2, §5.6): header with the Veyltrace mark, main navigation, search,
+// the gateway health chip and the offline banner (the theme is chosen in Settings > Appearance:
+// audits AND-12, "Visual appeal" 6); routes for the case list, run view,
 // live view, the Connection screen and the Devices page (pairing and revoking, ADR
 // 20261204-ak-connections-and-security). Server state lives in TanStack Query, UI selection in the URL.
 // The console remembers the page it shows, and the desktop and phone apps reopen it after a restart
 // (prefs.ts); a browser opened on "/" shows the case list.
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   BrowserRouter,
   HashRouter,
@@ -13,6 +14,7 @@ import {
   NavLink,
   Route,
   Routes,
+  matchPath,
   useLocation,
   useNavigate,
 } from "react-router";
@@ -25,17 +27,25 @@ import {
   UNAUTHORIZED_EVENT,
   inApp,
   isUnreachable,
+  phoneLink,
   resolvedOrigin,
 } from "./api";
-import { loadRoute, routeToRemember, saveRoute } from "./prefs";
+import { guideDue, loadRoute, routeToRemember, saveRoute } from "./prefs";
 import { CaseList } from "./views/CaseList";
 import { Connection } from "./views/Connection";
 import { Devices } from "./views/Devices";
 import { HealthChip } from "./views/Health";
+import { Help } from "./views/Help";
+import { Import } from "./views/Import";
 import { Live } from "./views/Live";
 import { OfflineBanner } from "./views/Offline";
+import { ReportPage } from "./views/Report";
 import { RunView } from "./views/RunView";
-import { ThemeSwitch } from "./views/ThemeSwitch";
+import { HeaderSearch, Search } from "./views/Search";
+import { Settings } from "./views/Settings";
+import { Shortcuts } from "./views/Shortcuts";
+import { useDocumentTitle } from "./title";
+import { FirstRunGate, Welcome } from "./views/Welcome";
 
 /** The Veyltrace mark: a V of two trace lines meeting at a root node. Decorative; the name is text. */
 export function BrandMark({ size = 28 }: { size?: number }) {
@@ -83,6 +93,9 @@ function AuthWatcher() {
       // Several requests of one page are often refused at once: the first one leads to the
       // Connection screen, and the others must not replace the page it came from.
       if (here.current.startsWith("/connection")) return;
+      // The first-run guide says itself what is missing, and its pairing step opens this screen; a
+      // changed certificate is not something the guide explains, so that warning still opens it.
+      if (here.current.startsWith("/welcome") && reason !== "pin-mismatch") return;
       // Replace the refused page: Back must not land on it again, nor on a stale notice later.
       void navigate(`/connection?reason=${reason}`, { replace: true, state: { from: here.current } });
     };
@@ -118,14 +131,17 @@ function RouteMemory({ restore }: { restore: boolean }) {
   const location = useLocation();
   // Only the location the app started on counts; later ones are the person's own navigation.
   const start = useRef(`${location.pathname}${location.search}`);
+  // Read before any effect remembers this start: the first-run guide (FirstRunGate) wins over the
+  // remembered page while it is due, so the two never both navigate.
+  const [guide] = useState(guideDue);
   const restored = useRef(false);
   useEffect(() => {
     if (!restore || restored.current) return;
     restored.current = true;
-    if (start.current !== "/") return;
+    if (start.current !== "/" || guide) return;
     const route = loadRoute(resolvedOrigin());
     if (route !== null && route !== "/") void navigate(route, { replace: true });
-  }, [restore, navigate]);
+  }, [restore, guide, navigate]);
   useEffect(() => {
     const route = routeToRemember(location.pathname, location.search);
     if (route !== null) saveRoute(resolvedOrigin(), route);
@@ -159,18 +175,64 @@ function useHeaderHeight(header: RefObject<HTMLElement | null>): void {
   }, [header]);
 }
 
+/**
+ * Which ends of the main navigation have more links out of view, so a narrow header fades that end
+ * (styles.css `.nav[data-more]`) instead of cutting a word off with nothing to say it scrolls.
+ */
+function useScrollMore(list: RefObject<HTMLElement | null>): string {
+  const [more, setMore] = useState("");
+  useEffect(() => {
+    const element = list.current;
+    if (element === null) return;
+    const measure = () => {
+      const left = element.scrollLeft > 1;
+      const right = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+      setMore(left && right ? "both" : left ? "left" : right ? "right" : "");
+    };
+    measure();
+    element.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    return () => {
+      element.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [list]);
+  return more;
+}
+
 function NotFound() {
+  useDocumentTitle("Page not found");
   return (
-    <div className="empty">
-      <p>No such page.</p>
-      <Link to="/">Back to the cases</Link>
-    </div>
+    <section aria-labelledby="not-found-heading">
+      <div className="page-head">
+        <div>
+          <h2 id="not-found-heading">Page not found</h2>
+          <p className="muted">There is no page at this address in Veyltrace.</p>
+        </div>
+      </div>
+      <div className="empty">
+        <p>No such page.</p>
+        <p>
+          <Link to="/">Back to the cases</Link> · <Link to="/help">Help</Link>
+        </p>
+      </div>
+    </section>
   );
 }
 
 export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) {
   const { pathname } = useLocation();
   const casesCurrent = pathname === "/" || pathname.startsWith("/runs/");
+  // The Connection screen is reached from Settings (and the health panel): Settings stays current.
+  const settingsCurrent = pathname === "/settings" || pathname === "/connection";
+  // The desktop app is the product itself: no "console" sub-label there (audit W-13).
+  const desktopApp = inApp() && phoneLink() === null;
+  const navList = useRef<HTMLUListElement>(null);
+  const more = useScrollMore(navList);
+  // The printable report (Report.tsx) is a page of its own: the app header is hidden above it, and
+  // the report has its own <h1>. The offline banner still shows there, above the report (not printed).
+  const report = matchPath("/runs/:runId/report", pathname) !== null;
   const header = useRef<HTMLElement>(null);
   useHeaderHeight(header);
   return (
@@ -191,18 +253,26 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
       </a>
       <AuthWatcher />
       <RouteMemory restore={restoreRoute} />
-      <header className="app-header" ref={header}>
+      <FirstRunGate />
+      <Shortcuts />
+      <header className="app-header" ref={header} hidden={report}>
         <div className="app-header-inner">
           <h1 className="brand">
             <Link to="/" className="brand">
               <BrandMark />
               <span>
-                Veyltrace <span className="brand-sub">console</span>
+                Veyltrace
+                {!desktopApp && (
+                  <>
+                    {" "}
+                    <span className="brand-sub">console</span>
+                  </>
+                )}
               </span>
             </Link>
           </h1>
-          <nav aria-label="Main" className="nav">
-            <ul>
+          <nav aria-label="Main" className="nav" data-more={more === "" ? undefined : more}>
+            <ul ref={navList}>
               <li>
                 {/* A run belongs to the case list, so Cases stays current on /runs/<id>. */}
                 <Link to="/" aria-current={casesCurrent ? "page" : undefined}>
@@ -216,24 +286,37 @@ export function AppRoutes({ restoreRoute = false }: { restoreRoute?: boolean }) 
                 <NavLink to="/devices">Devices</NavLink>
               </li>
               <li>
-                <NavLink to="/connection">Connection</NavLink>
+                <NavLink to="/help">Help</NavLink>
+              </li>
+              <li>
+                <Link to="/settings" aria-current={settingsCurrent ? "page" : undefined}>
+                  Settings
+                </Link>
               </li>
             </ul>
           </nav>
           <div className="header-tools">
+            <HeaderSearch />
             <HealthChip />
-            <ThemeSwitch />
           </div>
         </div>
-        <OfflineBanner />
+        {!report && <OfflineBanner />}
       </header>
+      {report && <OfflineBanner />}
       <main id="main" className="page" tabIndex={-1}>
         <Routes>
           <Route path="/" element={<CaseList />} />
           <Route path="/runs/:runId" element={<RunView />} />
+          <Route path="/runs/:runId/report" element={<ReportPage />} />
           <Route path="/live" element={<Live />} />
           <Route path="/devices" element={<Devices />} />
           <Route path="/connection" element={<Connection />} />
+          <Route path="/welcome" element={<Welcome />} />
+          <Route path="/help" element={<Help />} />
+          <Route path="/help/:topic" element={<Help />} />
+          <Route path="/import" element={<Import />} />
+          <Route path="/search" element={<Search />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

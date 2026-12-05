@@ -161,6 +161,8 @@ jobs:
           enable-cache: false # stdlib script; see the lanes job
       - run: uv python install 3.12
       - run: uv run --no-project python scripts/check_links.py
+      # The apps' Rust crate notices match Cargo.lock (stdlib script, no cargo needed; #685).
+      - run: uv run --no-project python apps/veyltrace/scripts/rust_notices.py --check
 
   lint:
     name: lint

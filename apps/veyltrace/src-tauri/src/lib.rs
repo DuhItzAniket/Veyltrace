@@ -8,9 +8,11 @@
 //!   loads the bundled console build, which connects to a paired gateway (its Connect screen).
 //!
 //! The desktop shape registers no commands and grants no IPC permission to web content: the
-//! console only talks HTTP to the gateway, exactly as it does in a browser. The phone shape grants
-//! one capability per platform, the QR scanner's (`capabilities/android.json` for the app's own
-//! zxing-cpp plugin, `capabilities/ios.json` for the barcode plugin), and sends every
+//! console only talks HTTP to the gateway, exactly as it does in a browser, and reaches the shell
+//! through an initialization script and reserved navigations (`desktop/pages.rs`, #685). A
+//! signed desktop build can update itself (`desktop/updates.rs`). The phone shape grants
+//! one capability per platform: `capabilities/android.json` for the app's own zxing-cpp scanner
+//! and token vault plugins, `capabilities/ios.json` for the barcode plugin. It sends every
 //! gateway request through its pinning forwarder (`link`, `mobile.rs`; #685).
 
 #[cfg(desktop)]
@@ -26,9 +28,11 @@ pub fn run() {
     let builder = desktop::configure(builder);
     #[cfg(mobile)]
     let builder = mobile::configure(builder);
-    let app = builder
-        .build(tauri::generate_context!())
-        .unwrap_or_else(|err| panic!("cannot start the Veyltrace shell: {err}"));
+    #[allow(unused_mut)] // only the desktop shape changes the context
+    let mut context = tauri::generate_context!();
+    #[cfg(desktop)]
+    desktop::prepare_context(&mut context);
+    let app = builder.build(context).unwrap_or_else(|err| panic!("cannot start the Veyltrace shell: {err}"));
     app.run(|handle, event| {
         #[cfg(desktop)]
         desktop::on_run_event(handle, &event);

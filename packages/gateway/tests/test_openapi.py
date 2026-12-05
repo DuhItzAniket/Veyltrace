@@ -8,7 +8,8 @@ from veyltrace_core.testing import repo_root
 from veyltrace_gateway.export_openapi import OPENAPI_PATH, export
 
 CONFIG = repo_root() / "config"
-#: The routes of 06 §3.2 that X-04 builds and the live routes of 06 §3.4 (X-10, X-10s).
+#: The routes of 06 §3.2 that X-04 builds, the live routes of 06 §3.4 (X-10, X-10s) and the import
+#: routes of 06 §3.7 (#685).
 ROUTES = (
     "/health", "/datasets", "/cases", "/cases/{dataset}/{case_id}", "/runs", "/runs/{run_id}",
     "/runs/{run_id}/events", "/runs/{run_id}/alert", "/runs/{run_id}/slate", "/runs/{run_id}/proposals",
@@ -19,6 +20,9 @@ ROUTES = (
     "/runs/{run_id}/onsets", "/runs/{run_id}/changes", "/runs/{run_id}/replay",
     "/live/status", "/live/snapshot", "/live/diagnose", "/live/series", "/live/events",
     "/pairing", "/pairing/claim", "/devices", "/devices/{device_id}/revoke",
+    "/devices/{device_id}/rename",
+    "/imports", "/imports/{case_id}/diagnose",
+    "/search",
 )  # fmt: skip
 
 

@@ -1,0 +1,315 @@
+/* Offline Help (#685, Phase 3): a topic sidebar beside the topic on a wide screen, one column on a
+   phone (under 760 px, as styles.css). Only the theme tokens of styles.css, so light and dark both
+   work. A search match is marked by weight and an underline as well as its fill, never colour alone. */
+
+.help-layout {
+  display: grid;
+  grid-template-columns: minmax(13rem, 17rem) minmax(0, 1fr);
+  gap: 1.5rem 2rem;
+  align-items: start;
+}
+
+.help-side {
+  position: sticky;
+  top: calc(var(--app-header-h, var(--header-h)) + 1rem);
+  max-height: calc(100vh - var(--app-header-h, var(--header-h)) - 2rem);
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.help-search {
+  margin-bottom: 0.75rem;
+  max-width: 36rem;
+}
+
+.help-search-input {
+  width: 100%;
+  min-height: var(--target);
+  padding: 0 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.help-topics,
+.help-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.help-topics a,
+.help-results a {
+  display: block;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.help-topics a:hover,
+.help-results a:hover {
+  background: var(--surface);
+}
+
+.help-topics a[aria-current="page"],
+.help-results a[aria-current="page"] {
+  background: var(--brand-weak);
+  box-shadow: inset 3px 0 0 var(--brand-strong);
+  font-weight: 600;
+}
+
+/* The start page: every topic as a small card with its summary. */
+.help-topics-full {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.75rem;
+}
+
+.help-topics-full li {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 0.5rem 0.6rem 0.6rem;
+}
+
+.help-topics-full a {
+  color: var(--link);
+  font-weight: 600;
+  padding: 0.2rem 0;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.help-topics-full a:hover {
+  background: none;
+  text-decoration-thickness: 2px;
+}
+
+.help-topics-full p {
+  margin: 0.2rem 0 0;
+}
+
+.help-results li + li {
+  margin-top: 0.25rem;
+}
+
+.help-result-title {
+  display: block;
+  font-weight: 600;
+  color: var(--link);
+}
+
+.help-result-snippet {
+  display: block;
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.help mark {
+  background: var(--brand-weak);
+  color: var(--text);
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: var(--brand-strong);
+  text-underline-offset: 2px;
+  border-radius: 2px;
+}
+
+.help-none {
+  padding: 0.75rem 0;
+}
+
+.help-none p {
+  margin: 0.25rem 0;
+}
+
+.help-fold summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  list-style: none;
+}
+
+.help-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+/* The fold's state as a shape as well as the content below it. */
+.help-fold summary::before {
+  content: "▸";
+  color: var(--text-muted);
+}
+
+.help-fold[open] summary::before {
+  content: "▾";
+}
+
+/* The topic itself: a readable line length. */
+.help-article {
+  min-width: 0;
+  max-width: 46rem;
+}
+
+.help-article h2 {
+  margin-bottom: 0.25rem;
+}
+
+.help-article h2:focus {
+  outline: none;
+}
+
+.help-article h2:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.help-article code {
+  overflow-wrap: anywhere;
+}
+
+.help-article .lede {
+  font-size: 1.02rem;
+}
+
+.help-section {
+  margin-top: 1.25rem;
+}
+
+.help-section h3 {
+  margin-bottom: 0.4rem;
+}
+
+.help-section ul,
+.help-section ol {
+  padding-left: 1.4rem;
+  margin: 0.5rem 0;
+}
+
+.help-section li + li {
+  margin-top: 0.3rem;
+}
+
+.help-defs {
+  margin: 0.5rem 0;
+}
+
+.help-defs > div {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.help-defs > div:last-child {
+  border-bottom: none;
+}
+
+.help-defs dt {
+  font-weight: 650;
+}
+
+.help-defs dd {
+  margin: 0.1rem 0 0;
+}
+
+.help kbd {
+  font-family: var(--mono);
+  font-size: 0.85em;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.help-related {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.help-related ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.help-docs {
+  margin-top: 1.25rem;
+}
+
+/* The contextual "?" link other views may place beside a heading or a field. */
+.help-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-left: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--link);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: none;
+  vertical-align: middle;
+  position: relative;
+}
+
+.help-link:hover {
+  border-color: var(--brand-strong);
+}
+
+@media (max-width: 760px) {
+  .help-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .help-side {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .help-topics a,
+  .help-results a {
+    min-height: 44px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .help-topics-full {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .help-search-input {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  /* A 44 px touch target around the small visible circle (styles.css: touch targets). */
+  .help-link::after {
+    content: "";
+    position: absolute;
+    inset: calc((1.4rem - 44px) / 2);
+  }
+}
+
+/* A printed report has no use for the Help links beside its headings. */
+@media print {
+  .help-link {
+    display: none;
+  }
+}

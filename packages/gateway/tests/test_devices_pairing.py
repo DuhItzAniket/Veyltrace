@@ -27,7 +27,7 @@ from veyltrace_gateway import pair
 from veyltrace_gateway.app import create_app, disk_security, memory_security
 from veyltrace_gateway.audit import AuditLog, verify
 from veyltrace_gateway.auth import store_token, token_path
-from veyltrace_gateway.devices import DeviceRegistry, clean_name, token_sha256
+from veyltrace_gateway.devices import DeviceRegistry, NotRenamable, clean_name, token_sha256
 from veyltrace_gateway.fixtures import create_fixture_app
 from veyltrace_gateway.guard import LanInfo, ListenerTag, RateLimiter
 from veyltrace_gateway.listeners import plan_listeners
@@ -532,6 +532,9 @@ def test_devices_cli_lists_without_secrets(data: Path) -> None:
     assert rows[0]["device_id"] == device.device_id and token not in out.getvalue()
     assert token_sha256(token) not in out.getvalue()
     assert pair.main(["devices", "revoke", "0000000000000000"], out=io.StringIO()) == 1
+    # Words after a revoke are a mistake, not a name: refused before anything is revoked.
+    assert pair.main(["devices", "revoke", device.device_id, "extra"], out=io.StringIO()) == 2
+    assert registry.get(device.device_id) is not None
 
 
 def test_pair_payload_is_compact_and_sorted() -> None:
@@ -1077,3 +1080,116 @@ def test_the_qr_svg_is_a_standalone_document_an_img_can_decode() -> None:
     root = ET.fromstring(qr_svg(pair_payload("https://192.168.1.5:8443", "ABCDE-FGHJK", PIN)))
     assert root.tag == "{http://www.w3.org/2000/svg}svg"
     assert root.get("width") and root.get("height")
+
+
+# --- rename (#685 Phase 3, decision 8) -----------------------------------------------------------
+
+
+def test_rename_rewrites_the_device_file_and_keeps_its_token(tmp_path: Path) -> None:
+    gw = tmp_path / "gateway"
+    gateway = DeviceRegistry(gw)  # the running gateway
+    token, device = gateway.add("Pixel 8", "device")
+    renamed = DeviceRegistry(gw).rename(device.device_id, "  Kitchen\ttablet\x00 ")  # the CLI
+    assert renamed is not None
+    before, after = renamed
+    assert before.name == "Pixel 8" and after.name == "Kitchen tablet"
+    assert dataclasses.replace(after, name=before.name) == before  # only the name changed
+    body = json.loads((gw / "devices" / f"{device.device_id}.json").read_text(encoding="utf-8"))
+    assert body["name"] == "Kitchen tablet" and body["token_sha256"] == token_sha256(token)
+    assert sorted(p.name for p in (gw / "devices").iterdir()) == [f"{device.device_id}.json"]  # no .tmp
+    seen = gateway.authenticate(token)  # reloads: the directory changed
+    assert seen is not None and seen.name == "Kitchen tablet"
+    assert [d.name for d, _ in gateway.devices()] == ["Kitchen tablet"]
+    long = gateway.rename(device.device_id, "x" * 500)
+    assert long is not None and long[1].name == "x" * 64
+
+
+def test_rename_refuses_empty_names_unknown_ids_and_the_legacy_token(tmp_path: Path) -> None:
+    store_token("old-token", token_path(tmp_path))
+    registry = DeviceRegistry(tmp_path / "gateway")
+    _, device = registry.add("Pixel", "device")
+    with pytest.raises(ValueError):
+        registry.rename(device.device_id, " \n\x00 ")
+    assert registry.rename("0000000000000000", "x") is None
+    assert registry.rename("../etc/passwd", "x") is None
+    legacy = registry.authenticate("old-token")
+    assert legacy is not None
+    with pytest.raises(NotRenamable):
+        registry.rename(legacy.device_id, "Old phone")
+    assert DeviceRegistry(tmp_path / "gateway").get(device.device_id) == device  # untouched
+
+
+def test_a_rename_never_brings_back_a_device_revoked_meanwhile(tmp_path: Path) -> None:
+    """The gateway's memory still lists the device when the CLI deletes its file; the rename
+    reads the file again under the lock and must not write it back."""
+    gw = tmp_path / "gateway"
+    gateway = DeviceRegistry(gw)
+    token, device = gateway.add("Pixel", "device")
+    (gw / "devices" / f"{device.device_id}.json").unlink()  # a revoke between reload and write
+    gateway._stamp = gateway._current_stamp()  # as if the gateway had not noticed yet
+    assert gateway.rename(device.device_id, "Renamed") is None
+    assert not (gw / "devices" / f"{device.device_id}.json").exists()
+    assert gateway.authenticate(token) is None
+
+
+def test_rename_route_is_admin_only_cleans_the_name_and_is_audited(tmp_path: Path, data: Path) -> None:
+    app, security = _lan_app(tmp_path, data)
+    lan = ListenerTag(app, "lan")
+    token, device = _pair(app, "Pixel 8")
+    path = f"/api/v1/devices/{device['device_id']}/rename"
+    # A device token may not rename, not even itself.
+    assert _request(lan, path, [_bearer(token)], "POST", {"name": "Mine"})[0] == 403
+    status, _, body = _request(app, path, method="POST", body={"name": " Kitchen\n tablet "})
+    renamed = json.loads(body)
+    assert status == 200 and renamed["name"] == "Kitchen tablet"
+    assert renamed["device_id"] == device["device_id"] and renamed["last_seen_at"] is not None
+    assert not renamed["current"]  # the loopback admin is not a device
+    listed = json.loads(_request(app, "/api/v1/devices")[2])
+    assert [d["name"] for d in listed["items"]] == ["Kitchen tablet"]
+    assert _request(lan, "/api/v1/datasets", [_bearer(token)])[0] == 200  # the token still works
+    stored = json.loads((data / "gateway" / "devices" / f"{device['device_id']}.json").read_text("utf-8"))
+    assert stored["name"] == "Kitchen tablet"
+    missing = _request(app, "/api/v1/devices/0000000000000000/rename", method="POST", body={"name": "x"})
+    assert missing[0] == 404 and json.loads(missing[2])["error"]["code"] == "device_not_found"
+    blank = _request(app, path, method="POST", body={"name": "  \t "})
+    assert blank[0] == 422 and json.loads(blank[2])["error"]["code"] == "invalid_request"
+    assert _request(app, path, method="POST", body={"name": ""})[0] == 422
+    assert _request(app, path, method="POST", body={"name": "Kitchen tablet"})[0] == 200  # unchanged
+    log = cast(Path, security.audit.path).read_text(encoding="utf-8")
+    lines = [json.loads(line) for line in log.splitlines() if '"device_renamed"' in line]
+    assert len(lines) == 1  # the unchanged name wrote nothing
+    assert lines[0]["device_id"] == device["device_id"]
+    assert lines[0]["old_name"] == "Pixel 8" and lines[0]["device_name"] == "Kitchen tablet"
+    assert lines[0]["client"] == "127.0.0.1"
+    assert token not in log and token_sha256(token)[:8] not in log
+    assert verify(cast(Path, security.audit.path))[0] == "ok"
+
+
+def test_rename_route_refuses_the_legacy_token(tmp_path: Path, data: Path) -> None:
+    store_token("old-token", token_path(data))
+    app, _ = _lan_app(tmp_path, data)
+    listed = json.loads(_request(app, "/api/v1/devices")[2])["items"]
+    legacy = next(d for d in listed if d["legacy"])
+    status, _, body = _request(
+        app, f"/api/v1/devices/{legacy['device_id']}/rename", method="POST", body={"name": "Old phone"}
+    )
+    assert status == 409 and json.loads(body)["error"]["code"] == "device_not_renamable"
+
+
+def test_devices_cli_renames_and_audits(data: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    registry = DeviceRegistry(data / "gateway")
+    token, device = registry.add("Pixel", "device")
+    out = io.StringIO()
+    assert pair.main(["devices", "rename", device.device_id, "Moto", "g35", "5G"], out=out) == 0
+    assert out.getvalue() == f"Renamed Pixel ({device.device_id}) to Moto g35 5G.\n"
+    seen = registry.get(device.device_id)
+    assert seen is not None and seen.name == "Moto g35 5G"
+    assert pair.main(["devices", "rename", "0000000000000000", "x"], out=io.StringIO()) == 1
+    assert pair.main(["devices", "rename", device.device_id], out=io.StringIO()) == 2
+    assert pair.main(["devices", "rename"], out=io.StringIO()) == 2
+    assert "needs a device id and a name" in capsys.readouterr().err
+    log = (data / "gateway" / "audit.log").read_text(encoding="utf-8")
+    line = json.loads(log.splitlines()[-1])
+    assert line["event"] == "device_renamed" and line["client"] == "cli"
+    assert line["old_name"] == "Pixel" and line["device_name"] == "Moto g35 5G"
+    assert token not in log

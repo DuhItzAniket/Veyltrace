@@ -6,8 +6,11 @@ pairing; only its SHA-256 is kept.
 
 Storage, under `${VEYLTRACE_DATA}/gateway/`:
 - `devices/<device_id>.json`, one file per device: `{device_id, name, scope, token_sha256,
-  created_at}`. Revoking deletes the file. One file each means the CLI (`python -m veyltrace_gateway
-  devices revoke`) and a running gateway never rewrite each other's data, so no lock is needed.
+  created_at}`. Revoking deletes the file; renaming rewrites it (a temporary file replaced
+  atomically). One file each means the CLI (`python -m veyltrace_gateway devices revoke|rename`) and
+  a running gateway never rewrite each other's data. A rename reads the file and writes it back, so
+  it and a revoke take `devices.lock` beside the folder: without it a revoke between the rename's
+  read and its write would bring the revoked device back (#685, Phase 3).
 - `token.sha256`, the v1.0 per-install token, still accepted: it is listed as a device named
   `LEGACY_NAME` with `device` scope, never admin (v1.0 QR codes carried the token itself, so photos
   of it may exist), and revoking it deletes the file (the clean migration of #685).
@@ -39,20 +42,24 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
+from veyltrace_core import textio
 from veyltrace_core.errors import ConfigError
+from veyltrace_gateway.filelock import FileLock
 
 __all__ = [
     "LEGACY_NAME",
     "Device",
     "DeviceRegistry",
+    "NotRenamable",
     "Scope",
     "clean_name",
     "iso",
     "token_sha256",
+    "visible_name",
 ]
 
 Scope = Literal["device", "admin"]
@@ -77,12 +84,20 @@ def iso(epoch_s: float) -> str:
     return dt.datetime.fromtimestamp(int(epoch_s), dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def clean_name(raw: str) -> str:
-    """A device name for display: control characters removed, spaces collapsed, at most 64
-    characters; empty becomes "Unnamed device"."""
+def visible_name(raw: str) -> str:
+    """`raw` with control characters removed, spaces collapsed, at most 64 characters; "" when
+    nothing visible is left."""
     printable = "".join(ch if ch.isprintable() else " " for ch in raw)
-    collapsed = " ".join(printable.split())[:_NAME_MAX].strip()
-    return collapsed or "Unnamed device"
+    return " ".join(printable.split())[:_NAME_MAX].strip()
+
+
+def clean_name(raw: str) -> str:
+    """A device name for display: `visible_name`, and "Unnamed device" when that is empty."""
+    return visible_name(raw) or "Unnamed device"
+
+
+class NotRenamable(Exception):
+    """The v1.0 token has no file of its own, so no name to change."""
 
 
 @dataclass(frozen=True)
@@ -105,9 +120,14 @@ def _write_private(path: Path, data: bytes) -> None:
     tmp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     fd = os.open(tmp, flags, _FILE_MODE)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        # Retried while Windows holds the target open (a reader), as every other atomic write is.
+        textio.atomic_replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _mtime(path: Path) -> int | None:
@@ -181,6 +201,11 @@ class DeviceRegistry:
     @property
     def _seen_file(self) -> Path | None:
         return None if self._root is None else self._root / "last_seen.json"
+
+    @property
+    def _change_lock(self) -> Path | None:
+        """Held across a rename's read and write and around a revoke's delete (module docstring)."""
+        return None if self._root is None else self._root / "devices.lock"
 
     # --- loading -----------------------------------------------------------------------------
 
@@ -324,7 +349,8 @@ class DeviceRegistry:
                 target = cast(
                     Path, self._legacy_file if device.legacy else cast(Path, self._dir) / f"{device_id}.json"
                 )
-                target.unlink(missing_ok=True)
+                with FileLock(cast(Path, self._change_lock)):
+                    target.unlink(missing_ok=True)
                 self._stamp = None  # reload next time: a CLI change in between must not be absorbed
             elif device.legacy:
                 self._memory_legacy = None
@@ -334,6 +360,43 @@ class DeviceRegistry:
             self._dirty = True
         self.flush(force=True)
         return device
+
+    def rename(self, device_id: str, name: str) -> tuple[Device, Device] | None:
+        """Give a device another name; returns `(before, after)`, or None if it is unknown (also
+        when another process revoked it meanwhile). The name is cleaned (`clean_name`); the token,
+        scope and pairing time stay. Raises `ValueError` for a name with nothing visible,
+        `NotRenamable` for the v1.0 token, and `OSError` when the file cannot be written (the device
+        then keeps its old name, on disk and in memory)."""
+        if _DEVICE_ID_RE.fullmatch(device_id) is None:
+            return None
+        if visible_name(name) == "":
+            raise ValueError("a device name needs at least one visible character")
+        with self._lock:
+            self._reload()
+            before = self._devices.get(device_id)
+            if before is None:
+                return None
+            if before.legacy:
+                raise NotRenamable(device_id)
+            after = replace(before, name=clean_name(name))
+            if after == before:
+                return before, after
+            if self._root is not None:
+                path = cast(Path, self._dir) / f"{device_id}.json"
+                with FileLock(cast(Path, self._change_lock)):
+                    # Read again under the lock: a revoke from the CLI may have deleted the file
+                    # since the reload, and writing it back would undo that revoke.
+                    on_disk = _read_device(path)
+                    if on_disk is None:
+                        self._stamp = None
+                        self._reload()
+                        return None
+                    after = replace(on_disk, name=clean_name(name))
+                    body = {k: v for k, v in asdict(after).items() if k != "legacy"}
+                    _write_private(path, (json.dumps(body, sort_keys=True) + "\n").encode("utf-8"))
+                self._stamp = None  # force the next reload
+            self._devices[device_id] = after
+            return before, after
 
     def _touch(self, device_id: str) -> None:
         """Record a use (caller holds the lock); flush when the last write is old enough."""

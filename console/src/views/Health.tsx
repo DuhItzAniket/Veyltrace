@@ -17,6 +17,7 @@ import { Link, useLocation } from "react-router";
 
 import type { Health } from "../../../contracts/generated/ts/api";
 import { api, gatewayOrigin, isUnreachable, pageHasNoGateway, resolvedOrigin } from "../api";
+import { shellInfo } from "../shell";
 import { Chip, Skeleton, type Tone } from "./ui";
 
 const HEALTH_POLL_MS = 30_000; // a priori: notices a stopped gateway within half a minute when idle
@@ -52,6 +53,8 @@ export interface ChipState {
   shape: string;
   /** The chip's text. */
   label: string;
+  /** A word or two for a narrow header (a phone), where the full label does not fit. */
+  short: string;
   /** The state in a few words, for the chip's accessible name. */
   word: string;
 }
@@ -66,28 +69,45 @@ export function healthChip(
   unset: boolean,
   aiChecking = false,
 ): ChipState {
-  if (unset) return { tone: "neutral", shape: "○", label: "No gateway set", word: "not set up" };
+  if (unset)
+    return { tone: "neutral", shape: "○", short: "Not set up", label: "No gateway set", word: "not set up" };
   if (error !== null) {
     return isUnreachable(error)
-      ? { tone: "bad", shape: "✖", label: "Gateway unreachable", word: "unreachable" }
-      : { tone: "bad", shape: "✖", label: "Gateway error", word: "error" };
+      ? { tone: "bad", shape: "✖", short: "Unreachable", label: "Gateway unreachable", word: "unreachable" }
+      : { tone: "bad", shape: "✖", short: "Error", label: "Gateway error", word: "error" };
   }
-  if (h === undefined) return { tone: "neutral", shape: "○", label: "Checking gateway…", word: "checking" };
+  if (h === undefined)
+    return { tone: "neutral", shape: "○", short: "Checking…", label: "Checking gateway…", word: "checking" };
   // `aiChecking`: the gateway's first model check may still be running; its answer decides the chip.
   if (aiChecking && h.ai.reachable === null && h.status === "ok") {
-    return { tone: "neutral", shape: "○", label: "Checking AI model…", word: "ok, checking the AI model" };
+    return {
+      tone: "neutral",
+      shape: "○",
+      short: "Connected",
+      label: "Checking AI model…",
+      word: "ok, checking the AI model",
+    };
   }
   if (h.ai.reachable === false) {
-    if (aiNeeded(h)) return { tone: "warn", shape: "▲", label: "AI model offline", word: "AI model offline" };
+    if (aiNeeded(h))
+      return {
+        tone: "warn",
+        shape: "▲",
+        short: "AI offline",
+        label: "AI model offline",
+        word: "AI model offline",
+      };
     return {
       tone: "neutral",
       shape: "○",
       label: "AI model offline (optional)",
+      short: "Connected",
       word: "ok, AI model offline (optional)",
     };
   }
-  if (h.status === "ok") return { tone: "ok", shape: "●", label: "Gateway ok", word: "ok" };
-  return { tone: "warn", shape: "▲", label: "Gateway degraded", word: "degraded" };
+  if (h.status === "ok")
+    return { tone: "ok", shape: "●", short: "Connected", label: "Gateway ok", word: "ok" };
+  return { tone: "warn", shape: "▲", short: "Degraded", label: "Gateway degraded", word: "degraded" };
 }
 
 /**
@@ -282,6 +302,20 @@ function liveItem(h: Health): Item {
       };
 }
 
+/**
+ * What the desktop app calls its server: the engine it runs itself (audit W-13: "gateway" is a word
+ * of the docs, not of the app). Elsewhere it stays the gateway the device connects to.
+ */
+function serverName(): "Engine" | "Gateway" {
+  return shellInfo() === null ? "Gateway" : "Engine";
+}
+
+/** The chip's words with "Engine" for "Gateway" in the desktop app. */
+function inDesktopApp(chip: ChipState): ChipState {
+  if (serverName() === "Gateway") return chip;
+  return { ...chip, label: chip.label.replace(/^Gateway\b/, "Engine").replace(/\bgateway\b/, "engine") };
+}
+
 /** Gateway health from GET /health (06 §3.2): status as word and shape, the details in plain words. */
 export function HealthChip() {
   // Answers in a row with `ai.reachable` null; a failed check starts the count again, so a gateway
@@ -336,20 +370,23 @@ export function HealthChip() {
   const h = health.data;
   // The phone app's first start: nothing is set up yet, which is not a failure (no red ✖).
   const unset = gatewayOrigin() === "" && pageHasNoGateway();
-  const chip = healthChip(h, health.error, unset, aiChecking);
+  const chip = inDesktopApp(healthChip(h, health.error, unset, aiChecking));
   const address = resolvedOrigin() === "" ? "this page's origin" : resolvedOrigin();
   // A failed check hides the rest: the AI and live parts would be the last answer's, not now's.
-  const items = [gatewayItem(h, health.error, unset, address)];
+  const items: Item[] = [{ ...gatewayItem(h, health.error, unset, address), title: serverName() }];
   if (h !== undefined && health.error === null && !unset) items.push(aiItem(h, aiChecking), liveItem(h));
   return (
     <details className="health" ref={box}>
-      <summary aria-label={`Gateway health: ${chip.word}`}>
+      <summary aria-label={`${serverName()} health: ${chip.word}`}>
         <Chip tone={chip.tone} shape={chip.shape}>
           <span className="chip-label">{chip.label}</span>
+          <span className="chip-label-short" aria-hidden="true">
+            {chip.short}
+          </span>
         </Chip>
       </summary>
       <div className="health-panel">
-        <h2>Gateway health</h2>
+        <h2>{serverName()} health</h2>
         <ul className="plain health-items">
           {items.map((item) => (
             <li key={item.title} className="health-item">
@@ -364,6 +401,10 @@ export function HealthChip() {
             </li>
           ))}
         </ul>
+        {/* The header has no Connection link: this panel and Settings lead there. */}
+        <p className="health-foot">
+          <Link to="/connection">Open Connection</Link>
+        </p>
       </div>
     </details>
   );

@@ -17,7 +17,7 @@
 // page loads; the target origin and the pin travel in headers. The link's own failures carry
 // `X-Veyltrace-Link-Error` and become `LinkError` (or `GatewayUnreachable` when the gateway is away).
 import type { ConfigLock } from "../../contracts/generated/ts";
-import type { ErrorBody, RunRequest, paths } from "../../contracts/generated/ts/api";
+import type { ErrorBody, ImportRequest, RunRequest, paths } from "../../contracts/generated/ts/api";
 import { type Connection, loadConnection, saveConnection } from "./connection";
 
 /** Dispatched on `window` when the gateway answers 401, so the router can open the Connection screen. */
@@ -140,12 +140,16 @@ function target(c: Connection, path: string, query: Query = {}, extra: Record<st
   return { href: `http://127.0.0.1:${String(link.port)}${rest}`, headers };
 }
 
-/** A non-2xx gateway response, carrying the `{error: {code, message}}` body (06 §3.1). */
+/**
+ * A non-2xx gateway response, carrying the `{error: {code, message}}` body (06 §3.1). `body` is the
+ * whole parsed answer, for the routes that add to the envelope (the import's per-file reports).
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly body: unknown = null,
   ) {
     super(message);
   }
@@ -262,6 +266,7 @@ async function failure(response: Response, c: Connection): Promise<ApiError | Ga
     response.status,
     body?.error.code ?? "http_error",
     body?.error.message ?? `HTTP ${String(response.status)}`,
+    body,
   );
 }
 
@@ -310,6 +315,26 @@ async function post<P extends Route<"post">>(
   return json<Ok<Operation<P, "post">>>(await send(path, {}, init, c), c);
 }
 
+/** POST a body serialised by `jsonBody`, so a large one is measured and sent without another copy. */
+async function postJson<P extends Route<"post">>(
+  route: P,
+  params: PathParams<Operation<P, "post">>,
+  body: string,
+  c: Connection = current,
+): Promise<Ok<Operation<P, "post">>> {
+  const path = fill(route, params as Record<string, string>);
+  return json<Ok<Operation<P, "post">>>(await send(path, {}, { method: "POST", body }, c), c);
+}
+
+declare const jsonOf: unique symbol;
+/** The JSON text of a `T`, made only by `jsonBody`: the type keeps which request it is. */
+export type JsonBody<T> = string & { readonly [jsonOf]: T };
+
+/** Serialise a request once (Import.tsx measures the bytes the gateway will count, then sends it). */
+export function jsonBody<T>(value: T): JsonBody<T> {
+  return JSON.stringify(value) as JsonBody<T>;
+}
+
 export interface EvidenceQuery {
   candidate?: string | undefined;
   kind?: string | undefined;
@@ -327,6 +352,9 @@ export const api = {
   caseManifest: (dataset: string, caseId: string) =>
     get("/api/v1/cases/{dataset}/{case_id}", { dataset, case_id: caseId }),
   runs: (dataset: string) => get("/api/v1/runs", {}, { dataset }),
+  /** Cases and runs of every dataset matching every word of `q`; the gateway's default limit when
+   * `limit` is omitted (`api.search_limit`). */
+  search: (q: string, limit?: number) => get("/api/v1/search", {}, { q, limit }),
   run: (runId: string) => get("/api/v1/runs/{run_id}", { run_id: runId }),
   startRun: (request: RunRequest) => post("/api/v1/runs", {}, request),
   verdict: (runId: string) => get("/api/v1/runs/{run_id}/verdict", { run_id: runId }),
@@ -365,6 +393,21 @@ export const api = {
   /** "Diagnose now": snapshot the last `beforeMin` minutes (gateway default when omitted), queue the runs. */
   liveDiagnose: (beforeMin?: number) =>
     post("/api/v1/live/diagnose", {}, beforeMin === undefined ? {} : { before_min: beforeMin }),
+  /** Imports on this machine, newest first, and the size and file limits of a new one (06 §3.7). */
+  imports: () => get("/api/v1/imports", {}),
+  /**
+   * Turn exported OTLP/JSON files into a case (201). 422 `import_invalid` (and the time refusals)
+   * carry every file's report in `ApiError.body` (`ImportRejected`); 413 when the files are too big.
+   */
+  /** The body is serialised by the caller (`jsonBody`), which checks its size against the cap first. */
+  importTelemetry: (body: JsonBody<ImportRequest>) => postJson("/api/v1/imports", {}, body),
+  /** Run an imported case with the live alert protocol, as "Diagnose now" would (06 §3.7). */
+  diagnoseImport: (caseId: string, aiMode?: "off" | "record") =>
+    post(
+      "/api/v1/imports/{case_id}/diagnose",
+      { case_id: caseId },
+      aiMode === undefined ? {} : { ai_mode: aiMode },
+    ),
   /** Paired devices; 403 `admin_required` unless this is the gateway's computer or an admin device. */
   devices: () => get("/api/v1/devices", {}),
   /** A one-time pairing code (201), its QR code and where devices should connect; admin only. */
@@ -372,6 +415,9 @@ export const api = {
     post("/api/v1/pairing", {}, scope === undefined ? {} : { scope }),
   /** Forget a device: its token fails on its next request. */
   revokeDevice: (deviceId: string) => post("/api/v1/devices/{device_id}/revoke", { device_id: deviceId }),
+  /** Give a device another name (cleaned by the gateway); admin only; 409 for the v1.0 token. */
+  renameDevice: (deviceId: string, name: string) =>
+    post("/api/v1/devices/{device_id}/rename", { device_id: deviceId }, { name }),
   /**
    * Trade a pairing code for this device's own token (201), at `gateway` rather than the connection
    * in use: no token is sent (the code is the credential), only the origin and the pin. 401

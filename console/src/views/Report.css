@@ -1,0 +1,204 @@
+/* Report export (views/Report.tsx): the "Export report" group on a run page, and the printable
+   report page with its print stylesheet. Tokens only on screen; on paper always the light theme. */
+
+/* ---------- the run page's export group ---------- */
+
+.report-export {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: end;
+}
+.report-export-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.report-export-label {
+  font-size: 0.85rem;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+
+/* ---------- the report page ---------- */
+
+.report {
+  max-width: 60rem;
+  margin: 0 auto;
+}
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0 0 0.75rem;
+}
+p.report-actions {
+  font-size: 0.88rem;
+}
+.report-head {
+  border-bottom: 2px solid var(--brand);
+  padding-bottom: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+.report-head h2 {
+  margin: 0.15rem 0 0;
+}
+.report-head p {
+  margin: 0.25rem 0 0;
+}
+.report-kicker {
+  margin: 0;
+  line-height: 1.5;
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.report-part {
+  margin: 0 0 1.5rem;
+}
+.report-part h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+.report-part h4 {
+  margin: 0.75rem 0 0.35rem;
+  font-size: 0.95rem;
+}
+.report-part table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+  font-size: 0.9rem;
+}
+.report-part caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.3rem;
+}
+.report-part th,
+.report-part td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.report-part td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.report-status {
+  margin: 0;
+  font-size: 1.3rem;
+}
+.report-card-title {
+  margin: 0.25rem 0 0.5rem;
+  font-weight: 550;
+}
+.report-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0 0;
+}
+.report-facts dt,
+.report-hashes dt {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.report-facts dd,
+.report-hashes dd {
+  margin: 0;
+}
+.report-hashes {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+}
+.report-hashes code {
+  overflow-wrap: anywhere;
+}
+.report-foot {
+  margin-top: 2rem;
+  font-size: 0.85rem;
+}
+
+/* ---------- on paper ---------- */
+
+@page {
+  margin: 16mm 14mm;
+}
+
+@media print {
+  /* Light colours even when the console is dark: the light tokens, above both dark blocks. */
+  :root:root:root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f2f4f3;
+    --border: #c9d0cc;
+    --text: #141918;
+    --text-muted: #4a5450;
+    --brand: #00873a;
+    --brand-strong: #00873a;
+    --brand-weak: #e5f6eb;
+    --on-brand: #ffffff;
+    --link: #141918;
+    --ok: #00873a;
+    --ok-weak: #e5f6eb;
+    --warn: #9a5b00;
+    --warn-weak: #fff4e0;
+    --bad: #c0262d;
+    --bad-weak: #fdecec;
+    --info: #2f5d8a;
+    --info-weak: #eaf1f8;
+    --neutral: #56605c;
+    --neutral-weak: #edf1ef;
+    --shadow: none;
+    --shadow-lg: none;
+  }
+  html,
+  body {
+    background: #ffffff;
+    color: #141918;
+  }
+  /* The app's chrome and the page's own buttons are not part of the report. */
+  .app-header,
+  .skip-link,
+  .section-nav,
+  .offline,
+  .report-actions,
+  .scrim,
+  .drawer {
+    display: none !important;
+  }
+  .page {
+    max-width: none;
+    padding: 0;
+  }
+  .report {
+    max-width: none;
+    font-size: 10.5pt;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .report-part h3,
+  .report-part h4,
+  .report-part caption {
+    break-after: avoid;
+  }
+  .report-part tr,
+  .report-facts,
+  .report-hashes div {
+    break-inside: avoid;
+  }
+  /* The receipt starts on a page of its own: it is the part someone checks against a replay. */
+  .report-receipt {
+    break-before: page;
+  }
+}

@@ -1,0 +1,187 @@
+/* First-run guide (views/Welcome.tsx). Tokens from styles.css, so light and dark both work. */
+/* One centred column: the guide reads top to bottom, with no empty half on a wide screen. */
+.welcome {
+  max-width: 47.5rem;
+  margin: 0 auto;
+}
+.welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+.welcome-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.welcome-steps li.current {
+  border-color: var(--brand);
+  background: var(--brand-weak);
+  color: var(--text);
+  font-weight: 600;
+}
+.welcome-steps li.done {
+  color: var(--text);
+}
+.welcome-step-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--neutral);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.welcome-steps li.current .welcome-step-mark {
+  border-color: var(--brand-strong);
+  color: var(--brand-strong);
+}
+.welcome-steps li.done .welcome-step-mark {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--on-brand);
+}
+.welcome-card {
+  display: grid;
+  gap: 0.75rem;
+}
+.welcome-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: -0.25rem 0 -0.25rem;
+}
+.welcome-count {
+  margin: 0;
+}
+.welcome-card > h3.welcome-step-heading {
+  margin: 0;
+}
+.welcome-body {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.welcome-body p {
+  margin: 0;
+}
+.welcome-choices {
+  display: grid;
+  gap: 0.5rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.welcome-choices legend {
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+  padding: 0;
+}
+.welcome-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  min-height: var(--target);
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  cursor: pointer;
+}
+.welcome-choice:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-weak);
+}
+.welcome-choice input {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-top: 0.15rem;
+  accent-color: var(--brand-strong);
+}
+.welcome-choice > span {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.welcome-checks {
+  display: grid;
+  gap: 0.75rem;
+}
+.welcome-checks p {
+  margin: 0.25rem 0 0;
+}
+.welcome-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.welcome-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  min-width: 0;
+}
+.welcome-command pre {
+  flex: 1 1 18rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.welcome-howto {
+  margin: 0;
+  padding-left: 1.3rem;
+}
+.welcome-nav {
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+/* On a phone the stepper is one row: a numbered mark per step, and the current step's name. */
+@media (max-width: 440px) {
+  .welcome-steps {
+    display: flex;
+  }
+  .welcome-steps li {
+    flex: none;
+    padding: 0.4rem;
+  }
+  .welcome-steps li.current {
+    flex: 1 1 auto;
+    padding: 0.4rem 0.6rem;
+  }
+  .welcome-steps li:not(.current) > span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .welcome-nav .btn {
+    flex: 1 1 auto;
+  }
+}
