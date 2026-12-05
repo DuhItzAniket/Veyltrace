@@ -45,7 +45,7 @@ import { HeaderSearch, Search } from "./views/Search";
 import { Settings } from "./views/Settings";
 import { Shortcuts } from "./views/Shortcuts";
 import { useDocumentTitle } from "./title";
-import { FirstRunGate, Welcome } from "./views/Welcome";
+import { FirstRunGate, Welcome, guideIsStarting } from "./views/Welcome";
 
 /** The Veyltrace mark: a V of two trace lines meeting at a root node. Decorative; the name is text. */
 export function BrandMark({ size = 28 }: { size?: number }) {
@@ -76,6 +76,20 @@ export function BrandMark({ size = 28 }: { size?: number }) {
 }
 
 /**
+ * Whether a refused request on page `here` opens the Connection screen for `reason`. Not again from
+ * Connection itself (several requests of one page are refused at once). Not over the first-run
+ * guide, which says itself what is missing and whose pairing step opens Connection, nor while the
+ * guide is opening (`guideStarting`: on a phone's first start the "no gateway" event could land
+ * before the guide's first render, #685). A changed certificate (`pin-mismatch`) is a warning the
+ * guide does not explain, so it always opens Connection.
+ */
+export function connectionRedirectAllowed(here: string, reason: string, guideStarting: boolean): boolean {
+  if (here.startsWith("/connection")) return false;
+  if (reason === "pin-mismatch") return true;
+  return !(here.startsWith("/welcome") || guideStarting);
+}
+
+/**
  * Opens the Connection screen whenever the gateway answers 401, when no gateway answers at all (the
  * phone app's first start), or when the phone app's link finds another certificate than the paired
  * one; api.ts dispatches the three events.
@@ -92,10 +106,7 @@ function AuthWatcher() {
     const open = (reason: string) => {
       // Several requests of one page are often refused at once: the first one leads to the
       // Connection screen, and the others must not replace the page it came from.
-      if (here.current.startsWith("/connection")) return;
-      // The first-run guide says itself what is missing, and its pairing step opens this screen; a
-      // changed certificate is not something the guide explains, so that warning still opens it.
-      if (here.current.startsWith("/welcome") && reason !== "pin-mismatch") return;
+      if (!connectionRedirectAllowed(here.current, reason, guideIsStarting())) return;
       // Replace the refused page: Back must not land on it again, nor on a stale notice later.
       void navigate(`/connection?reason=${reason}`, { replace: true, state: { from: here.current } });
     };
