@@ -25,11 +25,12 @@ GREEN_WEAK = (229, 246, 235)
 BAD = (192, 38, 45)
 BAD_WEAK = (253, 236, 236)
 
-# Trial results per candidate, as the arches show them in shot 7 (T1-T4 are mandatory).
+# Trial results per candidate, as the arches show them in shot 7 (T1-T4 are mandatory; "-" = not
+# applicable, omitted as the console omits it). From the console's synth-confirmed fixture.
 TRIALS = {
-    "payment": "PPPPUFPPPP",
-    "checkout": "FPPPUFPPPP",
-    "frontend": "FPPPUFPUPP",
+    "payment": "PPPPUF-PP-",
+    "checkout": "FPPPUF-PP-",
+    "frontend": "FPPPUF-UP-",
 }
 
 
@@ -132,6 +133,8 @@ def console_placeholder(out: Path, w: int = 2560, h: int = 1600) -> None:
         d.text((x0 + 50, ry + 42), name, font=font(34), fill=TEXT, anchor="lm")
         cx = x0 + 420
         for k, st in enumerate(res):
+            if st == "-":
+                continue
             label = f"T{k + 1} " + {"P": "pass", "F": "fail", "U": "untestable"}[st]
             cx += chip(d, cx, ry + 22, label, st)
         ry += 110

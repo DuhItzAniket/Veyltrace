@@ -25,9 +25,11 @@ FRAMES_DIR = os.environ.get("VT_FRAMES", "C:/Users/Luikz/veyltrace-logs/video/st
 # U+2011 (non-breaking hyphen): Inter's plain hyphen rendered with odd spacing in Blender's text.
 LINE = "Root" + chr(0x2011) + "cause analysis you can check."
 
-# Trial results per candidate, T1..T10 (P pass, F fail, U untestable); T1-T4 are mandatory.
-# The same strings drive the laptop's placeholder screen (make_textures.py).
-TRIALS = {"frontend": "FPPPUFPUPP", "checkout": "FPPPUFPPPP", "payment": "PPPPUFPPPP"}
+# Trial results per candidate, T1..T10 (P pass, F fail, U untestable, - not applicable); T1-T4 are
+# mandatory. They are the console's synth-confirmed fixture (console/src/fixtures/synth-confirmed/
+# verdict.json): T7 and T10 do not apply to these candidates, so Causentra omits them and their
+# arches stay dark (docs/engines/09-causentra.md section 3.4). make_textures.py uses the same strings.
+TRIALS = {"frontend": "FPPPUF-UP-", "checkout": "FPPPUF-PP-", "payment": "PPPPUF-PP-"}
 
 # 4:5 (LinkedIn) framing per shot: share of the master's width kept, and horizontal shift.
 # render.py fits the camera on width with this share; on the white page the extra height is free.
@@ -657,6 +659,8 @@ def sh07(res: tuple[int, int], samples: int, pct: int) -> bpy.types.Scene:
             for i, ay in enumerate(arch_y):
                 if last_y < ay <= y:
                     k = 10 - i
+                    if TRIALS[n][k - 1] == "-":
+                        continue  # not applicable: no result, the lamp stays dark
                     st = {"P": "pass", "F": "fail", "U": "untestable"}[TRIALS[n][k - 1]]
                     vt_stations.set_trial(g, i, "idle", max(f - 2, 1))
                     vt_stations.set_trial(g, i, st, f)
