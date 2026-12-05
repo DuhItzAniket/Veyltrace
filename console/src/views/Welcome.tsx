@@ -30,7 +30,8 @@ import "./Welcome.css";
 export const WELCOME_PATH = "/welcome";
 
 /**
- * True from the moment the gate decides to open the guide until the guide's page has shown. The
+ * True from the moment the gate decides to open the guide until the app has left the bare start
+ * page (AuthWatcher's location effect calls `clearGuideStarting`). The
  * phone app's first start sends "no gateway answers here" for its first requests, and on a phone
  * that event could land between the gate's navigation and the guide's first render, so the
  * Connection screen replaced the guide (seen on a Moto g35 with the release APK, #685).
@@ -39,6 +40,11 @@ let guideStarting = false;
 
 export function guideIsStarting(): boolean {
   return guideStarting;
+}
+
+/** Ends the opening window: AuthWatcher calls it once the app is off the bare start page. */
+export function clearGuideStarting(): void {
+  guideStarting = false;
 }
 
 /** Opens the first-run guide once, on a first start (module comment). */
@@ -477,9 +483,6 @@ function PhonePair({ here }: { here: string }) {
 
 export function Welcome() {
   useDocumentTitle("Welcome");
-  useEffect(() => {
-    guideStarting = false; // the guide is on screen: its own route now holds the redirects back
-  }, []);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();

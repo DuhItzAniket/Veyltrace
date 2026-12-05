@@ -45,7 +45,7 @@ import { HeaderSearch, Search } from "./views/Search";
 import { Settings } from "./views/Settings";
 import { Shortcuts } from "./views/Shortcuts";
 import { useDocumentTitle } from "./title";
-import { FirstRunGate, Welcome, guideIsStarting } from "./views/Welcome";
+import { FirstRunGate, Welcome, clearGuideStarting, guideIsStarting } from "./views/Welcome";
 
 /** The Veyltrace mark: a V of two trace lines meeting at a root node. Decorative; the name is text. */
 export function BrandMark({ size = 28 }: { size?: number }) {
@@ -101,6 +101,10 @@ function AuthWatcher() {
   const here = useRef("/");
   useEffect(() => {
     here.current = `${location.pathname}${location.search}`;
+    // The guide's opening window ends when the app leaves the bare start page, wherever it went:
+    // to the guide, or to Connection for a changed certificate (then the guide never shows, and a
+    // flag left set would drop every later Connection redirect, #685 review of d90cdb07).
+    if (location.pathname !== "/") clearGuideStarting();
   }, [location]);
   useEffect(() => {
     const open = (reason: string) => {
