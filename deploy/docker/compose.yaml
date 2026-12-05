@@ -13,7 +13,7 @@ services:
       args:
         # The commit the image is built from (a clean tree); "unknown" makes every run dirty.
         VEYLTRACE_CODE_COMMIT: ${VEYLTRACE_CODE_COMMIT:-unknown}
-    image: veyltrace:1.0.1
+    image: veyltrace:1.1.0
     container_name: veyltrace
     restart: unless-stopped
     ports:

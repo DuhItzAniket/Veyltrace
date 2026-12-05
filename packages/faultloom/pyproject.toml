@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veyltrace-faultloom"
-version = "1.0.1"
+version = "1.1.0"
 description = "Veyltrace engine 6 (FaultLoom): evidence atoms (main pass and claim pass)."
 readme = "README.md"
 requires-python = ">=3.12"

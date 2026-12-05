@@ -2237,7 +2237,7 @@ wheels = [
 
 [[package]]
 name = "veyltrace-anomara"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/anomara" }
 dependencies = [
     { name = "numpy" },
@@ -2267,7 +2267,7 @@ provides-extras = ["tsfm"]
 
 [[package]]
 name = "veyltrace-bench"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "bench" }
 dependencies = [
     { name = "veyltrace-causentra" },
@@ -2286,7 +2286,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-causalith"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/causalith" }
 dependencies = [
     { name = "numpy" },
@@ -2305,7 +2305,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-causatrix"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/causatrix" }
 dependencies = [
     { name = "veyltrace-contracts" },
@@ -2320,7 +2320,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-causentra"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/causentra" }
 dependencies = [
     { name = "veyltrace-causatrix" },
@@ -2339,7 +2339,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-causivra"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/causivra" }
 dependencies = [
     { name = "veyltrace-contracts" },
@@ -2356,7 +2356,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-causync"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/causync" }
 dependencies = [
     { name = "duckdb" },
@@ -2392,7 +2392,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-core"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/core" }
 dependencies = [
     { name = "duckdb" },
@@ -2421,7 +2421,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-faultloom"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/faultloom" }
 dependencies = [
     { name = "veyltrace-causalith" },
@@ -2438,7 +2438,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-gateway"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/gateway" }
 dependencies = [
     { name = "cryptography" },
@@ -2479,7 +2479,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-infralume"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/infralume" }
 dependencies = [
     { name = "duckdb" },
@@ -2500,7 +2500,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-llm"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/llm" }
 dependencies = [
     { name = "veyltrace-contracts" },
@@ -2515,7 +2515,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-relentra"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/relentra" }
 dependencies = [
     { name = "duckdb" },
@@ -2536,7 +2536,7 @@ requires-dist = [
 
 [[package]]
 name = "veyltrace-signalyth"
-version = "1.0.1"
+version = "1.1.0"
 source = { editable = "packages/signalyth" }
 dependencies = [
     { name = "drain3" },

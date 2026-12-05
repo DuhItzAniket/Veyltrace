@@ -1,3 +1,24 @@
+## Veyltrace 1.1.0 (2026-12-05)
+
+### Features
+
+- The Nezha slice's half window and clip rule can be set with two optional infralume keys (`nezha.half_window_s`, `nezha.clip`); config/infralume.yaml sets neither, so the benchmark config lock and every slice stay as they were. ([#448](https://github.com/DuhItzAniket/Veyltrace/issues/448))
+- Phones now pair by scanning a one-time QR code and get their own revocable token, other devices connect over pinned HTTPS only, with rate limits, a cross-site guard, a hash-chained audit log and phone alerts, and the apps now open with a setup guide and offline Help, import telemetry exported by the OpenTelemetry Collector as a case, search cases and runs, export a run's report as Markdown or PDF, list keyboard shortcuts, gather theme, devices (now renamable), updates and privacy on a Settings page, update the desktop app from signed releases only when asked, and keep the Android app's device token in the Android Keystore. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
+
+### Fixes
+
+- The phone app's first start now opens the setup guide instead of the Connection screen. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
+
+### Performance
+
+- Converting OTLP telemetry, for the live receiver and for imports, no longer retries a missing optional pyarrow import on every request, which made a 1.6 MB import about eight times faster on Windows. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
+
+### Documentation
+
+- The v1.0.1 Zenodo DOI is in CITATION.cff and the README. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
+- docs/team/as.md gained a closing note: what the Observe lane built, the six open items and their new owner, the macOS arm64 facts for #256, and the data on the laptop. ([#689](https://github.com/DuhItzAniket/Veyltrace/issues/689))
+
+
 ## Veyltrace 1.0.1 (2026-12-04)
 
 ### Fixes
