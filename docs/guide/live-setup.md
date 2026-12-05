@@ -1,6 +1,6 @@
 # Live mode: diagnose your own system
 
-> For anyone who wants Veyltrace to watch a running system. Applies to v1.0.1, from a checkout or the desktop app. Checked against the code on 4 Dec 2026 (#685). The lab's demo script and rehearsal runbook is a different page, [06-live-demo](../06-live-demo.md).
+> For anyone who wants Veyltrace to watch a running system. Applies to v1.1.0, from a checkout or the desktop app. Checked against the code on 4 Dec 2026 (#685). The lab's demo script and rehearsal runbook is a different page, [06-live-demo](../06-live-demo.md).
 
 In live mode, your OpenTelemetry Collector sends traces, metrics and logs to the gateway's OTLP receiver, and the gateway keeps the last 30 minutes in memory. A diagnosis starts in one of two ways: the alert watcher sees an entry service break its latency or error SLO, or you click **Diagnose now**. The gateway then writes a snapshot of the buffer to disk, and the same pipeline that runs the benchmark cases diagnoses it. So every live verdict replays like an offline case.
 
@@ -22,7 +22,7 @@ No live connection, or the problem already happened? Export the telemetry to fil
 
 ## 1. What you need
 
-- **Veyltrace 1.0.1:** the desktop app, or a checkout with `uv sync --all-packages` and a built console (README, "From a checkout").
+- **Veyltrace 1.1.0:** the desktop app, or a checkout with `uv sync --all-packages` and a built console (README, "From a checkout").
 - **Traces from your services**, from OpenTelemetry SDKs or agents:
   - The alert watcher judges the entry services' spans.
   - Each service's latency and error signals also come from its spans.

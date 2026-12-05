@@ -13,7 +13,7 @@ Build from the repository root, from a clean tree, so runs carry the commit and 
 ```sh
 docker build -f deploy/docker/Dockerfile \
   --build-arg VEYLTRACE_CODE_COMMIT=$(git rev-parse HEAD) \
-  -t veyltrace:1.0.1 .
+  -t veyltrace:1.1.0 .
 ```
 
 Or build with Compose (the same build, plus the volume and restart policy):
@@ -38,7 +38,7 @@ Without Compose:
 ```sh
 docker volume create veyltrace-data
 docker run -d --name veyltrace --restart unless-stopped \
-  -p 127.0.0.1:8443:8443 -v veyltrace-data:/data veyltrace:1.0.1
+  -p 127.0.0.1:8443:8443 -v veyltrace-data:/data veyltrace:1.1.0
 ```
 
 ### Open the port to your network

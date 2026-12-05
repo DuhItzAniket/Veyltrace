@@ -3,7 +3,7 @@
 # Build from the repository root:
 #
 #   docker build -f deploy/docker/Dockerfile \
-#     --build-arg VEYLTRACE_CODE_COMMIT=$(git rev-parse HEAD) -t veyltrace:1.0.1 .
+#     --build-arg VEYLTRACE_CODE_COMMIT=$(git rev-parse HEAD) -t veyltrace:1.1.0 .
 #
 # Three stages: the console build (node + pnpm), the engine install (uv into a venv, the same
 # package set as apps/veyltrace/scripts/build_runtime.py: every workspace member except
