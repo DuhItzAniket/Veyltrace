@@ -18,6 +18,7 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
+from veyltrace_anomara.portable import scalar_log1p
 from veyltrace_anomara.series import FloatArray, IntArray, Window, bucket_ids, covered_buckets, in_window
 from veyltrace_anomara.settings import NSigmaConfig, RobustZConfig
 
@@ -105,8 +106,13 @@ def robust_z(
     step: int,
     epsilon: float,
     cfg: RobustZConfig,
+    *,
+    portable: bool = False,
 ) -> Score:
-    """Persistent robust z of the incident against the baseline (03-anomara §3.2)."""
+    """Persistent robust z of the incident against the baseline (03-anomara §3.2). `portable`
+    takes `score_norm`'s log1p from `veyltrace_anomara.portable`, the same bits on every machine
+    (#256); the default is the C library's."""
+    log1p = scalar_log1p if portable else math.log1p
     b = in_window(t, baseline)
     i = in_window(t, incident)
     if covered_buckets(t[b], step) < cfg.min_baseline_steps or not i.any():
@@ -123,7 +129,7 @@ def robust_z(
         return Score.flat(cfg.threshold)
     direction: Direction = "up" if z[k] > 0 else "down"
     onset = _first(zt >= cfg.threshold, ti)
-    return Score(score, math.log1p(score), direction, onset, cfg.threshold)
+    return Score(score, log1p(score), direction, onset, cfg.threshold)
 
 
 def _is_constant(x: FloatArray, mean: float, std: float) -> bool:
@@ -145,10 +151,13 @@ def nsigma(
     epsilon: float,
     rz: RobustZConfig,
     cfg: NSigmaConfig,
+    *,
+    portable: bool = False,
 ) -> Score:
     """Raw-max N-Sigma (03-anomara §3.3): RCAEval's zero-scale convention (unit scale when the
     baseline is constant, up to float rounding), and a `score_norm` over the floored scale
-    `max(std_B, ε, η·|mean_B|)` so it compares across series."""
+    `max(std_B, ε, η·|mean_B|)` so it compares across series. `portable` as in `robust_z`."""
+    log1p = scalar_log1p if portable else math.log1p
     b = in_window(t, baseline)
     i = in_window(t, incident)
     if covered_buckets(t[b], step) < rz.min_baseline_steps or not i.any():
@@ -162,6 +171,6 @@ def nsigma(
     if score == 0.0:
         return Score.flat(cfg.threshold)
     floor = max(sigma, epsilon, rz.eta * abs(mu))
-    norm = math.log1p(float(dev[k]) / floor) if floor > 0.0 else math.log1p(score)
+    norm = log1p(float(dev[k]) / floor) if floor > 0.0 else log1p(score)
     direction: Direction = "up" if x[i][k] > mu else "down"
     return Score(score, norm, direction, _first(ratio >= cfg.threshold, t[i]), cfg.threshold)
