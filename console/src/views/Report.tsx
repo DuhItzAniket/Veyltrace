@@ -133,6 +133,33 @@ function hypothesisText(prop: Proposals["proposals"][number]): string {
   return `${memberName(h)} · ${h.fault_class}${rank}`;
 }
 
+/** Characters that start Markdown or HTML syntax in running text (CommonMark's escapable set). */
+const MARKDOWN_SPECIAL = /[\\`*_{}[\]()#+\-.!|<>~&"']/g;
+
+/**
+ * `text` as one line of plain Markdown text: every syntax character escaped, so model text (a
+ * rationale, a hypothesis) can never become a link, a remote image or HTML in a Markdown viewer
+ * (#685 review). Line breaks become spaces: the text sits in one list item.
+ */
+export function markdownText(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(MARKDOWN_SPECIAL, (ch) => `\\${ch}`);
+}
+
+/**
+ * `text` as a Markdown code span: a backtick fence longer than any run of backticks inside, with a
+ * space of padding when the text starts or ends with a backtick (CommonMark §6.1), on one line.
+ */
+export function markdownCode(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  const longest = Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = line.startsWith("`") || line.endsWith("`") ? " " : "";
+  return `${fence}${pad}${line}${pad}${fence}`;
+}
+
 function proposalLines(facts: ReportFacts): string[] {
   const { aiMode, proposals: p, verdict, claimChecks } = facts;
   const lines: string[] = aiMode === "replay" ? [REPLAY_TEXT, ""] : [];
@@ -143,11 +170,14 @@ function proposalLines(facts: ReportFacts): string[] {
   for (const prop of p.proposals) {
     const service = prop.hypothesis.service;
     lines.push(
-      `- \`${prop.proposal_id}\` ${hypothesisText(prop)}: ${decisionText(verdict, prop.proposal_id).text}`,
-      `  - ${RATIONALE_LABEL}: ${prop.rationale.replace(/\s+/g, " ").trim()}`,
+      // Model text (ids, hypothesis, rationale, claim arguments) is escaped or fenced: it is not
+      // verified, and must not turn into links, images or HTML where the report is viewed.
+      `- ${markdownCode(prop.proposal_id)} ${markdownText(hypothesisText(prop))}: ${decisionText(verdict, prop.proposal_id).text}`,
+      `  - ${RATIONALE_LABEL}: ${markdownText(prop.rationale)}`,
       ...prop.claims.map((claim) => {
         const word = holdsText(checkFor(claim, service, claimChecks)?.holds).word;
-        return `  - Claim \`${claim.claim_id}\` \`${claimKey(claim.predicate, claim.args)}\` on ${service}: ${word}`;
+        const key = markdownCode(claimKey(claim.predicate, claim.args));
+        return `  - Claim ${markdownCode(claim.claim_id)} ${key} on ${markdownText(service)}: ${word}`;
       }),
     );
   }

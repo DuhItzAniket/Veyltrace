@@ -106,7 +106,9 @@ The desktop app can update itself with `tauri-plugin-updater` (#685; ADR
 - **Only a signed build updates.** `pnpm bundle` sets the switch `VEYLTRACE_UPDATER=1` only when
   `TAURI_SIGNING_PRIVATE_KEY` is in its environment, which is how a release is built (see
   [Update signing and publishing](#update-signing-and-publishing)), and `src-tauri/build.rs` turns
-  updates on (`cfg(veyltrace_updates)`) from that switch. In any other build (development, CI without the secret, a
+  updates on (`cfg(veyltrace_updates)`) from that switch. Never leave `VEYLTRACE_UPDATER=1`
+  exported in a shell: a build made outside `pnpm bundle` (`cargo build`, `tauri build`) would then
+  turn the updater on without signed update artifacts. In any other build (development, CI without the secret, a
   self-built copy) the plugin is not registered, Help > Check for updates… says "Updates are off in
   this build", and `window.__VEYLTRACE_SHELL__.updates` is `"off"`. build.rs never names the key:
   Cargo keeps the value of every variable a build script watches (`rerun-if-env-changed`) in plain

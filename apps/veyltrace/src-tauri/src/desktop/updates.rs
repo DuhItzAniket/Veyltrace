@@ -5,8 +5,9 @@
 //! the shell pushes each new state into it with `eval` of `window.__VT_UPDATE__(<json>)`.
 //!
 //! - **On only in a signed build.** build.rs sets `cfg(veyltrace_updates)` when the build had
-//!   `TAURI_SIGNING_PRIVATE_KEY` in its environment; otherwise the plugin is not registered and the
-//!   window says "Updates are off in this build".
+//!   `VEYLTRACE_UPDATER=1`, which `pnpm bundle` sets only when the signing key is in its environment
+//!   (build.rs never names the key); otherwise the plugin is not registered and the window says
+//!   "Updates are off in this build".
 //! - **No network call without consent (NFR-6).** "Check now" is a click; the check at start is
 //!   off until the person turns it on in the Updates window (`ShellSettings::auto_check`). This is
 //!   the one network call of the shell that is not to the engine (apps/veyltrace AGENTS.md).

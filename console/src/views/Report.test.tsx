@@ -4,6 +4,9 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import aiRecordProposals from "../fixtures/synth-ai-record/proposals.json";
+import aiRecordReceipt from "../fixtures/synth-ai-record/receipt.json";
+import aiRecordVerdict from "../fixtures/synth-ai-record/verdict.json";
 import receipt from "../fixtures/synth-confirmed/receipt.json";
 import inconclusiveReceipt from "../fixtures/synth-inconclusive/receipt.json";
 import inconclusiveVerdict from "../fixtures/synth-inconclusive/verdict.json";
@@ -194,7 +197,8 @@ describe("Markdown report", () => {
       "Relentra complete · brief · 2 proposals.",
       "",
       "- `P0caab5d2` checkout · cpu · model rank 1: accepted",
-      `  - ${RATIONALE_LABEL}: Scripted fixture reply (fake provider), not model output: checkout CPU rises before the entry service slows down.`,
+      // Model text is escaped (parentheses, the full stop): it can never become Markdown syntax.
+      `  - ${RATIONALE_LABEL}: Scripted fixture reply \\(fake provider\\), not model output: checkout CPU rises before the entry service slows down\\.`,
       '  - Claim `P0caab5d2-1` `onset_before(other_service="frontend")` on checkout: does not hold',
       "  - Claim `P0caab5d2-2` `silent()` on checkout: does not hold",
       '  - Claim `P0caab5d2-3` `zscore_above(k=3, signal="cpu")` on checkout: holds',
@@ -361,5 +365,53 @@ describe("printable report", () => {
     renderAt(`/runs/${CONFIRMED}/report`);
     fireEvent.click(await screen.findByRole("link", { name: "← Back to the run" }));
     expect(await screen.findByRole("banner")).toBeTruthy();
+  });
+});
+
+describe("Markdown report and hostile model text", () => {
+  it("escapes a rationale with an image, a link, backticks and HTML, and fences ids by their backticks", () => {
+    const hostile = [
+      "![x](https://evil.example/pixel.png)",
+      "[click](https://evil.example)",
+      "<img src=x onerror=alert(1)>",
+      "`code` and ``two``",
+      "**bold** _em_ # heading",
+    ].join("\n");
+    const base = present(aiRecordProposals.proposals[0]);
+    const proposals = {
+      ...aiRecordProposals,
+      proposals: [
+        {
+          ...base,
+          proposal_id: "P`1``x",
+          rationale: hostile,
+          claims: base.claims.slice(0, 1).map((c) => ({ ...c, claim_id: "C`1" })),
+        },
+      ],
+    } as unknown as NonNullable<ReportFacts["proposals"]>;
+    const verdict = aiRecordVerdict as unknown as ReportFacts["verdict"];
+    const facts: ReportFacts = {
+      runId: AI_RECORD,
+      caseId: verdict.case_id,
+      dataset: "synth",
+      aiMode: "record",
+      verdict,
+      receipt: aiRecordReceipt as unknown as ReportFacts["receipt"],
+      proposals,
+      claimChecks: [],
+    };
+    const text = reportMarkdown(facts, CARD_MD);
+    const rationale = present(text.split("\n").find((l) => l.startsWith(`  - ${RATIONALE_LABEL}:`)));
+    // No live image, link or HTML: every syntax character is escaped, line breaks are spaces.
+    expect(rationale).not.toMatch(/(^|[^\\])!\[/);
+    expect(rationale).not.toMatch(/(^|[^\\])\]\(/);
+    expect(rationale).not.toMatch(/(^|[^\\])</);
+    expect(rationale).not.toMatch(/(^|[^\\])`/);
+    expect(rationale).toContain("\\!\\[x\\]\\(https://evil\\.example/pixel\\.png\\)");
+    expect(rationale).toContain("\\<img src=x onerror=alert\\(1\\)\\>");
+    expect(rationale).toContain("\\*\\*bold\\*\\* \\_em\\_ \\# heading");
+    // An id with backtick runs of 1 and 2 is fenced by 3, so it stays one code span.
+    expect(text).toContain("- ```P`1``x``` ");
+    expect(text).toContain("  - Claim ``C`1`` ");
   });
 });
