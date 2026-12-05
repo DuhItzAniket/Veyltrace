@@ -6,14 +6,14 @@
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-00873A"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-00873A">
   <img alt="Platforms" src="https://img.shields.io/badge/apps-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-00873A">
-  <a href="https://doi.org/10.5281/zenodo.24838810"><img alt="DOI" src="https://zenodo.org/badge/DOI/10.5281/zenodo.24838810.svg"></a>
+  <a href="https://doi.org/10.5281/zenodo.24861925"><img alt="DOI" src="https://zenodo.org/badge/DOI/10.5281/zenodo.24861925.svg"></a>
   <a href="CITATION.cff"><img alt="Cite" src="https://img.shields.io/badge/cite-CITATION.cff-00873A"></a>
 </p>
 
 **Verifiable, change-aware root-cause analysis for microservice outages.**
 Statistical rankers and a local LLM investigator *propose* hypotheses; a deterministic verifier *decides*; every verdict comes with a receipt that replays to the same hash.
 
-> **Status: v1.1.0.** Results are frozen at tag `results-v1` (`3ed9d7cd`), and every reported number is in [`bench/results/`](bench/results/). [REPRODUCE.md](REPRODUCE.md) says how to check them. v1.1.0 adds phone pairing by QR code with a revocable token per device and pinned HTTPS, a setup guide, offline Help, telemetry import and desktop updates, and changes no result ([CHANGELOG.md](CHANGELOG.md)). The paper source is in [`paper/`](paper/), and [paper/README.md](paper/README.md#build) says how to build it. The v1.0.1 release is archived on Zenodo: [doi:10.5281/zenodo.24838810](https://doi.org/10.5281/zenodo.24838810) (v1.0.0: [doi:10.5281/zenodo.24648869](https://doi.org/10.5281/zenodo.24648869)); the concept DOI [doi:10.5281/zenodo.24648868](https://doi.org/10.5281/zenodo.24648868) always resolves to the latest archived version.
+> **Status: v1.1.0.** Results are frozen at tag `results-v1` (`3ed9d7cd`), and every reported number is in [`bench/results/`](bench/results/). [REPRODUCE.md](REPRODUCE.md) says how to check them. v1.1.0 adds phone pairing by QR code with a revocable token per device and pinned HTTPS, a setup guide, offline Help, telemetry import and desktop updates, and changes no result ([CHANGELOG.md](CHANGELOG.md)). The paper source is in [`paper/`](paper/), and [paper/README.md](paper/README.md#build) says how to build it. The v1.1.0 release is archived on Zenodo: [doi:10.5281/zenodo.24861925](https://doi.org/10.5281/zenodo.24861925) (v1.0.1: [doi:10.5281/zenodo.24838810](https://doi.org/10.5281/zenodo.24838810); v1.0.0, the paper's artifact: [doi:10.5281/zenodo.24648869](https://doi.org/10.5281/zenodo.24648869)); the concept DOI [doi:10.5281/zenodo.24648868](https://doi.org/10.5281/zenodo.24648868) always resolves to the latest archived version.
 >
 > v1.0.0 also ships the product built after the engine freeze ([ADR](docs/adr/20261129-ak-v1-complete-scope.md)): desktop and phone apps, a redesigned console served by the gateway, the MCP server, the live alert watcher, Relentra's `investigate` mode, `replay --full`, receipt signing, the `veyllab` adapter and the lab's release tooling. New engine code paths are off by default, and no reported number uses any of them.
 
@@ -143,4 +143,4 @@ A gateway reachable from another machine always requires a token. Each device pa
 
 ## Licence and citation
 
-Code: [Apache-2.0](LICENSE); third-party material is listed in [NOTICE](NOTICE). The VeylLab dataset is not published yet: `lab/release.py` builds it, and it will be released under CC BY 4.0 once it has at least 120 validated cases. Security reports: [SECURITY.md](SECURITY.md). If you use Veyltrace, cite the archived release, [doi:10.5281/zenodo.24838810](https://doi.org/10.5281/zenodo.24838810) (all versions: [doi:10.5281/zenodo.24648868](https://doi.org/10.5281/zenodo.24648868)), or use [CITATION.cff](CITATION.cff).
+Code: [Apache-2.0](LICENSE); third-party material is listed in [NOTICE](NOTICE). The VeylLab dataset is not published yet: `lab/release.py` builds it, and it will be released under CC BY 4.0 once it has at least 120 validated cases. Security reports: [SECURITY.md](SECURITY.md). If you use Veyltrace, cite the archived release, [doi:10.5281/zenodo.24861925](https://doi.org/10.5281/zenodo.24861925) (all versions: [doi:10.5281/zenodo.24648868](https://doi.org/10.5281/zenodo.24648868)), or use [CITATION.cff](CITATION.cff).
