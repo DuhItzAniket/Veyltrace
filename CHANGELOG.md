@@ -8,6 +8,7 @@
 ### Fixes
 
 - The phone app's first start now opens the setup guide instead of the Connection screen. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
+- The macOS builds' bundle smoke test checks the current pairing line (one-time code, pinned certificate) instead of the v1.0 token, which had stopped the first v1.1.0 tag's macOS builds; a CI test now runs the same check on every change. ([#685](https://github.com/DuhItzAniket/Veyltrace/issues/685))
 
 ### Performance
 
