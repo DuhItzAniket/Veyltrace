@@ -6,10 +6,11 @@
 
 \resulttable{tab:rq2arms}{RQ2 proposal arms: the share of (case, seed) pairs whose top-1 changed under one planted decoy proposal (H2b) and the share with one verdict hash across seeded proposal permutations (H2c), with exact binomial intervals, and the accuracy of each arm.}{re2-oracle-planted-v1, re2-oracle-permute-v1}{t06d-rq2-proposal-arms}
 
-The proposer runs only on RE2 under the oracle alert, with one 9B model and three seeds (\code{re2-oracle-rq2-v1}).
-The AI arms on the detected alert, on RE3 and on Nezha were cut for the LLM budget on 25 November 2026, and the VeylLab experiments on 22 November because too few captures and no adapter existed; Table~\ref{tab:index} lists each as not run, with its decision record.
+The pre-registered tests of RQ2 are on RE2 under the oracle alert, with one 9B model and three seeds (\code{re2-oracle-rq2-v1}).
+The AI arm on the detected alert was cut for the LLM budget on 25 November 2026, and the VeylLab experiments on 22 November because too few captures and no adapter existed; Table~\ref{tab:index} lists each as not run, with its decision record.
+The AI arms on RE3 and on Nezha were part of the 25 November cut and ran after v1.0; they are reported at the end of this section.
 The 25 November cut was decided after the RQ1 and RQ2 results on RE2 had been committed, as its logged deviation states.
-Every RQ2 result below therefore holds for RE2 with the oracle alert only.
+The results of H2a, H2b and H2c below therefore hold for RE2 with the oracle alert only.
 
 \paragraph{Proposer lift (H2a)}
 H2a holds if the 95\% interval of proposer lift is not entirely below zero.
@@ -60,5 +61,15 @@ Under a planted decoy, agent-only ranks the decoy first by construction; the ver
 This comparison was not run, because the multi-turn \code{investigate} mode was cut on 21 November 2026 (Table~\ref{tab:index}).
 \emph{9B against 4B.}
 No experiment configuration runs a 4B model, so no committed result holds this comparison, and it is not tested.
+
+\paragraph{RE3 and Nezha (added after v1.0)}
+The same arm, model and seeds ran on RE3 and on Nezha after v1.0, at the frozen code (ADR \code{20261229-ak-}\allowbreak\code{post-v1-ai-arms}).
+Both experiments are exploratory, and their summaries hold no paired comparison, so we report point values and no lift test.
+On RE3, AC@1 of \code{veyltrace:brief} is \resnum{re3-oracle-rq2-v1}{ob/veyltrace:brief/ac_at_1}, \resnum{re3-oracle-rq2-v1}{ss/veyltrace:brief/ac_at_1} and \resnum{re3-oracle-rq2-v1}{tt/veyltrace:brief/ac_at_1} on OB, SS and TT, against \resnum{re3-oracle-rq2-v1}{ob/veyltrace:off/ac_at_1}, \resnum{re3-oracle-rq2-v1}{ss/veyltrace:off/ac_at_1} and \resnum{re3-oracle-rq2-v1}{tt/veyltrace:off/ac_at_1} with the AI off (Table~\ref{tab:rq2re3}).
+Pooled it is \resnum{re3-oracle-rq2-v1}{pooled/veyltrace:brief/ac_at_1} (95\% CI \resnum{re3-oracle-rq2-v1}{pooled/veyltrace:brief/ac_at_1/ci}) against \resnum{re3-oracle-rq2-v1}{pooled/veyltrace:off/ac_at_1} (\resnum{re3-oracle-rq2-v1}{pooled/veyltrace:off/ac_at_1/ci}), and \resnum{re3-oracle-rq2-v1}{pooled/agent-only:brief/ac_at_1} (\resnum{re3-oracle-rq2-v1}{pooled/agent-only:brief/ac_at_1/ci}) for \code{agent-only:brief}.
+On Nezha, where the agent-only arm was not planned, it is \resnum{nezha-oracle-brief-v1}{pooled/veyltrace:brief/ac_at_1} (\resnum{nezha-oracle-brief-v1}{pooled/veyltrace:brief/ac_at_1/ci}) against \resnum{nezha-oracle-brief-v1}{pooled/veyltrace:off/ac_at_1} (\resnum{nezha-oracle-brief-v1}{pooled/veyltrace:off/ac_at_1/ci}) pooled (Table~\ref{tab:rq2nezha}).
+On both benchmarks the two intervals overlap almost entirely, so these runs show no clear effect of the proposer in either direction.
+On RE3, unlike on RE2, the agent alone is not more accurate than the verified arm in the pooled point value, although it is on SS.
+On Nezha, five cases are rejected at ingest, as in RQ1, and in three more the verdict is \NOFAULT before the model is asked; all eight count as misses in both arms.
 
 The paper has no figure of which predicates the proposer requested and how often each held, because predicate requests and claim-pass outcomes are only in each run's \code{proposals.json} and \code{verdict.json}, whose run directories are not committed, and no summary entry holds them (docs/03 §13.3).
