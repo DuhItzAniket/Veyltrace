@@ -409,7 +409,7 @@ def rai_fields(s: Stats, n_cases: int) -> dict[str, str]:
         ),
         "rai:dataAnnotationPlatform": "lab/campaign.py (code/lab/campaign.py).",
         "rai:dataAnnotationAnalysis": (
-            "Validation rule of docs/05 §8.2 (entry-service p95 and error-rate breach)."
+            "Validation rule of docs/05 §8.2 (share of requests slow for their page, and error rate)."
         ),
         "rai:annotationsPerItem": "One machine-generated answer key per case.",
         "rai:annotatorDemographics": "Not applicable: no human annotators.",
