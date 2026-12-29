@@ -2,7 +2,8 @@
 every cut experiment and the Cloud-OpsBench cell print "not run" with the reason the paper prints.
 The two VeylLab experiments joined on 22 Nov (Observe and Explain on #45; ADR addendum). On 25 Nov
 the lead cut the remaining LLM-heavy AI arms, and rq3 and LOSO became AI-off revisions (04 §12,
-#532; ADR addendum).
+#532; ADR addendum). On 29 Dec two of those arms, RE3 rq2 and Nezha brief, left the register: they ran
+after v1.0 (#700; ADR 20261229-ak-post-v1-ai-arms).
 """
 
 from __future__ import annotations
@@ -36,9 +37,7 @@ CUTS = {
     **dict.fromkeys(
         (  # the RCAEval-C AI grid: mid-grid cut on 21 Nov, the 4 corners on 25 Nov
             *(f"rcaevalc-pi{p}-l{r}-ai-v1" for p in ("0", "05", "1") for r in ("0", "2", "6")),
-            "nezha-oracle-brief-v1",
             "re2-detected-rq2-v1",
-            "re3-oracle-rq2-v1",
             *(f"re2-shift-{s}-brief-v1" for s in ("m60", "p60", "m120", "p120")),
         ),
         LLM_BUDGET,

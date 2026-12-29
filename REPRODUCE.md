@@ -99,6 +99,7 @@ The AI arms (`brief`, `agent-only:brief`) ran with `qwen3.5:9b`, the Q4_K_M blob
   - On the recording host, Tier 1 matched 801 of 801 (`bench/results/replay/recording/`).
   - On the second laptop (i5-1135G7, default kernel, no pin), 799 of 801 exited 0 and 800 reproduced the verdict (`bench/results/replay/second-laptop/`). One run timed out while another job loaded the laptop, and one card differed. `evidence.parquet` differed on 501 runs, and the cause is the OpenBLAS kernel (#576).
   - The recordings hold the benchmark's telemetry, so the archive is shared privately and is not in this repository or the release.
+- **Added after v1.0.** `re3-oracle-rq2-v1` and `nezha-oracle-brief-v1` ran at `results-code-v1` on a Google Colab T4 host on 28–29 December (ADR [20261229-ak-post-v1-ai-arms](docs/adr/20261229-ak-post-v1-ai-arms.md)). They are not in `results-v1`, and their recordings are private too.
 - **New recording (not exact).**
   - Recording again with the same model and seeds does not give byte-identical proposals: Tier 2 matched 0 of 50 regenerated runs.
   - The AI-arm numbers are therefore reproducible only statistically.

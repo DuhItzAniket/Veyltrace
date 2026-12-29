@@ -30,7 +30,7 @@ veyllab-oracle-rq1-v1: "VeylLab: 8 of 120 captures, no adapter yet (X-11, O-07);
 veyllab-oracle-rq2-v1: "VeylLab: 8 of 120 captures, no adapter yet (X-11, O-07); X-14 moves to v1.1 (ADR 20261121-ak-r16-cut-list)"
 
 # New cut (ADR 20261121-ak-r16-cut-list, addendum of 25 Nov, #532): the remaining LLM-heavy AI arms.
-nezha-oracle-brief-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
+# Two of them, nezha-oracle-brief-v1 and re3-oracle-rq2-v1, ran after v1.0 (#700, ADR 20261229-ak-post-v1-ai-arms).
 rcaevalc-pi0-l0-ai-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
 rcaevalc-pi0-l6-ai-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
 rcaevalc-pi1-l0-ai-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
@@ -40,7 +40,6 @@ re2-shift-m120-brief-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the 
 re2-shift-m60-brief-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
 re2-shift-p120-brief-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
 re2-shift-p60-brief-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
-re3-oracle-rq2-v1: "LLM budget; v1.0 runs the AI arm only on RE2 with the oracle alert, no shift and no decoy changes; candidate for v1.2 (ADR 20261121-ak-r16-cut-list)"
 
 # 04 §12 revisions (2026-11-25, #532): the AI-off arm only; the brief arm is cut (LLM budget).
 re2-oracle-loso-off-v1: {revises: re2-oracle-loso-v1}
