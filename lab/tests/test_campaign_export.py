@@ -11,6 +11,7 @@ import validate as validate_cli
 from vlab.cluster import load_pins
 from vlab.plan import parse
 from vlab.shell import Runner
+from vlab.validate import RULE
 
 
 class InstantRunner(Runner):
@@ -41,7 +42,7 @@ def test_export_validates_and_logs(tmp_path: Path, entry: dict[str, str]) -> Non
     key = json.loads(key_path.read_text(encoding="utf-8"))
     # The fake cluster copies no telemetry, so the rule has no baseline: recorded, not kept.
     assert attempt["validated"] is False and attempt["reason"] == "insufficient_baseline"
-    assert key["validated"] is False and json.loads(key["sli_impact_json"])["rule"] == "05-8.2"
+    assert key["validated"] is False and json.loads(key["sli_impact_json"])["rule"] == RULE
     assert key["is_no_fault"] is (entry["fault"] == "F14")
     assert isinstance(attempt["t_ns"], int)
     if entry["fault"] == "F14":

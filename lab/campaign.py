@@ -48,6 +48,9 @@ from vlab.plan import Entry, Plan, Root, load
 from vlab.shell import CommandError, HostSuspended, Runner
 
 ENTRY_URL = "http://127.0.0.1:8080/"
+#: The page the baseline check times: a product page calls most services and is steady, while the home
+#: page is slow in about half of its healthy requests (ADR 20261229-ak-lab-page-slo).
+PROBE_URL = "http://127.0.0.1:8080/product/OLJCESPC7Z"
 #: Baseline check retry (05 §8.1: wait 2 min and retry once).
 BASELINE_RETRY_S = 120
 RESET_TIMEOUT = "--timeout=300s"
@@ -58,10 +61,12 @@ INJECT_TIMEOUT = "--timeout=60s"
 DEFAULT_USERS = 10
 LOADGENERATOR = "deploy/loadgenerator"
 #: 05 §8.1 baseline check (a priori): over ≈ 30 s of probes of the entry service, p95 latency at
-#: most P95_RATIO x the reference p95 of the same load profile, and at most MAX_ERROR_RATE failed.
+#: most P95_RATIO x the reference p95 of the same load profile (or P95_MARGIN_MS above it, if that is
+#: more), and at most MAX_ERROR_RATE failed.
 PROBES = 30
 PROBE_INTERVAL_S = 1.0
 P95_RATIO = 1.5
+P95_MARGIN_MS = 10.0
 MAX_ERROR_RATE = 0.01
 #: 05 §8.1 Reset: every 10th case deletes and recreates the app namespace (a priori).
 RECREATE_EVERY = 10
@@ -129,7 +134,9 @@ def sli_check(samples: Sequence[float | None], reference_p95_ms: float | None) -
     }
     if error_rate > MAX_ERROR_RATE or p95_ms is None:
         return False, info
-    return reference_p95_ms is None or p95_ms <= P95_RATIO * reference_p95_ms, info
+    if reference_p95_ms is None:
+        return True, info
+    return p95_ms <= max(P95_RATIO * reference_p95_ms, reference_p95_ms + P95_MARGIN_MS), info
 
 
 def baseline_ok(
@@ -144,7 +151,7 @@ def baseline_ok(
     def check() -> bool:
         if protocol is None:
             return runner.http_ok(ENTRY_URL)
-        samples = runner.probe(ENTRY_URL, PROBES, PROBE_INTERVAL_S)
+        samples = runner.probe(PROBE_URL, PROBES, PROBE_INTERVAL_S)
         ok, info = sli_check(samples, protocol.references.get(users))
         if record is not None:
             record.setdefault("baseline_check", []).append(info)
@@ -161,7 +168,7 @@ def measure_reference(runner: Runner, pins: Mapping[str, Any], users: int, warmu
     p95 measured at setup"); None in a dry run or if more than MAX_ERROR_RATE of the probes fail."""
     reset(runner, pins, users)
     runner.sleep(warmup_s, f"warm-up before the reference p95 at {users} users")
-    ok, info = sli_check(runner.probe(ENTRY_URL, PROBES, PROBE_INTERVAL_S), None)
+    ok, info = sli_check(runner.probe(PROBE_URL, PROBES, PROBE_INTERVAL_S), None)
     return info.get("p95_ms") if ok else None
 
 

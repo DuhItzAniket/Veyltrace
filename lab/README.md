@@ -15,7 +15,7 @@ A fault-injection testbed that fits one 16 GB Windows laptop (Docker Desktop + W
 - `otel` profile: `up.py --profile otel` starts the demo's core services from files vendored at tag 3.1.0 (`otel/upstream/`), with the overlay `otel/compose.veyllab.yaml` (images by digest, only the frontend on 127.0.0.1:8080, browser users off) and a Collector layer `otel/collector-extras.yaml` that writes the same spool files as `ob`. Checked live once on 2026-11-29. Its faults are not built yet, so plans accept only `ob`; exceptions via flags (F10) wait for them. `vlab/flags.py` already labels such cases.
 - Status: on 2026-11-29 `x02-smoke.yaml` and `v1-live-smoke.yaml` ran live (05 §14.1). F01, F04, F03 (after the redis-cart overlay fix) and the F16 spike ran; F09 cannot inject on Docker Desktop's WSL2 kernel (no legacy ebtables). `plans/v1-catalog.yaml` has not run live yet (ADR 20261129-ak-lab-catalog-completion).
 - Campaign setup builds the plan's image variants and measures a reference p95 per load profile.
-- Per case: reset (every 10th case recreates the namespace), 3 min warm-up, a ≈ 30 s baseline check against the reference p95, 10 min baseline, 10 min fault, 2 min recovery (≈ 25 min). A case is kept only if user-facing latency or errors moved (`lab/validate.py`, 05 §8.2).
+- Per case: reset (every 10th case recreates the namespace), 3 min warm-up, a ≈ 30 s baseline check against the reference p95, 10 min baseline, 10 min fault, 2 min recovery (≈ 25 min). A case is kept only if enough user requests became slow for their page, or failed (`lab/validate.py`, 05 §8.2).
 - Spec and setup (`.wslconfig`, memory budget, capture format, release plan): [docs/05-fault-lab-and-dataset.md](../docs/05-fault-lab-and-dataset.md)
 
 ```sh

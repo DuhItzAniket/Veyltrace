@@ -48,6 +48,8 @@ def test_sli_check_thresholds() -> None:
     assert campaign.sli_check([150.0] * 30, 100.0)[0]  # exactly 1.5 x
     ok, info = campaign.sli_check([151.0] * 30, 100.0)
     assert not ok and info["p95_ms"] == 151.0
+    assert campaign.sli_check([19.0] * 30, 10.0)[0]  # within the 10 ms margin of a fast page
+    assert not campaign.sli_check([21.0] * 30, 10.0)[0]
     ok, info = campaign.sli_check([100.0] * 29 + [None], 100.0)
     assert not ok and info["error_rate"] == pytest.approx(1 / 30, abs=1e-4)
     assert campaign.sli_check([900.0] * 30, None)[0]  # no reference: errors only
@@ -61,6 +63,8 @@ def test_baseline_check_probes_retries_once_and_records() -> None:
     assert campaign.baseline_ok(runner, protocol, 10, record)
     assert [i["p95_ms"] for i in record["baseline_check"]] == [400.0, 110.0]
     assert any("baseline check retry" in line for line in runner.log)
+    # #704: the home page is slow in half of its healthy requests, so the check times a product page.
+    assert all("/product/" in line for line in runner.log if line.startswith("probe"))
     assert not campaign.baseline_ok(_runner([400.0] * 30, [400.0] * 30), protocol, 10, {})
 
 
