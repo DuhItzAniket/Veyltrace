@@ -53,11 +53,11 @@ The healthy windows overlap and come from one PC and one afternoon, so this is a
 
 - **Positive:** of the 9 captures, F03 L1 on `redis-cart`, F11 `target-port` on `cartservice` and F01 L1 on `checkoutservice` are no longer validated; their windows look like their baselines, or touch only the few checkout requests. F01, F12 (both variants), F13 and F15 stay validated, and the control stays clean.
 - **Negative / costs:** a fault that only affects a rare page is not validated, although the few users of that page notice it. Validated counts from before this ADR (8 on 22 Nov, 3 on 29 Nov) must be judged again; raw captures can be, with `lab/validate.py`.
-- **Follow-ups:** report the acceptance rate per fault under this rule. The dataset has not been released, so no published label changes.
+- **Follow-ups:** cases on `checkoutservice` at L1 stay below the threshold (3 of 3 so far), because checkouts are about 4% of the traffic; watch this in the acceptance table. Report the acceptance rate per fault under this rule. The dataset has not been released, so no published label changes.
 
 ## Confirmation
 
-CONFIRMATION_PENDING
+Placebo test on 8 new recordings made after the rule was fixed (29 Dec evening, 10 and 30 users, one no-fault control): **0 of 32** overlapping healthy windows breached, the highest healthy slow share in a bucket was 4.1%, and the control was clean. The new baseline check gave references of 26 ms (10 users) and 33 ms (30 users) and skipped no case. All 8 cases were captured; 5 are validated.
 
 `lab/tests/test_validate.py` holds the regression: traffic with a page that is slow by nature does not breach, and the same page breaches when it gets slower than its own normal.
 
