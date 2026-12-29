@@ -128,6 +128,7 @@ Proportions use cluster-bootstrap intervals where clusters exist and exact binom
 The LLM arms follow the 2026 reporting guidelines for empirical software-engineering studies that involve LLMs~\cite{llmguidelines2026}: model, quantisation and GGUF weight digest (pinned and checked per run, issue \#315), runtime, decoding parameters, budgets, prompts and schemas, interaction logs, seeds, hardware, contamination and non-determinism are reported, with four exceptions (\S\ref{sec:deviations}): the cassettes and \code{agent_trace} files are shared privately on request rather than released, the machine of the bench runs is recorded only in the process record (below), not in any result file, the anonymisation probe that would test contamination was never configured, and per-seed values have no source.
 H5's deterministic budget is read against a separate per-case sample on the slowest laptop, which records its machine (Table~\ref{tab:rq5laptop}), not against the bench runs; the sample covers a subset of each system's RE2 cases, not every case.
 Every R-16 bench experiment, AI arms included, ran on the recording host, the lead's laptop, whose specification Table~\ref{tab:hardware} gives (GitHub issue \#45, decision 2; the result pull requests; \code{docs/team/ak.md}).
+The two proposer runs added after v1.0, on RE3 and on Nezha, ran on a Google Colab host instead (Linux, NVIDIA Tesla T4; ADR \code{20261229-ak-}\allowbreak\code{post-v1-ai-arms}), so their cost columns are not comparable with the others.
 No committed file names the machine of the earlier R-05 baseline reproduction (\code{re2-oracle-baselines-r05}).
 The slowest-laptop sample and the RQ6 replays on the second laptop and in CI ran elsewhere.
 Under the R-16 plan (issue \#45, decision 2), up to three experiments ran at a time on that host, as the result pull requests record (``shared the host with two other lanes''), so the wall time and peak memory of most bench runs are not cost measurements.
@@ -160,8 +161,10 @@ The cut list (ADR \code{20261121-ak-}\allowbreak\code{r16-cut-list}) reports the
 \item \emph{22 November} (addendum, asked for by the Observe and Explain lanes): both VeylLab experiments (8 of 120 captures and no adapter).
 \item \emph{25 November} (addendum, LLM budget, with the test results above already seen): every remaining AI arm that needs new model runs, namely the proposer under the detected alert, on RE3 and on Nezha, the $\pm 60$ and $\pm 120$\,s \code{brief} shifts and the four RCAEval-C AI corners. The five middle cells take the same reason. The planted-decoy and permutation experiments are kept, because they replay the recorded \code{brief} runs without a model call.
 \end{itemize}
-The proposer is therefore measured only on RE2 under the oracle alert: H2a is tested only there, and H4a and H4c only on the AI-off path.
-The cut arms are candidates for a later release.
+Two of the arms cut on 25 November, the proposer on RE3 and on Nezha, ran after v1.0 from their unchanged configurations at \code{results-code-v1} (29 December; ADR \code{20261229-ak-}\allowbreak\code{post-v1-ai-arms}).
+They are exploratory and were run with every result above already seen.
+The proposer is therefore measured only under the oracle alert: H2a is tested only on RE2, and H4a and H4c only on the AI-off path.
+The remaining cut arms are candidates for a later release.
 Two lane decisions cut no further experiment but narrowed the code at the engine freeze: ADR \code{20261123-cl-}\allowbreak\code{explain-scope-cuts} moved the MCP server and lab collection beyond the live demo to a later release, and ADR \code{20261124-as-}\allowbreak\code{observe-cuts-v1-1} moved the Anomara time-series foundation-model plugin and the VeylLab adapter there too.
 Release v1.0.0 adds the MCP server, the \code{investigate} mode, that plugin, that adapter and the lab's dataset tooling after the freeze (ADR \code{20261129-ak-}\allowbreak\code{v1-complete-scope}); no experiment uses them, and lab collection beyond the live demo was not done.
 

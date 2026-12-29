@@ -29,7 +29,7 @@ The agent takes the model's order as its ranking and the decoy is placed first, 
 The comparison shows only that the verifier does not follow the proposal order, at the price of the agent's accuracy on clean inputs; the verified arm's decoy rate still misses the 0.05 target on OB and SS in point estimate, and only on SS at the lower bound of its exact interval (H2b).
 We cannot say through which predicates the LLM acts.
 The per-predicate request counts are not in the committed results, and no committed file records how many proposals were admitted, accepted or rejected; both would need a new summary entry (docs/03 §13.3).
-Three planned comparisons are also missing: the \code{investigate} mode was cut, a 9B against a 4B model was never configured, and the proposer ran only on RE2 with the oracle alert (\S\ref{sec:rq2}).
+Three planned comparisons are also missing: the \code{investigate} mode was cut, a 9B against a 4B model was never configured, and the proposer was never run under the detected alert (\S\ref{sec:rq2}).
 
 \paragraph{\sys as a verification tool for other agents}
 Because the verifier evaluates every requested predicate for every candidate, it could serve other RCA agents as a check behind a tool interface such as MCP.
